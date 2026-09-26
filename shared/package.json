@@ -1,0 +1,11 @@
+{
+  "name": "@e-mobile-hub/shared",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    "./constants": "./src/constants/index.js",
+    "./events": "./src/events/socketEvents.js",
+    "./routes": "./src/routes/index.js"
+  }
+}
