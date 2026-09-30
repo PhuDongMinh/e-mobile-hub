@@ -48,6 +48,28 @@ shared/src/
 
 Tên thư mục thể hiện ranh giới và hướng tổ chức. Không phải mọi màn hình hay miền nghiệp vụ đã được triển khai đầy đủ trong phiên bản hiện tại.
 
+### 2.1. `shared/`: quy ước dùng chung giữa FE và BE
+
+`shared/` là một package nội bộ trong npm workspaces ở root, có tên `@e-mobile-hub/shared`. Trường `exports` trong `shared/package.json` công khai ba điểm import:
+
+- `@e-mobile-hub/shared/constants`: `ROLES` và `ROLE_LIST`.
+- `@e-mobile-hub/shared/routes`: `API_ROUTES`, tức các path API dạng chuỗi.
+- `@e-mobile-hub/shared/events`: `SOCKET_EVENTS`, tức tên sự kiện Socket.IO.
+
+Khi client hoặc server import một trong các đường dẫn trên, Node/Vite phân giải package workspace về file tương ứng trong `shared/src/`. Vì vậy, cả hai phía dùng cùng một giá trị được định nghĩa tại một nơi; nếu đổi tên role hoặc event, cần cập nhật contract này và các nơi sử dụng.
+
+**Luồng ở FE:** `client/src/app/permissions.js` import `ROLES` để lập map role sang nhóm quyền và `hasAccess()` so sánh role hiện tại với role yêu cầu. Đây là kiểm tra tiện cho giao diện, không phải biện pháp bảo mật. `client/src/services/apiClient.js` vẫn nhận endpoint do nơi gọi truyền vào, không tự tra `API_ROUTES`; `client/src/services/socketClient.js` chỉ mở kết nối và hiện chưa import `SOCKET_EVENTS`.
+
+**Luồng ở BE:**
+
+1. `server/src/seed/demoData.js` gán role từ `ROLES` cho tài khoản demo.
+2. `server/src/modules/auth/auth.service.js` dùng `ROLES` để chỉ chấp nhận các role hợp lệ khi đăng nhập demo.
+3. `server/src/core/auth/roleAccess.js` dùng `ROLE_LIST` làm danh sách mặc định cho middleware `requireRole`. Đây là helper đã định nghĩa nhưng hiện chưa được route nào sử dụng; các route được gắn vào `app.js` chưa có kiểm tra role này.
+4. `server/src/app.js` dùng `API_ROUTES.HEALTH` cho endpoint kiểm tra tình trạng server. Các route API còn lại hiện khai báo trực tiếp dạng chuỗi trong file này.
+5. `server/src/realtime/socket.js` dùng `SOCKET_EVENTS.CONNECTED` để gửi xác nhận sau khi client kết nối. Những event nghiệp vụ khác trong danh sách chưa được phát/nghe trong luồng hiện tại.
+
+Tóm lại, `shared/` không xử lý nghiệp vụ hay truyền dữ liệu giữa FE và BE. Nó cung cấp **contract** để hai phía thống nhất cách viết role, API path và socket event. Một giá trị được khai báo ở đây chưa đồng nghĩa tính năng tương ứng đã được triển khai; cần lần theo import và nơi gọi thực tế.
+
 ## 3. Client: từ URL đến màn hình React
 
 Điểm vào của React là `client/src/main.jsx`, sau đó ứng dụng được bọc bởi `BrowserRouter` trong `client/src/app/App.jsx`. `BrowserRouter` giúp ứng dụng đọc và thay đổi URL mà không cần tải lại toàn bộ trang.

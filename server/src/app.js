@@ -70,7 +70,7 @@ export function createApp() {
       origin: '*',
     },
   });
-
+  
   globalThis.__EMH_STATE__ = initializeState();
   globalThis.__EMH_EVENT_BUS__ = eventBus;
 

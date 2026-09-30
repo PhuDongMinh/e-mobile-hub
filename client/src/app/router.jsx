@@ -2,8 +2,8 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import StudentLayout from '../layouts/StudentLayout.jsx';
 import OperatorLayout from '../layouts/OperatorLayout.jsx';
 import MaintenanceLayout from '../layouts/MaintenanceLayout.jsx';
-import LoginPage from '../pages/auth/LoginPage.jsx';
-import RegisterPage from '../pages/auth/RegisterPage.jsx';
+import UI01LoginPage from '../pages/auth/UI01LoginPage.jsx';
+import UI02RegisterPage from '../pages/auth/UI02RegisterPage.jsx';
 import UI03SearchVehicleHubPage from '../pages/student/UI03SearchVehicleHubPage.jsx';
 import UI04VehicleDetailReservePage from '../pages/student/UI04VehicleDetailReservePage.jsx';
 import UI05MyReservationsPage from '../pages/student/UI05MyReservationsPage.jsx';
@@ -26,8 +26,8 @@ import UI18TaskDetailPage from '../pages/maintenance/UI18TaskDetailPage.jsx';
 export default function AppRouter() {
   return (
     <Routes>
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/register" element={<RegisterPage />} />
+      <Route path="/login" element={<UI01LoginPage />} />
+      <Route path="/register" element={<UI02RegisterPage />} />
       <Route path="/" element={<Navigate to="/login" replace />} />
 
       <Route path="/student" element={<StudentLayout />}>
