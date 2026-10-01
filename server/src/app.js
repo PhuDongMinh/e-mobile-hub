@@ -7,6 +7,7 @@ import { initializeState } from './state/initializeState.js';
 import { configureSocket } from './realtime/socket.js';
 import { eventBus } from './core/events/EventBus.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
+import reservationRoutes from './modules/bookings/reservations/reservations.routes.js';
 
 export function createApp() {
   const app = express();
@@ -23,6 +24,9 @@ export function createApp() {
   });
 
   app.use('/api/auth', authRoutes);
+
+  // New Booking Routes
+  app.use('/api/bookings/reservations', reservationRoutes);
 
   app.get('/api/vehicles', (req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.vehicles ?? [] });
