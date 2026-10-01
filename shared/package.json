@@ -6,6 +6,7 @@
   "exports": {
     "./constants": "./src/constants/index.js",
     "./events": "./src/events/socketEvents.js",
-    "./routes": "./src/routes/index.js"
+    "./routes": "./src/routes/index.js",
+    "./domain/enum": "./src/domain/enum.ts"
   }
 }
