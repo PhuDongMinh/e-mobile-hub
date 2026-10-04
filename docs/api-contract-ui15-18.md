@@ -1,6 +1,6 @@
 # API Contract UI-15 đến UI-18 (Smart Charging, Simulation & Maintenance)
 
-**Note:** UI-15, UI-16 mình bóc theo figma `system-operator-2` (frame SO-05, SO-06, M-03, M-04). UI-17, UI-18 figma chưa vẽ nên tạm viết theo report. Tất cả endpoint có version `/api/v1`.
+**Note:** UI-15, UI-16 mình bóc theo figma `system-operator-2` (frame SO-05, SO-06, M-03, M-04). UI-17, UI-18 (Maintenance) lấy theo bản bạn bên Maintenance làm. Tất cả endpoint có version `/api/v1`.
 
 UI-15, UI-16 chỉ System Operator gọi được, UI-17, UI-18 chỉ Maintenance gọi được, role khác trả `403`.
 
@@ -560,14 +560,33 @@ Status của mô phỏng:
 
 ---
 
-## 3. Danh sách việc được giao (UI-17)
-*(Figma chưa vẽ, viết theo report FR-15)*
+## 3. View Assigned Maintenance Tasks (UI-17 · UC-15)
 
-### 3.1 Lấy list task của mình
-- **Method:** `GET /api/v1/maintenance/tasks`
-- **Query:** (ko bắt buộc) `status`: `assigned` | `in_progress` | `completed` (tab user đang chọn)
-- **Params:** lấy theo token, BE chỉ trả task giao cho user đó
-- **Response:**
+### 3.1 Thông tin chung
+
+| Thuộc tính   | Chi tiết |
+| ------------ | -------- |
+| **Tên API**  | Get My Maintenance Tasks |
+| **Endpoint** | `/api/v1/maintenance/tasks` |
+| **Method**   | `GET` |
+| **Mô tả**    | Lấy danh sách task được giao cho user đang đăng nhập (lọc theo token), theo tab đang chọn. |
+
+#### Request Headers
+
+```http
+Authorization: Bearer <accessToken>
+```
+
+#### Query Params
+
+| Trường     | Kiểu   | Bắt buộc | Ràng buộc |
+| ---------- | ------ | -------- | --------- |
+| `status`   | String | Không    | `assigned` \| `in_progress` \| `completed`. Mặc định `assigned`. Đây là **tab**: `in_progress` trả về cả `accepted`, `in_progress`, `blocked`. |
+| `q`        | String | Không    | Tìm theo mã task hoặc mã thiết bị. |
+
+### 3.2 Responses
+
+#### Thành công — `200 OK`
 
 ```json
 {
@@ -577,22 +596,50 @@ Status của mô phỏng:
       "id": "TASK-001",
       "title": "Inspect charger C-03",
       "hubName": "Campus Core Hub",
-      "priority": "high", // low | medium | high | critical, để tô màu UI
+      "equipmentId": "C-03",
+      "incidentId": "IR-2048",
+      "priority": "high",
       "status": "assigned",
-      "assignedAt": "2026-09-25T14:25:00+07:00"
+      "assignedAt": "2026-09-25T14:25:00+07:00",
+      "completedAt": null
     }
-  ]
+  ],
+  "meta": {
+    "counts": { "assigned": 3, "in_progress": 3, "completed": 3 }
+  }
 }
 ```
 
+#### Lỗi — `403 Forbidden`
+
+```json
+{
+  "status": "error",
+  "errorCode": "AUTH_403",
+  "message": "Bạn không có quyền truy cập chức năng bảo trì."
+}
+```
+
+### 3.3 Ghi chú
+
+> **Business Rule:** `priority` = `low | medium | high | critical`, do System Operator đặt. `meta.counts` dùng cho số trên 3 tab và badge sidebar. Không có task → `data: []`, vẫn `200`.
+
 ---
 
-## 4. Chi tiết task & cập nhật trạng thái (UI-18)
-*(Figma chưa vẽ, viết theo report FR-15)*
+## 4. View Task Detail (UI-18 · UC-16 → UC-18)
 
-### 4.1 Xem chi tiết task
-- **Method:** `GET /api/v1/maintenance/tasks/:taskId`
-- **Response:**
+### 4.1 Thông tin chung
+
+| Thuộc tính   | Chi tiết |
+| ------------ | -------- |
+| **Tên API**  | Get Maintenance Task Detail |
+| **Endpoint** | `/api/v1/maintenance/tasks/:taskId` |
+| **Method**   | `GET` |
+| **Mô tả**    | Xem chi tiết task: sự cố gốc, thiết bị, ảnh, lịch sử cập nhật và các bước được phép làm tiếp. |
+
+### 4.2 Responses
+
+#### Thành công — `200 OK`
 
 ```json
 {
@@ -603,42 +650,120 @@ Status của mô phỏng:
     "description": "Dây sạc bị hỏng, ko nhận xe.",
     "hubName": "Campus Core Hub",
     "equipmentId": "C-03",
-    "incidentId": "IR-2048", // report sự cố gốc
+    "incidentId": "IR-2048",
     "priority": "high",
     "status": "assigned",
-    "photos": ["https://.../ir-2048-1.jpg"], // ảnh user chụp lúc report
+    "assignedAt": "2026-09-25T14:25:00+07:00",
+    "assignedBy": { "name": "Trần Quốc Minh", "role": "SYSTEM_OPERATOR" },
+    "photos": ["https://.../ir-2048-1.jpg"],
+    "allowedTransitions": ["accepted"],
+    "block": null,
+    "result": null,
     "notes": [
-      { "text": "Đã tới hub", "createdAt": "2026-09-25T15:05:00+07:00" }
+      {
+        "status": "assigned",
+        "author": "Trần Quốc Minh",
+        "text": "Từ sự cố IR-2048, C-03 đã khóa Unavailable.",
+        "createdAt": "2026-09-25T14:25:00+07:00"
+      }
     ]
   }
 }
 ```
 
-### 4.2 Cập nhật trạng thái
-- **Method:** `PATCH /api/v1/maintenance/tasks/:taskId/status`
-- **Body:**
+#### Lỗi — `404 Not Found`
 
 ```json
 {
-  "status": "in_progress", // accepted | in_progress | blocked | completed
-  "note": "Đang thay dây sạc"
+  "status": "error",
+  "errorCode": "TASK_404",
+  "message": "Không tìm thấy task hoặc task không được giao cho bạn."
 }
 ```
 
-- Nhận task: `assigned` → `accepted`, bắt đầu làm: → `in_progress`, kẹt (thiếu đồ…): → `blocked`, xong: → `completed`
-- Lúc gửi `completed` thì `note` là kết quả sửa, bắt buộc phải có
-- **Response:**
+### 4.3 Ghi chú
+
+> `allowedTransitions` quyết định nút hiển thị: `accepted` → Accept task · `in_progress` → Start work / Resume work · `blocked` → Report blocked · `completed` → Mark completed · rỗng → màn chỉ đọc. `block` có giá trị khi `blocked`, `result` có giá trị khi `completed`.
+
+---
+
+## 5. Update Task Status (UI-18 · UC-16, UC-17, UC-18)
+
+### 5.1 Thông tin chung
+
+| Thuộc tính   | Chi tiết |
+| ------------ | -------- |
+| **Tên API**  | Update Maintenance Task Status |
+| **Endpoint** | `/api/v1/maintenance/tasks/:taskId/status` |
+| **Method**   | `PATCH` |
+| **Mô tả**    | Nhận task, bắt đầu làm, báo kẹt, tiếp tục, hoặc báo hoàn thành kèm kết quả. |
+
+#### Request Body (Payload)
+
+Client gửi khi bấm **"Accept task" / "Start work" / "Mark blocked" / "Resume work" / "Complete task"**:
+
+```json
+{
+  "status": "blocked",
+  "note": "Thiếu dây sạc Type 2, chờ kho.",
+  "blockReason": "missing_parts"
+}
+```
+
+#### Bảng mô tả tham số Request
+
+| Trường        | Kiểu   | Bắt buộc | Ràng buộc |
+| ------------- | ------ | -------- | --------- |
+| `status`      | String | Có       | `accepted` \| `in_progress` \| `blocked` \| `completed`, phải nằm trong `allowedTransitions`. |
+| `note`        | String | Khi `completed` | Tối đa 1000 ký tự. Khi `completed` là **kết quả sửa**, bắt buộc. |
+| `blockReason` | String | Khi `blocked`   | `missing_parts` \| `no_access` \| `safety_risk` \| `other`. |
+
+### 5.2 Responses
+
+#### Thành công — `200 OK`
 
 ```json
 {
   "status": "success",
+  "message": "Task status updated",
   "data": {
     "id": "TASK-001",
-    "status": "in_progress",
-    "updatedAt": "2026-09-25T15:10:00+07:00"
+    "status": "blocked",
+    "updatedAt": "2026-09-25T15:40:00+07:00",
+    "allowedTransitions": ["in_progress"]
   }
 }
 ```
+
+#### Lỗi 1 — `409 Conflict`
+
+**Chuyển trạng thái không hợp lệ** (VD: `assigned` → `completed`)
+
+```json
+{
+  "status": "error",
+  "errorCode": "TASK_INVALID_TRANSITION",
+  "message": "Không thể chuyển từ assigned sang completed.",
+  "details": [{ "field": "status", "issue": "Allowed: accepted" }]
+}
+```
+
+#### Lỗi 2 — `400 Bad Request`
+
+**Hoàn thành mà thiếu kết quả**
+
+```json
+{
+  "status": "error",
+  "errorCode": "VALIDATION_ERROR",
+  "message": "Vui lòng nhập kết quả sửa chữa trước khi hoàn thành.",
+  "details": [{ "field": "note", "issue": "Required when status = completed" }]
+}
+```
+
+### 5.3 Ghi chú
+
+> **Business Rule:** Luồng `assigned → accepted → in_progress → completed`; từ `accepted`/`in_progress` có thể sang `blocked`, và `blocked → in_progress` khi làm tiếp. Mỗi lần cập nhật thêm 1 dòng vào `notes` và báo cho System Operator. Thiết bị vẫn **Unavailable** cho tới khi SO mở lại.
 
 ---
 
