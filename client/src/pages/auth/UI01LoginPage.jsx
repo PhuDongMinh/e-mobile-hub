@@ -1,4 +1,4 @@
-export default function LoginPage() {
+export default function UI01LoginPage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6">
       <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-8 shadow-lg">
