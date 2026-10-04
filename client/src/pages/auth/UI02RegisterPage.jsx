@@ -1,4 +1,4 @@
-export default function RegisterPage() {
+export default function UI02RegisterPage() {
   return (
     <div className="p-6">
       <h1 className="text-2xl font-bold">UI-02 — Register</h1>
