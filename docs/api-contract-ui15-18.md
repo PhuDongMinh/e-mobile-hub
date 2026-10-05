@@ -96,7 +96,8 @@ Khung "Which policy runs when" FE tự vẽ từ `hubIds` + `window` + `days` c�
         "rank": 1,
         "vehicleId": "V-0233",
         "ownerName": null,
-        "type": "shared_ebike", // shared_ebike | private_ev
+        "vehicleCategory": "E_BIKE", // E_BIKE | E_CAR ... (theo vehicle_category trong DB)
+        "reservationType": "SHARED_VEHICLE", // SHARED_VEHICLE | PRIVATE_CHARGING (theo reservation_type trong DB)
         "battery": 18,
         "reservedAt": "16:40", // "reserved 16:40"
         "leavesAt": null, // xe cá nhân thì có "leaves 17:30"
@@ -107,7 +108,8 @@ Khung "Which policy runs when" FE tự vẽ từ `hubIds` + `window` + `days` c�
         "rank": 4,
         "vehicleId": null,
         "ownerName": "Lê M.",
-        "type": "private_ev",
+        "vehicleCategory": "E_CAR",
+        "reservationType": "PRIVATE_CHARGING",
         "battery": 41,
         "reservedAt": null,
         "leavesAt": "17:30",
@@ -598,7 +600,7 @@ Authorization: Bearer <accessToken>
       "hubName": "Campus Core Hub",
       "equipmentId": "C-03",
       "incidentId": "IR-2048",
-      "priority": "high",
+      "severity": "HIGH",
       "status": "assigned",
       "assignedAt": "2026-09-25T14:25:00+07:00",
       "completedAt": null
@@ -622,7 +624,7 @@ Authorization: Bearer <accessToken>
 
 ### 3.3 Ghi chú
 
-> **Business Rule:** `priority` = `low | medium | high | critical`, do System Operator đặt. `meta.counts` dùng cho số trên 3 tab và badge sidebar. Không có task → `data: []`, vẫn `200`.
+> **Business Rule:** `severity` = `LOW | MEDIUM | HIGH | CRITICAL` (theo enum `incident_severity` trong DB), do System Operator đặt. `meta.counts` dùng cho số trên 3 tab và badge sidebar. Không có task → `data: []`, vẫn `200`.
 
 ---
 
@@ -651,7 +653,7 @@ Authorization: Bearer <accessToken>
     "hubName": "Campus Core Hub",
     "equipmentId": "C-03",
     "incidentId": "IR-2048",
-    "priority": "high",
+    "severity": "HIGH",
     "status": "assigned",
     "assignedAt": "2026-09-25T14:25:00+07:00",
     "assignedBy": { "name": "Trần Quốc Minh", "role": "SYSTEM_OPERATOR" },
