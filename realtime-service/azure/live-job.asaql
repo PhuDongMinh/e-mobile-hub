@@ -1,0 +1,155 @@
+-- Smart E-Mobility Hub — Stream Analytics LIVE job
+--
+-- Input  [telemetry-in]  : Event Hub, JSON, envelope của Simulator (schemaVersion 1).
+-- Output [telemetry-out] : Event Hub, JSON "Line separated".
+-- Job config             : compatibility level 1.2 (giữ hoa/thường tên cột),
+--                          event ordering: out-of-order 0 s, late arrival 5 s, action Adjust.
+--
+-- Output contract (mọi message có `kind`):
+--   state     : 1 message / telemetry (trừ device.fault). Giữ nguyên envelope + resourceType/resourceId/hubId.
+--   alert     : chỉ phát theo CẠNH. status RAISED khi vừa xảy ra, CLEARED khi vừa hết.
+--               alertType LOW_BATTERY | DEVICE_FAULT | DEVICE_OFFLINE.
+--   hub_stats : mỗi hub mỗi 5 phút (tumbling), tính từ hub.observed.
+-- Ngưỡng pin thấp (20%) và timeout heartbeat (30 s) nằm cứng trong query; sửa ở đây.
+
+WITH Telemetry AS (
+    SELECT
+        runId,
+        sourceId,
+        eventId,
+        eventType,
+        sequence,
+        observedAt,
+        CAST(observedAt AS datetime) AS observedTime,
+        data,
+        CASE eventType
+            WHEN 'vehicle.observed' THEN 'VEHICLE'
+            WHEN 'hub.observed' THEN 'HUB'
+            WHEN 'parking.observed' THEN 'PARKING_SPACE'
+            WHEN 'chargingpoint.heartbeat' THEN 'CHARGING_POINT'
+            WHEN 'connector.observed' THEN 'CONNECTOR'
+            WHEN 'charging.progress' THEN 'CONNECTOR'
+            WHEN 'device.fault' THEN data.resourceType
+        END AS resourceType,
+        CASE eventType
+            WHEN 'vehicle.observed' THEN data.vehicleId
+            WHEN 'hub.observed' THEN data.hubId
+            WHEN 'parking.observed' THEN data.parkingSpaceId
+            WHEN 'chargingpoint.heartbeat' THEN data.chargingPointId
+            WHEN 'connector.observed' THEN data.connectorId
+            WHEN 'charging.progress' THEN data.connectorId
+            WHEN 'device.fault' THEN data.resourceId
+        END AS resourceId,
+        CASE
+            WHEN eventType = 'vehicle.observed' THEN data.observedHubId
+            ELSE data.hubId
+        END AS hubId
+    FROM [telemetry-in] TIMESTAMP BY observedAt
+    WHERE schemaVersion = 1 AND mode = 'LIVE'
+),
+
+VehicleBattery AS (
+    SELECT
+        runId, sourceId, resourceId, hubId, observedAt,
+        CAST(data.batteryPercent AS float) AS batteryPercent,
+        LAG(CAST(data.batteryPercent AS float))
+            OVER (PARTITION BY runId, sourceId LIMIT DURATION(hour, 1)) AS prevBatteryPercent
+    FROM Telemetry
+    WHERE eventType = 'vehicle.observed'
+),
+
+Heartbeats AS (
+    SELECT
+        runId, sourceId, resourceId, hubId, observedAt, observedTime,
+        LAG(observedTime) OVER (PARTITION BY runId, sourceId LIMIT DURATION(hour, 1)) AS prevObservedTime
+    FROM Telemetry
+    WHERE eventType = 'chargingpoint.heartbeat'
+)
+
+-- 1. state
+SELECT
+    'state' AS kind,
+    runId, sourceId, eventId, eventType, sequence, observedAt,
+    resourceType, resourceId, hubId, data
+INTO [telemetry-out]
+FROM Telemetry
+WHERE eventType <> 'device.fault'
+
+-- 2a. LOW_BATTERY: chỉ khi vừa vượt ngưỡng (hai chiều)
+SELECT
+    'alert' AS kind,
+    'LOW_BATTERY' AS alertType,
+    CASE WHEN batteryPercent < 20 THEN 'RAISED' ELSE 'CLEARED' END AS status,
+    runId, sourceId,
+    'VEHICLE' AS resourceType,
+    resourceId, hubId,
+    observedAt AS occurredAt,
+    batteryPercent,
+    CAST(NULL AS nvarchar(max)) AS faultCode
+INTO [telemetry-out]
+FROM VehicleBattery
+WHERE (batteryPercent < 20 AND (prevBatteryPercent IS NULL OR prevBatteryPercent >= 20))
+   OR (batteryPercent >= 20 AND prevBatteryPercent < 20)
+
+-- 2b. DEVICE_FAULT: Simulator đã phát theo cạnh (device.fault); faultCode null = đã hồi phục
+SELECT
+    'alert' AS kind,
+    'DEVICE_FAULT' AS alertType,
+    CASE WHEN data.faultCode IS NULL THEN 'CLEARED' ELSE 'RAISED' END AS status,
+    runId, sourceId, resourceType, resourceId, hubId,
+    data.detectedAt AS occurredAt,
+    CAST(NULL AS float) AS batteryPercent,
+    data.faultCode AS faultCode
+INTO [telemetry-out]
+FROM Telemetry
+WHERE eventType = 'device.fault'
+
+-- 2c. DEVICE_OFFLINE RAISED: trụ không gửi heartbeat trong 30 s.
+--     Chỉ phát khi stream còn event khác đẩy thời gian đi (watermark).
+SELECT
+    'alert' AS kind,
+    'DEVICE_OFFLINE' AS alertType,
+    'RAISED' AS status,
+    h1.runId, h1.sourceId,
+    'CHARGING_POINT' AS resourceType,
+    h1.resourceId, h1.hubId,
+    System.Timestamp() AS occurredAt,
+    h1.observedAt AS lastSeenAt,
+    CAST(NULL AS float) AS batteryPercent,
+    CAST(NULL AS nvarchar(max)) AS faultCode
+INTO [telemetry-out]
+FROM Heartbeats h1
+LEFT OUTER JOIN Heartbeats h2
+    ON h1.runId = h2.runId AND h1.sourceId = h2.sourceId
+    AND DATEDIFF(second, h1, h2) BETWEEN 1 AND 30
+WHERE h2.sourceId IS NULL
+
+-- 2d. DEVICE_OFFLINE CLEARED: heartbeat quay lại sau khoảng lặng > 30 s
+SELECT
+    'alert' AS kind,
+    'DEVICE_OFFLINE' AS alertType,
+    'CLEARED' AS status,
+    runId, sourceId,
+    'CHARGING_POINT' AS resourceType,
+    resourceId, hubId,
+    observedAt AS occurredAt,
+    CAST(NULL AS float) AS batteryPercent,
+    CAST(NULL AS nvarchar(max)) AS faultCode
+INTO [telemetry-out]
+FROM Heartbeats
+WHERE prevObservedTime IS NOT NULL AND DATEDIFF(second, prevObservedTime, observedTime) > 30
+
+-- 3. hub_stats: cửa sổ 5 phút
+SELECT
+    'hub_stats' AS kind,
+    runId, hubId,
+    System.Timestamp() AS windowEnd,
+    COUNT(*) AS samples,
+    AVG(CAST(data.vehicleCountDetected AS float)) AS avgVehicleCount,
+    MAX(CAST(data.vehicleCountDetected AS bigint)) AS maxVehicleCount,
+    AVG(CAST(data.occupiedParkingCount AS float)) AS avgOccupiedParking,
+    MAX(CAST(data.occupiedParkingCount AS bigint)) AS maxOccupiedParking
+INTO [telemetry-out]
+FROM Telemetry
+WHERE eventType = 'hub.observed'
+GROUP BY runId, hubId, TumblingWindow(minute, 5)

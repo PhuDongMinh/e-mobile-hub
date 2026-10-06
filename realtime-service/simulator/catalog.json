@@ -1,0 +1,71 @@
+{
+  "vehicleTypes": [
+    {
+      "id": "a0000000-0000-0000-0000-000000000001",
+      "name": "Trekk E-Bike Gen2",
+      "category": "E_BIKE",
+      "batteryCapacityKwh": 0.5,
+      "maxRangeKm": 50,
+      "compatibleConnectorType": "AC_STANDARD_PLUG",
+      "maxChargingPowerKw": 0.25
+    },
+    {
+      "id": "a0000000-0000-0000-0000-000000000002",
+      "name": "Dat Bike Weaver++",
+      "category": "E_MOTORCYCLE",
+      "batteryCapacityKwh": 2.0,
+      "maxRangeKm": 80,
+      "compatibleConnectorType": "AC_STANDARD_PLUG",
+      "maxChargingPowerKw": 1.0
+    }
+  ],
+
+  "hubs": [
+    {
+      "id": "b0000000-0000-0000-0000-000000000001",
+      "name": "HUB_HCMUT",
+      "latitude": 10.7726,
+      "longitude": 106.658,
+      "parkingSpaces": [
+        { "id": "c0000000-0000-0000-0000-000000000001", "slotNumber": "P-A01", "allocationType": "SHARED_ONLY",  "allowedVehicleType": "E_BIKE" },
+        { "id": "c0000000-0000-0000-0000-000000000002", "slotNumber": "P-A02", "allocationType": "SHARED_ONLY",  "allowedVehicleType": "E_MOTORCYCLE" },
+        { "id": "c0000000-0000-0000-0000-000000000003", "slotNumber": "P-A03", "allocationType": "FLEXIBLE",     "allowedVehicleType": "E_MOTORCYCLE" },
+        { "id": "c0000000-0000-0000-0000-000000000004", "slotNumber": "P-B01", "allocationType": "PRIVATE_ONLY", "allowedVehicleType": "E_MOTORCYCLE" }
+      ],
+      "chargingPoints": [
+        {
+          "id": "d0000000-0000-0000-0000-000000000001",
+          "code": "CP-01",
+          "maxPowerKw": 7.4,
+          "connectors": [
+            { "id": "e0000000-0000-0000-0000-000000000001", "connectorNumber": 1, "connectorType": "AC_STANDARD_PLUG", "maxOutputPowerKw": 3.7, "parkingSpaceId": "c0000000-0000-0000-0000-000000000002" },
+            { "id": "e0000000-0000-0000-0000-000000000002", "connectorNumber": 2, "connectorType": "AC_STANDARD_PLUG", "maxOutputPowerKw": 3.7, "parkingSpaceId": "c0000000-0000-0000-0000-000000000004" }
+          ]
+        }
+      ]
+    }
+  ],
+
+  "vehicles": [
+    {
+      "id": "f0000000-0000-0000-0000-000000000001",
+      "code": "EB-2041",
+      "vehicleTypeId": "a0000000-0000-0000-0000-000000000001",
+      "currentHubId": "b0000000-0000-0000-0000-000000000001",
+      "currentParkingSpaceId": "c0000000-0000-0000-0000-000000000001",
+      "status": "AVAILABLE",
+      "currentBatterySoc": 80,
+      "totalDistanceKm": 0
+    },
+    {
+      "id": "f0000000-0000-0000-0000-000000000002",
+      "code": "EM-1138",
+      "vehicleTypeId": "a0000000-0000-0000-0000-000000000002",
+      "currentHubId": "b0000000-0000-0000-0000-000000000001",
+      "currentParkingSpaceId": "c0000000-0000-0000-0000-000000000002",
+      "status": "AVAILABLE",
+      "currentBatterySoc": 25,
+      "totalDistanceKm": 0
+    }
+  ]
+}

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SEMH Realtime</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 16px; background: #f6f7f9; color: #1d2433; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 16px; margin: 24px 0 8px; }
+    #conn { font-size: 13px; }
+    #conn.ok { color: #1a7f37; } #conn.bad { color: #c62828; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
+    th, td { padding: 6px 8px; border-bottom: 1px solid #e4e7ec; text-align: left; }
+    th { background: #eef1f5; }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .chip { padding: 2px 8px; border-radius: 10px; font-size: 12px; background: #e4e7ec; }
+    .AVAILABLE, .OPERATIONAL, .RESOLVED { background: #d6f5dd; }
+    .IN_USE, .OCCUPIED, .CHARGING, .ACKNOWLEDGED { background: #dbe8ff; }
+    .FAULTED, .OPEN { background: #ffd9d6; }
+    button { font-size: 12px; cursor: pointer; }
+    .empty { color: #6b7280; padding: 12px; }
+  </style>
+</head>
+<body>
+  <h1>SEMH Realtime (processor)</h1>
+  <div id="conn" class="bad">Đang kết nối…</div>
+
+  <h2>Cảnh báo</h2>
+  <table>
+    <thead><tr><th>Loại</th><th>Thiết bị</th><th>Trạng thái</th><th>Xảy ra lúc</th><th></th></tr></thead>
+    <tbody id="alerts"></tbody>
+  </table>
+
+  <h2>Thiết bị</h2>
+  <table>
+    <thead><tr><th>Mã</th><th>Loại</th><th>Trạng thái</th><th>Pin %</th><th>Cập nhật</th></tr></thead>
+    <tbody id="states"></tbody>
+  </table>
+
+  <h2>Thống kê hub (theo cửa sổ)</h2>
+  <table>
+    <thead><tr><th>Hub</th><th>Hết cửa sổ lúc</th><th>Số event</th><th>Thiết bị hoạt động</th><th>Pin TB %</th></tr></thead>
+    <tbody id="stats"></tbody>
+  </table>
+
+  <script>
+    const states = new Map();  // resourceId -> state
+    const alerts = new Map();  // id -> alert
+    let hubStats = [];
+
+    const time = (iso) => (iso ? new Date(iso).toLocaleTimeString() : "");
+
+    // Tạo 1 dòng bảng từ mảng ô. Dùng textContent -> không chèn HTML lạ
+    function row(cells) {
+      const tr = document.createElement("tr");
+      for (const c of cells) {
+        const td = document.createElement("td");
+        if (c instanceof Node) td.append(c);
+        else { td.textContent = c ?? ""; if (typeof c === "number") td.className = "num"; }
+        tr.append(td);
+      }
+      return tr;
+    }
+    function chip(text) {
+      const s = document.createElement("span");
+      s.className = `chip ${text}`; s.textContent = text; return s;
+    }
+    function fill(id, rows, emptyText) {
+      const tbody = document.getElementById(id);
+      tbody.replaceChildren(...rows);
+      if (!rows.length) {
+        const tr = document.createElement("tr"), td = document.createElement("td");
+        td.colSpan = 5; td.className = "empty"; td.textContent = emptyText; tr.append(td); tbody.append(tr);
+      }
+    }
+
+    function renderStates() {
+      const order = { vehicle: 0, charging_point: 1, connector: 2, parking_space: 3 };
+      const list = [...states.values()].sort((a, b) => order[a.resourceType] - order[b.resourceType] || a.code.localeCompare(b.code));
+      fill("states", list.map((s) => row([s.code, s.resourceType, chip(s.status), s.batteryPercent, time(s.ts)])),
+        "Chưa có dữ liệu — kiểm tra simulator / fake-azure");
+    }
+    function renderAlerts() {
+      const list = [...alerts.values()].sort((a, b) => (b.occurredAt ?? "").localeCompare(a.occurredAt ?? ""));
+      fill("alerts", list.map((a) => {
+        let action = "";
+        if (a.status === "OPEN") {
+          action = document.createElement("button");
+          action.textContent = "Acknowledge";
+          action.onclick = () => fetch(`/api/alerts/${a.id}/ack`, { method: "POST" });
+        }
+        return row([a.alertType, a.code, chip(a.status), time(a.occurredAt), action]);
+      }), "Không có cảnh báo");
+    }
+    function renderStats() {
+      fill("stats", [...hubStats].reverse().slice(0, 10).map((s) =>
+        row([s.hubId.slice(0, 8), time(s.windowEnd), s.events, s.activeResources, s.avgBattery])),
+        "Chưa hết cửa sổ thống kê đầu tiên");
+    }
+
+    const es = new EventSource("/stream");
+    const conn = document.getElementById("conn");
+    es.onopen = () => { conn.textContent = "Đã kết nối"; conn.className = "ok"; };
+    es.onerror = () => { conn.textContent = "Mất kết nối — đang thử lại…"; conn.className = "bad"; };
+
+    es.addEventListener("snapshot", (e) => {
+      const d = JSON.parse(e.data);
+      states.clear(); d.states.forEach((s) => states.set(s.resourceId, s));
+      alerts.clear(); d.alerts.forEach((a) => alerts.set(a.id, a));
+      hubStats = d.hubStats;
+      renderStates(); renderAlerts(); renderStats();
+    });
+    es.addEventListener("state", (e) => { const s = JSON.parse(e.data); states.set(s.resourceId, s); renderStates(); });
+    es.addEventListener("alert", (e) => { const a = JSON.parse(e.data); alerts.set(a.id, a); renderAlerts(); });
+    es.addEventListener("alert_updated", (e) => { const a = JSON.parse(e.data); alerts.set(a.id, a); renderAlerts(); });
+    es.addEventListener("hub_stats", (e) => { hubStats.push(JSON.parse(e.data)); renderStats(); });
+  </script>
+</body>
+</html>

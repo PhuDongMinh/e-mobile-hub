@@ -1,0 +1,1 @@
+{"name":"simulator","type":"module","scripts":{"start":"node --env-file-if-exists=.env src/index.js","test":"node --test"},"dependencies":{"express":"^5.2.1"}}
