@@ -64,3 +64,35 @@ test("summarize đếm theo loại + trạng thái và thống kê pin", () => {
   assert.equal(s.minBattery, 10);
   assert.equal(s.lowBatteryVehicles, 1);
 });
+
+test("catalog.json khớp với seed server (đã chạy npm run sync-catalog)", async () => {
+  const { default: seed } = await import("../../../server/src/seed/catalog.seed.js");
+  const { devices } = loadCatalog();
+  const ids = (type) => devices.filter((d) => d.type === type).map((d) => d.id).sort();
+  const sorted = (rows) => rows.map((r) => r.id).sort();
+
+  assert.deepEqual(ids("vehicle"), sorted(seed.vehicles));
+  assert.deepEqual(ids("parking_space"), sorted(seed.parking_spaces));
+  assert.deepEqual(ids("charging_point"), sorted(seed.charging_points));
+  assert.deepEqual(ids("connector"), sorted(seed.charging_connectors));
+});
+
+test("mỗi xe đỗ đúng hub, đúng loại ô, không đỗ ô PRIVATE_ONLY", () => {
+  const { devices } = loadCatalog();
+  const byId = new Map(devices.map((d) => [d.id, d]));
+  for (const v of devices.filter((d) => d.type === "vehicle" && d.parkingSpaceId)) {
+    const p = byId.get(v.parkingSpaceId);
+    assert.equal(p.hubId, v.hubId, v.code);
+    assert.equal(p.allowedVehicleType, v.category, v.code);
+    assert.notEqual(p.allocationType, "PRIVATE_ONLY", v.code);
+  }
+});
+
+test("xe MAINTENANCE giữ nguyên trạng thái và vị trí qua các tick", () => {
+  const { hubs, devices } = loadCatalog();
+  const v = devices.find((d) => d.type === "vehicle" && d.status === "MAINTENANCE");
+  assert.ok(v, "seed cần có ít nhất 1 xe MAINTENANCE");
+  const before = { ...v };
+  for (let i = 0; i < 200; i++) updateAll(devices, hubs);
+  assert.deepEqual(v, before);
+});

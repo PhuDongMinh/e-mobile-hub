@@ -42,7 +42,7 @@ async function tick() {
 
   // 3. Gửi đi. Lỗi thì báo rồi chạy tiếp, tick sau gửi lại đủ
   try {
-    await send(messages);
+    await send(messages, hubs);
     console.log(`tick ${tickId}: đã gửi ${messages.length} message`);
   } catch (err) {
     console.error(`tick ${tickId}: gửi lỗi - ${err.message}`);
