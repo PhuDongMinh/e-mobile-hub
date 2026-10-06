@@ -1,6 +1,6 @@
 # API Contract UI-15 đến UI-18 (Smart Charging, Simulation & Maintenance)
 
-**Note:** UI-15, UI-16 mình bóc theo figma `system-operator-2` (frame SO-05, SO-06, M-03, M-04). UI-17, UI-18 (Maintenance) lấy theo bản bạn bên Maintenance làm. Tất cả endpoint có version `/api/v1`.
+**Note:** UI-15, UI-16 mình bóc theo figma `system-operator-2` (frame SO-05, SO-06, M-03, M-04). UI-17, UI-18 (Maintenance) mình bóc theo figma frame MT-01, MT-02 + bản bạn bên Maintenance làm. Tất cả endpoint có version `/api/v1`.
 
 UI-15, UI-16 chỉ System Operator gọi được, UI-17, UI-18 chỉ Maintenance gọi được, role khác trả `403`.
 
@@ -563,6 +563,7 @@ Status của mô phỏng:
 ---
 
 ## 3. View Assigned Maintenance Tasks (UI-17 · UC-15)
+*(Ref figma: MT-01, MT-01B, MT-01C, MT-01D)*
 
 ### 3.1 Thông tin chung
 
@@ -583,8 +584,20 @@ Authorization: Bearer <accessToken>
 
 | Trường     | Kiểu   | Bắt buộc | Ràng buộc |
 | ---------- | ------ | -------- | --------- |
-| `status`   | String | Không    | `assigned` \| `in_progress` \| `completed`. Mặc định `assigned`. Đây là **tab**: `in_progress` trả về cả `accepted`, `in_progress`, `blocked`. |
-| `q`        | String | Không    | Tìm theo mã task hoặc mã thiết bị. |
+| `status`   | String | Không    | `assigned` \| `in_progress` \| `completed`. Mặc định `assigned`. Đây là **tab**. |
+| `q`        | String | Không    | Tìm theo mã task hoặc mã thiết bị (ô "Search task or equipment ID"). |
+
+![MT-01 Assigned tasks — Assigned](images/ui15-18/mt-01-assigned.png)
+
+Mapping tab → query → status trả về (ghi chú thiết kế trong frame MT-01B):
+
+| Tab | `status=` | Trả về |
+| --- | --- | --- |
+| Assigned | `assigned` | task có status `assigned` |
+| In progress | `in_progress` | task có status `accepted`, `in_progress` **hoặc** `blocked` — mỗi dòng vẫn giữ badge trạng thái riêng của nó |
+| Completed | `completed` | task có status `completed` |
+
+![MT-01B Assigned tasks — In progress](images/ui15-18/mt-01b-in-progress.png)
 
 ### 3.2 Responses
 
@@ -600,17 +613,37 @@ Authorization: Bearer <accessToken>
       "hubName": "Campus Core Hub",
       "equipmentId": "C-03",
       "incidentId": "IR-2048",
-      "severity": "HIGH",
+      "priority": "high",
       "status": "assigned",
       "assignedAt": "2026-09-25T14:25:00+07:00",
       "completedAt": null
     }
   ],
   "meta": {
-    "counts": { "assigned": 3, "in_progress": 3, "completed": 3 }
+    "counts": { "assigned": 3, "in_progress": 3, "completed": 3 }, // số trên 3 tab
+    "openCount": 6, // = assigned + in_progress, dùng cho badge đỏ "My tasks" ở sidebar
+    "team": { "id": "TEAM-B", "name": "Field Maintenance B", "hubs": ["Campus Core", "Library", "Dorm A"] },
+    "syncedAt": "2026-10-01T14:52:00+07:00" // "Last checked 14:52 · live"
   }
 }
 ```
+
+Danh sách sắp theo `priority` (critical → high → medium → low), cùng priority thì task cũ hơn lên trước ("Sorted by priority, then oldest first"). Bảng ở tab Completed đổi cột `ASSIGNED` thành `COMPLETED`, dùng `completedAt` thay `assignedAt`.
+
+Màu chấm `priority` trên UI:
+
+| `priority` | Màu |
+| --- | --- |
+| `critical` | Đỏ đậm |
+| `high` | Cam |
+| `medium` | Xanh dương |
+| `low` | Xám |
+
+#### Rỗng ("No new tasks")
+
+![MT-01D Assigned tasks — empty queue](images/ui15-18/mt-01d-empty.png)
+
+Không có task nào ở tab đang chọn → vẫn `200`, `data: []`. FE tự hiện khung "No new tasks · New assignments from the System Operator show up here, and you get a notification." + dòng `syncedAt` ở `meta`.
 
 #### Lỗi — `403 Forbidden`
 
@@ -624,11 +657,14 @@ Authorization: Bearer <accessToken>
 
 ### 3.3 Ghi chú
 
-> **Business Rule:** `severity` = `LOW | MEDIUM | HIGH | CRITICAL` (theo enum `incident_severity` trong DB), do System Operator đặt. `meta.counts` dùng cho số trên 3 tab và badge sidebar. Không có task → `data: []`, vẫn `200`.
+> **Business Rule:** `priority` = `low | medium | high | critical`, do System Operator đặt. Khi task mới được giao hoặc bị mở lại, BE bắn socket `maintenance.taskAssigned` để chuông thông báo + badge sidebar tự cập nhật (chữ "Live · synced 4s ago" trên header).
+
+![MT-01C Assigned tasks — Completed (after TASK-001)](images/ui15-18/mt-01c-completed.png)
 
 ---
 
 ## 4. View Task Detail (UI-18 · UC-16 → UC-18)
+*(Ref figma: MT-02A, MT-02B, MT-02C, MT-02E, MT-02H)*
 
 ### 4.1 Thông tin chung
 
@@ -638,6 +674,8 @@ Authorization: Bearer <accessToken>
 | **Endpoint** | `/api/v1/maintenance/tasks/:taskId` |
 | **Method**   | `GET` |
 | **Mô tả**    | Xem chi tiết task: sự cố gốc, thiết bị, ảnh, lịch sử cập nhật và các bước được phép làm tiếp. |
+
+![MT-02A Task detail — assigned](images/ui15-18/mt-02a-task-assigned.png)
 
 ### 4.2 Responses
 
@@ -649,24 +687,41 @@ Authorization: Bearer <accessToken>
   "data": {
     "id": "TASK-001",
     "title": "Inspect charger C-03",
-    "description": "Dây sạc bị hỏng, ko nhận xe.",
-    "hubName": "Campus Core Hub",
-    "equipmentId": "C-03",
-    "incidentId": "IR-2048",
-    "severity": "HIGH",
+    "priority": "high",
     "status": "assigned",
+    "hubName": "Campus Core Hub",
     "assignedAt": "2026-09-25T14:25:00+07:00",
     "assignedBy": { "name": "Trần Quốc Minh", "role": "SYSTEM_OPERATOR" },
-    "photos": ["https://.../ir-2048-1.jpg"],
-    "allowedTransitions": ["accepted"],
-    "block": null,
-    "result": null,
-    "notes": [
+
+    // Thanh tiến trình 4 bước, timestamp null = chưa tới bước đó
+    "steps": [
+      { "name": "assigned", "at": "2026-09-25T14:25:00+07:00" },
+      { "name": "accepted", "at": null },
+      { "name": "in_progress", "at": null },
+      { "name": "completed", "at": null }
+    ],
+
+    "description": "Charging cable is damaged — the charger does not detect the e-bike.", // "PROBLEM REPORTED"
+
+    // 3 card: HUB / EQUIPMENT / INCIDENT
+    "hub": { "id": "HUB-01", "name": "Campus Core Hub", "location": "charging row C" },
+    "equipment": { "id": "C-03", "type": "AC charger 7 kW", "statusNote": "Unavailable since 14:22" },
+    "incident": { "id": "IR-2048", "severity": "high", "reportedAt": "2026-09-25T14:12:00+07:00", "source": "student_report" },
+
+    "photos": ["https://.../ir-2048-1.jpg", "https://.../ir-2048-2.jpg"], // "PHOTOS FROM THE REPORT"
+
+    "draftNote": null, // nội dung ô "NOTE" ngoài form, optional, gửi kèm lần cập nhật kế tiếp
+
+    "allowedTransitions": ["accepted"], // quyết định nút nào hiện
+    "block": null, // có giá trị khi status = blocked (xem 4.3)
+    "result": null, // có giá trị khi status = completed (xem 4.3)
+
+    "activity": [
       {
         "status": "assigned",
-        "author": "Trần Quốc Minh",
-        "text": "Từ sự cố IR-2048, C-03 đã khóa Unavailable.",
-        "createdAt": "2026-09-25T14:25:00+07:00"
+        "actor": { "name": "Trần Quốc Minh", "role": "SYSTEM_OPERATOR" },
+        "note": "From incident IR-2048 (High). C-03 locked as Unavailable.",
+        "at": "2026-09-25T14:25:00+07:00"
       }
     ]
   }
@@ -683,13 +738,53 @@ Authorization: Bearer <accessToken>
 }
 ```
 
-### 4.3 Ghi chú
+### 4.3 Theo từng trạng thái
 
-> `allowedTransitions` quyết định nút hiển thị: `accepted` → Accept task · `in_progress` → Start work / Resume work · `blocked` → Report blocked · `completed` → Mark completed · rỗng → màn chỉ đọc. `block` có giá trị khi `blocked`, `result` có giá trị khi `completed`.
+`allowedTransitions` quyết định nút hiển thị và dòng chữ hướng dẫn phía dưới form:
+
+| `status` | Nút | Chữ hướng dẫn |
+| --- | --- | --- |
+| `assigned` | Accept task | "The System Operator sees your answer right away" |
+| `accepted` | Report blocked · Start work | "Starting work moves the task to In progress" |
+| `in_progress` | Report blocked · Mark completed | "Completing asks for the result of the repair" |
+| `blocked` | Resume work | "Resuming moves the task back to In progress" |
+| `completed` | — (chỉ đọc) | "Read-only - the System Operator reviews the result and reopens it" |
+
+![MT-02B Task detail — accepted](images/ui15-18/mt-02b-task-accepted.png)
+![MT-02C Task detail — in progress](images/ui15-18/mt-02c-task-in-progress.png)
+
+**`block`** có giá trị khi `status: "blocked"`:
+
+```json
+"block": {
+  "reason": "missing_parts",
+  "note": "Replacement cable (Type 2, 5 m) not in the van — waiting for the warehouse.",
+  "blockedAt": "2026-09-25T15:40:00+07:00"
+}
+```
+
+![MT-02E Task detail — blocked](images/ui15-18/mt-02e-task-blocked.png)
+
+**`result`** có giá trị khi `status: "completed"`:
+
+```json
+"result": {
+  "text": "Replaced the charging cable on C-03. Tested with 2 e-bikes — both charge normally.",
+  "reportedBy": "Phạm Minh Đức",
+  "reportedAt": "2026-09-25T16:45:00+07:00"
+}
+```
+
+![MT-02H Task detail — completed](images/ui15-18/mt-02h-task-completed.png)
+
+### 4.4 Ghi chú
+
+> Equipment (`C-03`) bị khoá `Unavailable` từ lúc task được tạo tới khi task `completed` và System Operator mở lại — `equipment.statusNote` đổi thành "Unavailable until SO reopens it" ở bước `in_progress` trở đi.
 
 ---
 
 ## 5. Update Task Status (UI-18 · UC-16, UC-17, UC-18)
+*(Ref figma: MT-02D, MT-02F, MT-02G)*
 
 ### 5.1 Thông tin chung
 
@@ -707,7 +802,7 @@ Client gửi khi bấm **"Accept task" / "Start work" / "Mark blocked" / "Resume
 ```json
 {
   "status": "blocked",
-  "note": "Thiếu dây sạc Type 2, chờ kho.",
+  "note": "Replacement cable (Type 2, 5 m) not in the van — waiting for the warehouse.",
   "blockReason": "missing_parts"
 }
 ```
@@ -717,8 +812,17 @@ Client gửi khi bấm **"Accept task" / "Start work" / "Mark blocked" / "Resume
 | Trường        | Kiểu   | Bắt buộc | Ràng buộc |
 | ------------- | ------ | -------- | --------- |
 | `status`      | String | Có       | `accepted` \| `in_progress` \| `blocked` \| `completed`, phải nằm trong `allowedTransitions`. |
-| `note`        | String | Khi `completed` | Tối đa 1000 ký tự. Khi `completed` là **kết quả sửa**, bắt buộc. |
-| `blockReason` | String | Khi `blocked`   | `missing_parts` \| `no_access` \| `safety_risk` \| `other`. |
+| `note`        | String | Khi `completed` | Tối đa 1000 ký tự. Khi `completed` đây là field `Result` trong modal, **bắt buộc**. Khi `accepted`/`in_progress` thì optional, lấy từ ô "NOTE" ngoài form nếu người dùng có gõ sẵn. |
+| `blockReason` | String | Khi `blocked`   | `missing_parts` (Missing parts or tools) \| `no_access` (Cannot access the equipment) \| `safety_risk` (Safety risk - needs another team) \| `other`. |
+
+**Report blocked** (modal MT-02D), 4 lựa chọn đúng theo UI:
+
+![MT-02D Report blocked (modal)](images/ui15-18/mt-02d-report-blocked-modal.png)
+
+**Report result** (modal MT-02F / MT-02G) — nút "Complete task" bị khoá tới khi `note` (Result) có nội dung:
+
+![MT-02F Report result — empty](images/ui15-18/mt-02f-report-result-modal-empty.png)
+![MT-02G Report result — filled](images/ui15-18/mt-02g-report-result-modal-filled.png)
 
 ### 5.2 Responses
 
@@ -765,7 +869,7 @@ Client gửi khi bấm **"Accept task" / "Start work" / "Mark blocked" / "Resume
 
 ### 5.3 Ghi chú
 
-> **Business Rule:** Luồng `assigned → accepted → in_progress → completed`; từ `accepted`/`in_progress` có thể sang `blocked`, và `blocked → in_progress` khi làm tiếp. Mỗi lần cập nhật thêm 1 dòng vào `notes` và báo cho System Operator. Thiết bị vẫn **Unavailable** cho tới khi SO mở lại.
+> **Business Rule:** Luồng `assigned → accepted → in_progress → completed`; từ `accepted`/`in_progress` có thể sang `blocked`, và `blocked → in_progress` khi làm tiếp. Mỗi lần cập nhật thêm 1 dòng vào `activity` và báo cho System Operator (socket `maintenance.taskStatusChanged`). Thiết bị vẫn **Unavailable** cho tới khi SO mở lại.
 
 ---
 
