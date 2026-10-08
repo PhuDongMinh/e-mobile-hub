@@ -40,6 +40,7 @@ pids
 .env.test.local
 .env.production.local
 *.env
+**/.env*
 
 # ESLint/Prettier
 .eslintcache
@@ -62,3 +63,6 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+# Others
+notes

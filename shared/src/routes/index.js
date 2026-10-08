@@ -1,16 +1,49 @@
+const BASE_V1 = '/api/v1';
+
+export const API_V1_ROUTES = {
+  HEALTH: '/api/health',
+  AUTH: {
+    REGISTER: `${BASE_V1}/auth/register`,
+    LOGIN: `${BASE_V1}/auth/login`,
+    DEMO_LOGIN: `${BASE_V1}/auth/demo-login`,
+    ME: `${BASE_V1}/auth/me`,
+  },
+  ADMINS: {
+    CREATE_SYSOP: `${BASE_V1}/admins/create-sysop`,
+  },
+  USERS: {
+    STAFF: `${BASE_V1}/users/staff`,
+    LIST: `${BASE_V1}/users`,
+    DETAIL: (id) => `${BASE_V1}/users/${id}`,
+  },
+  BOOKINGS: {
+    RESERVE_VEHICLE: `${BASE_V1}/bookings/reservations/vehicles`,
+  },
+  VEHICLES: `${BASE_V1}/vehicles`,
+  HUBS: `${BASE_V1}/hubs`,
+  RESERVATIONS: `${BASE_V1}/reservations`,
+  TRIPS: `${BASE_V1}/trips`,
+  PARKING: `${BASE_V1}/parking`,
+  CHARGING: `${BASE_V1}/charging`,
+  INCIDENTS: `${BASE_V1}/incidents`,
+  DISPATCH: `${BASE_V1}/dispatch`,
+  MAINTENANCE: `${BASE_V1}/maintenance`,
+  DASHBOARD: `${BASE_V1}/dashboard`,
+};
+
 export const API_ROUTES = {
   HEALTH: '/api/health',
-  AUTH_LOGIN: '/api/auth/demo-login',
-  VEHICLES: '/api/vehicles',
-  HUBS: '/api/hubs',
-  RESERVATIONS: '/api/reservations',
-  TRIPS: '/api/trips',
-  PARKING: '/api/parking',
-  CHARGING: '/api/charging',
-  INCIDENTS: '/api/incidents',
-  DISPATCH: '/api/dispatch',
-  MAINTENANCE: '/api/maintenance',
-  DASHBOARD: '/api/dashboard',
+  AUTH_LOGIN: `${BASE_V1}/auth/demo-login`,
+  VEHICLES: `${BASE_V1}/vehicles`,
+  HUBS: `${BASE_V1}/hubs`,
+  RESERVATIONS: `${BASE_V1}/reservations`,
+  TRIPS: `${BASE_V1}/trips`,
+  PARKING: `${BASE_V1}/parking`,
+  CHARGING: `${BASE_V1}/charging`,
+  INCIDENTS: `${BASE_V1}/incidents`,
+  DISPATCH: `${BASE_V1}/dispatch`,
+  MAINTENANCE: `${BASE_V1}/maintenance`,
+  DASHBOARD: `${BASE_V1}/dashboard`,
 };
 
 export default API_ROUTES;

@@ -22,6 +22,11 @@ npm install
 npm run dev
 ```
 
+## Rebuild shared
+```bash
+npx tsc --project shared/tsconfig.json
+```
+
 This starts the client and server together. The client runs on `http://localhost:5173` and the server listens on `http://localhost:4000`.
 
 ## Project layout
