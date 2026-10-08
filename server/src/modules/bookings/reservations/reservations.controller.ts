@@ -1,9 +1,15 @@
 import { Request, Response } from 'express';
 import { reservationService } from './reservations.service';
-import { CreateVehicleReservationRequest } from './reservation.dto';
+import { 
+  CreateVehicleReservationRequest, 
+  CreateVehicleReservationResponse
+} from './reservation.dto';
 
 export class ReservationController {
-  async reserveVehicle(req: Request, res: Response): Promise<void> {
+  async reserveVehicle(
+    req: Request, 
+    res: Response<CreateVehicleReservationResponse> 
+  ): Promise<void> {
     try {
       const dto: CreateVehicleReservationRequest = req.body;
       

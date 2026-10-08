@@ -1,8 +1,8 @@
-import { IVehicleReservationRepository } from './reservations.repository';
-import { VehicleReservation } from './reservation.model';
+import { IVehicleReservationRepository } from './reservations.repo';
+import { VehicleReservation } from '../reservation.model';
 import { ReservationStatus } from '@e-mobile-hub/shared/domain/enum';
 import { randomUUID } from 'crypto';
-import { state } from '../../../state/memory/state';
+import { state } from '../../../../state/memory/state';
 
 export class VehicleReservationMockRepository implements IVehicleReservationRepository {
   async findAll(): Promise<VehicleReservation[]> {
