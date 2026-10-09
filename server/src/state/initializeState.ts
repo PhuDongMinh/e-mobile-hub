@@ -1,20 +1,18 @@
 import state from './memory/state.js';
 import { mockSeed } from '../seed/demoData.js';
+import { ReservationStatus, IncidentStatus } from '@e-mobile-hub/shared/domain/enum';
 
 export function initializeState() {
   state.users = [...mockSeed.users];
   state.hubs = [...mockSeed.hubs];
   state.vehicles = [...mockSeed.vehicles];
-  state.reservations = [...mockSeed.reservations];
-  state.parking = [...mockSeed.parking];
-  state.charging = [...mockSeed.charging];
+  state.vehicleReservations = [...mockSeed.vehicleReservations];
   state.incidents = [...mockSeed.incidents];
-  state.maintenance = [...mockSeed.maintenance];
 
   state.dashboard = {
     totalVehicles: state.vehicles.length,
-    activeTrips: state.reservations.filter((reservation) => reservation.status === 'active').length,
-    openIncidents: state.incidents.filter((incident) => incident.status !== 'resolved').length,
+    activeTrips: state.vehicleReservations.filter((r) => r.status === ReservationStatus.CHECKED_IN).length,
+    openIncidents: state.incidents.filter((i) => i.status !== IncidentStatus.RESOLVED && i.status !== IncidentStatus.CLOSED).length,
     utilizationRate: 68,
   };
 

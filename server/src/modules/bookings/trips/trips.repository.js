@@ -1,4 +1,4 @@
-import state from '../../state/memory/state.js';
+import state from '../../../state/memory/state';
 
 export function getTripsRepositoryData() {
   return state.trips ?? [];
