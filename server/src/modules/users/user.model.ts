@@ -2,7 +2,7 @@ import { Role, UserStatus } from '@e-mobile-hub/shared/domain/enum';
 
 export interface User {
   id: string;
-  email: string; // Encouraged to add VNU student email recognition
+  email: string;
   phoneNumber?: string | null;
   passwordHash: string;
   fullName: string;

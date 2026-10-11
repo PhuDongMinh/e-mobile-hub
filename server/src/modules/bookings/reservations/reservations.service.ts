@@ -1,4 +1,4 @@
-import { VehicleReservationMockRepository } from './reservations.mock.repository';
+import { VehicleReservationMockRepository } from './repository/reservations.mock.repo';
 import { VehicleMockRepository } from '../../vehicles/vehicles.mock.repository';
 import { CreateVehicleReservationRequest } from './reservation.dto';
 import { VehicleStatus, ReservationStatus } from '@e-mobile-hub/shared/domain/enum';

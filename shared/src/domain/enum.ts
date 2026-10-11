@@ -57,7 +57,6 @@ export enum VehicleStatus {
 export enum UserStatus {
   ACTIVE = 'ACTIVE',                 // Normal operation
   SUSPENDED = 'SUSPENDED',           // Temporarily locked due to violations
-  PENDING_VERIFICATION = 'PENDING_VERIFICATION', // Awaiting university ID verification
   INACTIVE = 'INACTIVE'              // Deactivated
 }
 

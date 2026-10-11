@@ -1,15 +1,16 @@
-import { Hub } from '../../modules/hubs/hub.model';
-import { Vehicle, VehicleType } from '../../modules/vehicles/vehicle.model';
-import { User } from '../../modules/users/user.model';
-import { ParkingSpace } from '../../modules/parking/parking.model';
-import { ChargingPoint, ChargingConnector } from '../../modules/charging/charging.model';
-import { VehicleReservation, ParkingReservation, ChargingReservation, SmartChargingPolicy } from '../../modules/bookings/reservations/reservation.model';
-import { ParkingSession, ChargingSession } from '../../modules/bookings/sessions/session.model';
-import { Trip } from '../../modules/bookings/trips/trip.model';
-import { Incident } from '../../modules/incidents/incident.model';
-import { DispatchOrder, DispatchOrderItem } from '../../modules/dispatch/dispatch.model';
-import { SimulationScenario } from '../../modules/simulation/simulation.model';
-import { VehicleTelemetryLog, HubStateLog } from '../../realtime/model';
+import { Hub } from '../../modules/hubs/hub.model.js';
+import { Vehicle, VehicleType } from '../../modules/vehicles/vehicle.model.js';
+import { User } from '../../modules/users/user.model.js';
+import { ParkingSpace } from '../../modules/parking/parking.model.js';
+import { ChargingPoint, ChargingConnector } from '../../modules/charging/charging.model.js';
+import { VehicleReservation, ParkingReservation, ChargingReservation, SmartChargingPolicy } from '../../modules/bookings/reservations/reservation.model.js';
+import { ParkingSession, ChargingSession } from '../../modules/bookings/sessions/session.model.js';
+import { Trip } from '../../modules/bookings/trips/trip.model.js';
+import { Incident } from '../../modules/incidents/incident.model.js';
+import { DispatchOrder, DispatchOrderItem } from '../../modules/dispatch/dispatch.model.js';
+import { SimulationScenario } from '../../modules/simulation/simulation.model.js';
+import { VehicleTelemetryLog, HubStateLog } from '../../realtime/model.js';
+import { mockSeed } from '../../seed/demoData.js';
 
 export interface AppState {
   users: User[];
@@ -41,14 +42,14 @@ export interface AppState {
 }
 
 export const state: AppState = {
-  users: [],
-  hubs: [],
-  parkingSpaces: [],
-  chargingPoints: [],
+  users: [...mockSeed.users],
+  hubs: [...mockSeed.hubs],
+  parkingSpaces: [...(mockSeed.parkingSpaces || [])],
+  chargingPoints: [...(mockSeed.chargingPoints || [])],
   chargingConnectors: [],
   vehicleTypes: [],
-  vehicles: [],
-  vehicleReservations: [],
+  vehicles: [...mockSeed.vehicles],
+  vehicleReservations: [...mockSeed.vehicleReservations],
   parkingReservations: [],
   chargingReservations: [],
   smartChargingPolicies: [],
@@ -57,15 +58,15 @@ export const state: AppState = {
   chargingSessions: [],
   dispatchOrders: [],
   dispatchOrderItems: [],
-  incidents: [],
+  incidents: [...mockSeed.incidents],
   simulationScenarios: [],
   vehicleTelemetryLogs: [],
   hubStateLogs: [],
   dashboard: {
-    totalVehicles: 0,
-    activeTrips: 0,
-    openIncidents: 0,
-    utilizationRate: 0,
+    totalVehicles: mockSeed.vehicles.length,
+    activeTrips: mockSeed.vehicleReservations.length,
+    openIncidents: mockSeed.incidents.length,
+    utilizationRate: 68,
   },
 };
 
