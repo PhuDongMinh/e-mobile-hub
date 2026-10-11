@@ -17,7 +17,7 @@ export interface AppState {
   hubs: Hub[];
   parkingSpaces: ParkingSpace[];
   chargingPoints: ChargingPoint[];
-  chargingConnectors: ChargingConnector[];
+  // chargingConnectors: ChargingConnector[]; Removed
   vehicleTypes: VehicleType[];
   vehicles: Vehicle[];
   vehicleReservations: VehicleReservation[];
@@ -46,7 +46,7 @@ export const state: AppState = {
   hubs: [...mockSeed.hubs],
   parkingSpaces: [...(mockSeed.parkingSpaces || [])],
   chargingPoints: [...(mockSeed.chargingPoints || [])],
-  chargingConnectors: [],
+  // chargingConnectors: [],
   vehicleTypes: [],
   vehicles: [...mockSeed.vehicles],
   vehicleReservations: [...mockSeed.vehicleReservations],

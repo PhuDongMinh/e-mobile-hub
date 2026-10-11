@@ -6,8 +6,8 @@ export enum HubStatus {
 
 export enum VehicleCategory {
   E_BIKE = 'E_BIKE',                 // Electric bike
-  E_MOTORCYCLE = 'E_MOTORCYCLE',     // Electric motorcycle
-  E_CAR = 'E_CAR'                    // 4-wheel electric vehicle (buggy/car)
+  E_MOPED = 'E_MOPED',               // UPDATE
+  E_MOTORCYCLE = 'E_MOTORCYCLE'      // Electric motorcycle
 }
 
 export enum SpaceAllocationType {
@@ -23,26 +23,20 @@ export enum ParkingSpaceStatus {
   MAINTENANCE = 'MAINTENANCE'        // Under maintenance / faulty
 }
 
+// UPDATE: Merge enum ConnectorType with ChargingPointStatus
 export enum ChargingPointStatus {
-  OPERATIONAL = 'OPERATIONAL',       // Working normally
-  FAULTED = 'FAULTED',               // Hardware issue
-  OFFLINE = 'OFFLINE',               // Network or telemetry disconnected
-  MAINTENANCE = 'MAINTENANCE'        // Under maintenance
+  OPERATIONAL = 'OPERATIONAL',       // Sống n
+  FAULTED = 'FAULTED',               // Hư hỏng phần cứng
+  OFFLINE = 'OFFLINE',               // Mất mạng
+  MAINTENANCE = 'MAINTENANCE',       // Đang bảo trì
+
+  AVAILABLE = 'AVAILABLE',           // Rảnh
+  OCCUPIED = 'OCCUPIED',             // Đã cắm cáp nhưng chưa sạc
+  CHARGING = 'CHARGING',             // Đang sạc
+  RESERVED = 'RESERVED'              // Đang bị giữ chỗ
 }
 
-export enum ConnectorType {
-  AC_STANDARD_PLUG = 'AC_STANDARD_PLUG', // Standard 220V AC plug
-  TYPE_2 = 'TYPE_2',                     // Type 2 charging standard
-  DC_FAST = 'DC_FAST'                    // DC fast charging
-}
-
-export enum ConnectorStatus {
-  AVAILABLE = 'AVAILABLE',           // Ready for use
-  OCCUPIED = 'OCCUPIED',             // Plugged in but not charging
-  CHARGING = 'CHARGING',             // Actively transferring power
-  RESERVED = 'RESERVED',             // Reserved for priority vehicles
-  FAULTED = 'FAULTED'                // Connector malfunction
-}
+// UPDATE: Remove enum ConnectorStatus 
 
 export enum VehicleStatus {
   AVAILABLE = 'AVAILABLE',           // Ready for rental
@@ -51,12 +45,13 @@ export enum VehicleStatus {
   CHARGING = 'CHARGING',             // Plugged in at a hub
   MAINTENANCE = 'MAINTENANCE',       // Faulty or awaiting repair
   RELOCATING = 'RELOCATING',         // Being dispatched between hubs
-  INACTIVE = 'INACTIVE'              // Decommissioned or private vehicle not checked in
+  UNAVAILABLE = 'UNAVAILABLE'              // Decommissioned or private vehicle not checked in
 }
 
 export enum UserStatus {
   ACTIVE = 'ACTIVE',                 // Normal operation
   SUSPENDED = 'SUSPENDED',           // Temporarily locked due to violations
+  // UPDATE: Removed PENDING_VERIFICATION
   INACTIVE = 'INACTIVE'              // Deactivated
 }
 
@@ -89,17 +84,16 @@ export enum TripStatus {
 }
 
 export enum ParkingSessionStatus {
-  ACTIVE = 'ACTIVE',                 // Vehicle is currently parked
-  COMPLETED = 'COMPLETED',           // Left the parking space normally
-  OVERSTAY = 'OVERSTAY',             // Exceeded reserved time (incurs penalty)
-  TERMINATED_ERROR = 'TERMINATED_ERROR' // Terminated due to error
+  BOOKED = 'BOOKED',                 // UPDATE
+  HELD = 'HELD',                     // UPDATE
+  PARKED = 'PARKED',                 // UPDATE
+  REJECT = 'REJECT'                  // UPDATE
 }
 
 export enum ChargingSessionStatus {
-  CHARGING = 'CHARGING',             // Actively receiving power
-  COMPLETED = 'COMPLETED',           // Charging finished
-  CANCELLED = 'CANCELLED',           // Cancelled by user or system
-  TERMINATED_ERROR = 'TERMINATED_ERROR' // Stopped due to hardware error/overheating
+  CONFIRM = 'CONFIRM',               // UPDATE
+  CHARGING = 'CHARGING',             // UPDATE
+  REJECT = 'REJECT'                  // UPDATE
 }
 
 export enum DispatchOrderStatus {
@@ -112,7 +106,6 @@ export enum DispatchOrderStatus {
 export enum IncidentTargetType {
   VEHICLE = 'VEHICLE',               // Vehicle issue (flat tire, battery fault)
   CHARGING_POINT = 'CHARGING_POINT', // Entire charging point issue (power loss, mainboard)
-  CONNECTOR = 'CONNECTOR',           // Single connector issue
   PARKING_SPACE = 'PARKING_SPACE',   // Dock lock or sensor issue
   HUB_FACILITY = 'HUB_FACILITY'      // General hub infrastructure issue (power outage, flood)
 }
