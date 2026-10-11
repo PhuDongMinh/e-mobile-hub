@@ -21,10 +21,10 @@ import { ChargingPoint } from '../modules/charging/charging.model';
 import { Incident } from '../modules/incidents/incident.model';
 
 export const demoUsers: User[] = [
-  { id: 'user-student-1', fullName: 'Student Demo', role: Role.STUDENT, email: 'student@demo.com', passwordHash: 'hash', status: UserStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'user-system-operator-1', fullName: 'System Operator Demo', role: Role.SYSTEM_OPERATOR, email: 'sys@demo.com', passwordHash: 'hash', status: UserStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'user-hub-operator-1', fullName: 'Hub Operator Demo', role: Role.HUB_OPERATOR, email: 'hub@demo.com', passwordHash: 'hash', managedHubId: 'hub-1', status: UserStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'user-maintenance-1', fullName: 'Maintenance Demo', role: Role.MAINTENANCE_STAFF, email: 'maint@demo.com', passwordHash: 'hash', status: UserStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'user-student-1', fullName: 'Student Demo', role: Role.STUDENT, email: 'student@hcmut.edu.vn', passwordHash: '$2b$10$KkD7n5EfnmTC/1udUn6xwONRuK9OPAfQzJ0tX6/y90xPo0q7E72ku', status: UserStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'user-system-operator-1', fullName: 'System Operator Demo', role: Role.SYSTEM_OPERATOR, email: 'sys@demo.com', passwordHash: '$2b$10$V1IkMSkQDoVfvsvK2QB8beBS7wiz2GGeMA74mfKwCObq1iJXV7Iyu', status: UserStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'user-hub-operator-1', fullName: 'Hub Operator Demo', role: Role.HUB_OPERATOR, email: 'hub@demo.com', passwordHash: '$2b$10$cH0tz7rWpjTcc63vM4Uho.ficaONL/7QleTmhdLFTZnWEaoyKdDaG', managedHubId: 'hub-1', status: UserStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'user-maintenance-1', fullName: 'Maintenance Demo', role: Role.MAINTENANCE_STAFF, email: 'maint@demo.com', passwordHash: '$2b$10$ocj75nqBi1wzpM1m.PTEvOynNjRSH7VGgDdB9aervK2ZqrBlJnKcm', status: UserStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
 ];
 
 export const demoHubs: Hub[] = [

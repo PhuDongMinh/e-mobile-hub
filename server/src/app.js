@@ -6,8 +6,13 @@ import { API_ROUTES } from '@e-mobile-hub/shared/routes';
 import { initializeState } from './state/initializeState.js';
 import { configureSocket } from './realtime/socket.js';
 import { eventBus } from './core/events/EventBus.js';
-import { authRoutes } from './modules/auth/auth.routes.js';
+import authRoutes from './modules/auth/auth.routes.js';
 import reservationRoutes from './modules/bookings/reservations/reservations.routes.js';
+import adminRoutes from './modules/admin/admin.routes.js';
+import userRoutes from './modules/users/user.routes.js';
+import { errorMiddleware } from './core/errors/error.middleware.js';
+import swaggerUi from 'swagger-ui-express';
+import { swaggerSpec } from './core/configs/swagger.config.js';
 
 export function createApp() {
   const app = express();
@@ -16,57 +21,86 @@ export function createApp() {
 
   initializeState();
 
-  app.get(API_ROUTES.HEALTH, (req, res) => {
+  // Swagger Documentation Endpoints
+  app.use(
+    '/api/docs',
+    swaggerUi.serve,
+    swaggerUi.setup(swaggerSpec, {
+      swaggerOptions: {
+        defaultModelsExpandDepth: -1,
+        tagsSorter: 'alpha',
+        operationsSorter: 'alpha', // Ẩn phần Schemas ở cuối trang
+      },
+    })
+  );
+  app.get('/api/docs.json', (_req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.send(swaggerSpec);
+  });
+
+  // Health check endpoint
+  app.get(API_ROUTES.HEALTH, (_req, res) => {
     res.json({
       success: true,
       message: 'E-Mobile Hub API is running',
     });
   });
 
-  app.use('/api/auth', authRoutes);
+  // ---------------------------------------------------------------------------
+  // API Version 1 Router (/api/v1)
+  // ---------------------------------------------------------------------------
+  const v1Router = express.Router();
 
-  // New Booking Routes
-  app.use('/api/bookings/reservations', reservationRoutes);
+  v1Router.use('/admins', adminRoutes);
+  v1Router.use('/auth', authRoutes);
+  v1Router.use('/users', userRoutes);
+  v1Router.use('/bookings/reservations', reservationRoutes);
 
-  app.get('/api/vehicles', (req, res) => {
+  v1Router.get('/vehicles', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.vehicles ?? [] });
   });
 
-  app.get('/api/hubs', (req, res) => {
+  v1Router.get('/hubs', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.hubs ?? [] });
   });
 
-  app.get('/api/reservations', (req, res) => {
+  v1Router.get('/reservations', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.reservations ?? [] });
   });
 
-  app.get('/api/trips', (req, res) => {
+  v1Router.get('/trips', (_req, res) => {
     res.json({ success: true, data: [] });
   });
 
-  app.get('/api/parking', (req, res) => {
+  v1Router.get('/parking', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.parking ?? [] });
   });
 
-  app.get('/api/charging', (req, res) => {
+  v1Router.get('/charging', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.charging ?? [] });
   });
 
-  app.get('/api/incidents', (req, res) => {
+  v1Router.get('/incidents', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.incidents ?? [] });
   });
 
-  app.get('/api/dispatch', (req, res) => {
+  v1Router.get('/dispatch', (_req, res) => {
     res.json({ success: true, data: [] });
   });
 
-  app.get('/api/maintenance', (req, res) => {
+  v1Router.get('/maintenance', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.maintenance ?? [] });
   });
 
-  app.get('/api/dashboard', (req, res) => {
+  v1Router.get('/dashboard', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.dashboard ?? {} });
   });
+
+  // Mount API V1
+  app.use('/api/v1', v1Router);
+
+  // Centralized Error Handling Middleware (Always at the very end of routes)
+  app.use(errorMiddleware);
 
   const httpServer = createServer(app);
   const io = new Server(httpServer, {
