@@ -1,10 +1,13 @@
 export const APP_ROUTES = {
   LOGIN: '/login',
+  FORGOT_PASSWORD: '/forgot-password',
   REGISTER: '/register',
   HOME: '/',
   SEARCH: '/student/search',
+  STUDENT_HUB_DETAIL: '/student/hub/:id',
   VEHICLE_DETAIL: '/student/vehicle/:id',
   RESERVATIONS: '/student/reservations',
+  RESERVATION_HOLD: '/student/reservations/active',
   PICKUP: '/student/pickup',
   ACTIVE_TRIP: '/student/trip',
   PARKING: '/student/parking',

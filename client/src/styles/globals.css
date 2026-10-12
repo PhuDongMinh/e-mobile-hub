@@ -1,5 +1,37 @@
 @import "tailwindcss";
 
+@theme {
+  --font-display: Manrope, Inter, system-ui, sans-serif;
+  --font-body: Inter, system-ui, sans-serif;
+
+  --color-hub-surface: #ffffff;
+  --color-hub-map: #e7eae4;
+  --color-hub-ink: #000000;
+  --color-hub-ink-muted: #5b635c;
+  --color-hub-ink-subtle: #737373;
+  --color-hub-icon-inactive: #757575;
+  --color-hub-map-line: #d1d9cc;
+  --color-hub-border: #dde3da;
+  --color-hub-divider: #e8e8e8;
+  --color-hub-primary: #00dd00;
+  --color-hub-primary-active: #00a100;
+  --color-hub-primary-deep: #057a0e;
+  --color-hub-neutral-pressed: #dcdcdc;
+  --color-hub-available: #057a0e;
+  --color-hub-unavailable: #c42b2b;
+  --color-hub-unavailable-pressed: #a32222;
+  --color-hub-unavailable-bg: #feecec;
+  --color-hub-reserved: #a86100;
+  --color-hub-charging: #0b62c4;
+  --color-hub-queued: #6d28d9;
+  --color-hub-offline: #6e756f;
+
+  --shadow-hub-card: 0 8px 24px 0 rgb(0 0 0 / 0.1);
+  --shadow-hub-sheet: 0 -2px 12px 0 rgb(0 0 0 / 0.12);
+  --shadow-hub-pill: 0 4px 12px 0 rgb(0 0 0 / 0.12);
+  --radius-hub-card: 20px;
+}
+
 :root {
   color-scheme: dark;
   font-family: Inter, system-ui, sans-serif;

@@ -1,12 +1,15 @@
 import { Outlet } from 'react-router-dom';
+import StudentBottomNav from '../components/student/StudentBottomNav.jsx';
 
 export default function StudentLayout() {
   return (
-    <div className="min-h-screen bg-slate-950 p-6">
-      <header className="mb-6 border-b border-slate-700 pb-4">
-        <h1 className="text-2xl font-bold">Student Portal</h1>
-      </header>
-      <Outlet />
+    <div className="min-h-screen bg-hub-surface font-body text-hub-ink">
+      <div className="mx-auto flex h-dvh max-w-[375px] flex-col">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <Outlet />
+        </div>
+        <StudentBottomNav />
+      </div>
     </div>
   );
 }

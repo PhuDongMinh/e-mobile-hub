@@ -3,9 +3,12 @@ import StudentLayout from '../layouts/StudentLayout.jsx';
 import OperatorLayout from '../layouts/OperatorLayout.jsx';
 import MaintenanceLayout from '../layouts/MaintenanceLayout.jsx';
 import UI01LoginPage from '../pages/auth/UI01LoginPage.jsx';
+import UI01ForgotPasswordPage from '../pages/auth/UI01ForgotPasswordPage.jsx';
 import UI02RegisterPage from '../pages/auth/UI02RegisterPage.jsx';
 import UI03SearchVehicleHubPage from '../pages/student/UI03SearchVehicleHubPage.jsx';
+import UI03HubDetailPage from '../pages/student/UI03HubDetailPage.jsx';
 import UI04VehicleDetailReservePage from '../pages/student/UI04VehicleDetailReservePage.jsx';
+import UI04ReservationHoldPage from '../pages/student/UI04ReservationHoldPage.jsx';
 import UI05MyReservationsPage from '../pages/student/UI05MyReservationsPage.jsx';
 import UI06PickupPage from '../pages/student/UI06PickupPage.jsx';
 import UI07ActiveTripReturnPage from '../pages/student/UI07ActiveTripReturnPage.jsx';
@@ -27,13 +30,16 @@ export default function AppRouter() {
   return (
     <Routes>
       <Route path="/login" element={<UI01LoginPage />} />
+      <Route path="/forgot-password" element={<UI01ForgotPasswordPage />} />
       <Route path="/register" element={<UI02RegisterPage />} />
       <Route path="/" element={<Navigate to="/login" replace />} />
 
       <Route path="/student" element={<StudentLayout />}>
         <Route path="search" element={<UI03SearchVehicleHubPage />} />
+        <Route path="hub/:id" element={<UI03HubDetailPage />} />
         <Route path="vehicle/:id" element={<UI04VehicleDetailReservePage />} />
         <Route path="reservations" element={<UI05MyReservationsPage />} />
+        <Route path="reservations/active" element={<UI04ReservationHoldPage />} />
         <Route path="pickup" element={<UI06PickupPage />} />
         <Route path="trip" element={<UI07ActiveTripReturnPage />} />
         <Route path="parking" element={<UI08ParkingReservationPage />} />
