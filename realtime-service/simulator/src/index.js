@@ -1,60 +1,59 @@
-import { loadCatalog } from "./devices.js";
-import { updateAll } from "./rules.js";
-import { send } from "./sender.js";
-import { startServer } from "./server.js";
+import { randomUUID } from "node:crypto";
+import { loadConfig } from "./config.js";
+import { createSimulationService } from "./application/simulation.service.js";
+import { createPublisher } from "./infrastructure/publisher.js";
+import { createEventMapper } from "./infrastructure/mappers/event.mapper.js";
+import { createEventHubClient } from "./infrastructure/eventhub.client.js";
+import { createTelemetryClient } from "./infrastructure/telemetry.client.js";
+import { toBackendState } from "./infrastructure/mappers/state.mapper.js";
+import { startHttpServer } from "./presentation/http.js";
+import { startTickJob } from "./presentation/tick.job.js";
 
-const TICK_SECONDS = Number(process.env.TICK_SECONDS ?? 5);
-const PORT = Number(process.env.PORT ?? 7071);
+const config = loadConfig();
+const runId = `live-${randomUUID()}`;
 
-const { hubs, devices } = loadCatalog();
-let tickId = 0;
+const eventHub = config.eventHub.connectionString
+  ? createEventHubClient({ connectionString: config.eventHub.connectionString, eventHubName: config.eventHub.name })
+  : null;
+const fakeAzure = config.fakeAzure.url ? createTelemetryClient(config.fakeAzure) : null;
 
-// Biến 1 thiết bị thành 1 message JSON
-function toMessage(d, ts) {
-  const msg = {
-    tickId,
-    ts,
-    hubId: d.hubId,              // xe đang chạy -> null
-    resourceType: d.type,
-    resourceId: d.id,            // uuid trong DB
-    code: d.code,                // mã dễ đọc (EB-2041, P-A01, CP-01#1)
-    status: d.status,
-  };
-  if (d.type === "vehicle") {
-    msg.batteryPercent = d.battery;
-    msg.latitude = d.lat;
-    msg.longitude = d.lng;
-    msg.speedKmh = Math.round(d.speedKmh * 10) / 10;
-    msg.isCharging = d.status === "CHARGING";
-  }
-  return msg;
+const simulation = createSimulationService({
+  worldOptions: config.world,
+  minutesPerTick: config.minutesPerTick,
+  publish: createPublisher({
+    toEvents: createEventMapper({ runId, minutesPerTick: config.minutesPerTick }),
+    eventHub,
+    fakeAzure,
+    partitionKey: runId,
+    printTable: config.printTable,
+    cooldownMs: config.azureCooldownSeconds * 1000,
+  }),
+});
+
+const server = startHttpServer({
+  port: config.port,
+  getState: () => toBackendState(simulation.getWorld(), { createdAt: simulation.getStartedAt(), updatedAt: new Date() }),
+});
+const stopTicks = startTickJob({ simulation, intervalSeconds: config.tickSeconds });
+
+const world = simulation.getWorld();
+const sinks = [eventHub && "Azure Event Hub", fakeAzure && (eventHub ? "fake-azure (dự phòng)" : "fake-azure")].filter(Boolean);
+console.log(
+  `Simulator ${runId}: ${world.hubs.length} hub, ${world.vehicles.length} xe, ${world.parkingSpaces.length} ô đỗ, ` +
+    `${world.chargingPoints.length} trụ sạc, ${world.connectors.length} connector; ` +
+    `mỗi ${config.tickSeconds}s một tick (${config.minutesPerTick} phút giả lập), seed ${config.world.seed}; ` +
+    `gửi tới: ${sinks.length ? sinks.join(" + ") : "chỉ in ra màn hình"}`,
+);
+
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`${signal}: đang dừng simulator...`);
+  stopTicks();
+  server.close();
+  await eventHub?.close();
+  process.exit(0);
 }
-
-async function tick() {
-  tickId++;
-
-  // 1. Cập nhật trạng thái mọi thiết bị theo luật
-  updateAll(devices, hubs);
-
-  // 2. Đóng gói. Cả tick dùng chung 1 ts
-  const ts = new Date().toISOString();
-  const messages = devices.map((d) => toMessage(d, ts));
-
-  // 3. Gửi đi. Lỗi thì báo rồi chạy tiếp, tick sau gửi lại đủ
-  try {
-    await send(messages, hubs);
-    console.log(`tick ${tickId}: đã gửi ${messages.length} message`);
-  } catch (err) {
-    console.error(`tick ${tickId}: gửi lỗi - ${err.message}`);
-  }
-}
-
-// Gửi xong mới hẹn tick sau -> không bao giờ 2 tick chạy chồng nhau
-async function loop() {
-  await tick();
-  setTimeout(loop, TICK_SECONDS * 1000);
-}
-
-startServer(devices, PORT);
-console.log(`Simulator: ${devices.length} thiết bị, mỗi ${TICK_SECONDS}s một tick`);
-loop();
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

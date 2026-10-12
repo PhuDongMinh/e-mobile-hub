@@ -1,72 +1,47 @@
 # Realtime service
 
 ```
-simulator (7071) ──POST /telemetry──> fake-azure (7070) ──POST /internal/v1/telemetry──> processor (7072) ──SSE /stream──> dashboard
- giả lập cảm biến                      giả lập Event Hub + ASA                             lưu RAM, mở/đóng alert
+simulator ──> Event Hub [telemetry-in] ──> ASA (semh-asa) ──> Event Hub [telemetry-out] ──> processor ──SSE──> dashboard
+    └── dự phòng khi Azure lỗi ──> fake-azure ──HTTP──> processor
 ```
 
-| Service | Việc | Cổng |
+| Service | Vai trò | Cổng |
 |---|---|---|
-| `simulator` | Mỗi tick cập nhật xe / ô đỗ / trụ sạc / connector theo `src/rules.js`, gửi telemetry | 7071 (`GET /devices`) |
-| `fake-azure` | Chạy các query trong `src/asa.js`: `state`, `alert` (LOW_BATTERY, CONNECTOR_FAULT, CHARGING_POINT_FAULT, HEARTBEAT_LOST), `hub_stats` theo cửa sổ | 7070 (`GET /health`) |
-| `processor` | Giữ state mới nhất, mở / ack / tự đóng alert, đẩy realtime qua SSE, báo Backend nếu có `BACKEND_URL` | 7072 (dashboard ở `/`) |
+| `simulator/` | Giả lập cảm biến: sinh 3 hub với xe, ô đỗ, trụ sạc; mỗi 5 giây cập nhật theo luật và gửi khoảng 40 event lên `telemetry-in` | 7071 (`GET /state`) |
+| `azure/` | Query Azure Stream Analytics: chuẩn hoá trạng thái, phát alert (pin yếu, thiết bị lỗi, trụ mất kết nối), thống kê hub theo cửa sổ 5 phút, ghi ra `telemetry-out` | – |
+| `processor/` | Đọc `telemetry-out`, giữ trạng thái và alert của lần chạy mới nhất, đẩy lên dashboard qua SSE | 7072 (dashboard ở `/`) |
+| `fake-azure/` | Thay Azure khi chạy local hoặc khi Azure lỗi | 7070 |
 
-## Chạy thử
+## Dữ liệu trên từng chặng
 
-Mở 3 terminal, chạy theo thứ tự:
+- **simulator → Azure:** 7 loại event (`hub.observed`, `vehicle.observed`, `parking.observed`, `chargingpoint.heartbeat`, `connector.observed`, `charging.progress`, `device.fault`). Chi tiết: [simulator/EVENT_FORMAT.md](simulator/EVENT_FORMAT.md), mẫu: [azure/sample-input.json](azure/sample-input.json).
+- **Azure → processor:** 3 loại message theo `kind`: `state`, `alert` (`LOW_BATTERY` / `DEVICE_FAULT` / `DEVICE_OFFLINE`, trạng thái `RAISED` / `CLEARED`), `hub_stats`. Chi tiết: [azure/README.md](azure/README.md), query: [azure/live-job.asaql](azure/live-job.asaql).
 
-```bash
-cd processor  && npm install && npm start
-cd fake-azure && npm install && npm start
-cd simulator  && npm install && npm start
-```
+## Chạy với Azure
 
-Rồi mở http://localhost:7072.
+1. Tạo `simulator/.env` và `processor/.env` từ `.env.example`, dán connection string:
+   - simulator: policy `simulator-send` của hub `telemetry-in`
+   - processor: policy `processor-listen` của hub `telemetry-out`
+2. Trên Portal, **Start** job `semh-asa` (Job output start time: Now).
+3. Chạy:
+   ```bash
+   cd processor && npm install && npm start
+   cd simulator && npm install && npm start
+   ```
+4. Mở http://localhost:7072. `GET /health` có `"eventHub": true` là đã nối được.
+5. Xong thì **Stop** job `semh-asa` (ASA tính tiền theo giờ chạy).
 
-Hoặc chạy cả 3 bằng Docker: `docker compose up`.
-
-Muốn thấy kết quả nhanh hơn (tick 1s, cửa sổ thống kê 5s, mất heartbeat sau 15s):
-
-```bash
-cd fake-azure && WINDOW_SECONDS=5 HEARTBEAT_SECONDS=15 npm start
-cd simulator  && TICK_SECONDS=1 npm start
-```
-
-Biến môi trường đọc từ `.env` của từng service (nếu có). Biến đặt trên dòng lệnh sẽ được ưu tiên hơn.
-
-| Service | Biến | Mặc định |
-|---|---|---|
-| simulator | `FAKE_AZURE_URL` (trống = chỉ in ra màn hình), `FAKE_AZURE_TOKEN`, `TICK_SECONDS`, `SIM_MINUTES_PER_TICK` | –, –, 5, 5 |
-| fake-azure | `PROCESSOR_URL` (trống = chỉ in ra màn hình), `PROCESSOR_TOKEN`, `INTERNAL_TOKEN`, `LOW_BATTERY_THRESHOLD`, `HEARTBEAT_SECONDS`, `WINDOW_SECONDS` | –, –, –, 20, 60, 60 |
-| processor | `INTERNAL_TOKEN`, `LOW_BATTERY_THRESHOLD`, `BACKEND_URL` (trống = không báo), `BACKEND_TOKEN` | –, 20, –, – |
-
-Token để trống thì không kiểm tra. Nếu có đặt thì phải khớp nhau: `FAKE_AZURE_TOKEN` ↔ `INTERNAL_TOKEN` của fake-azure, và `PROCESSOR_TOKEN` ↔ `INTERNAL_TOKEN` của processor.
+Hoặc chạy bằng Docker: `docker compose up` (tự nạp 2 file `.env` nếu có).
 
 ## Test
 
 ```bash
+cd simulator && npm test
+cd processor && npm test
 cd fake-azure && npm test
-cd simulator  && npm test
-cd processor  && npm test
 ```
-
-## Gửi tay 1 message để thử alert
-
-```bash
-curl -XPOST localhost:7070/telemetry -H 'Content-Type: application/json' -d '{"messages":[{"ts":"'$(date -u +%FT%TZ)'","hubId":"h1","resourceType":"vehicle","resourceId":"v-test","code":"TEST-1","status":"AVAILABLE","batteryPercent":10}]}'
-```
-
-Sau khoảng 1 giây, dashboard sẽ hiện alert `LOW_BATTERY`. Gửi lại message đó với `batteryPercent` ≥ 20 thì alert tự chuyển sang `RESOLVED`.
-
-## Processor → Backend
-
-Khi có `BACKEND_URL`, processor gửi (lỗi thì chỉ ghi log):
-
-- `POST /internal/v1/realtime/alerts` với body `{ action: "OPENED" | "ACKNOWLEDGED" | "RESOLVED", alert }`
-- `POST /internal/v1/realtime/state-changes` với body `{ previousStatus, state }`, chỉ gửi khi `status` thay đổi
-
-Backend (`server/`) hiện chưa có 2 route này.
 
 ## Lưu ý
 
-`azure/` chứa query cho Azure Stream Analytics thật. Output của query đó (`DEVICE_FAULT` / `DEVICE_OFFLINE`, `RAISED` / `CLEARED`…) **khác** với output của `fake-azure`. Processor hiện chỉ đọc được format của `fake-azure`.
+- `.env` chứa key Azure, đã nằm trong `.gitignore`. Không dán key vào `.env.example`.
+- `fake-azure` vẫn sinh khuôn output cũ nên processor bỏ qua (đếm vào `invalid`). Đường dự phòng chỉ dùng lại được khi `fake-azure` ra đúng khuôn của ASA.

@@ -15,23 +15,33 @@ const mod = (path, names) =>
     exports: Object.fromEntries(names.map((n) => [n, record(n)])),
   });
 
-mod("../src/store.js", ["upsertState", "resolveAlert", "openAlert", "addHubStats"]);
+mod("../src/store.js", ["trackRun", "snapshot", "upsertState", "setStatus", "openAlert", "closeAlert", "addHubStats"]);
 mod("../src/sse.js", ["publish"]);
 mod("../src/backend.js", ["notifyAlert", "notifyStateChange"]);
 
 const { handleMessages, counters } = await import("../src/handler.js");
 
 const TS = "2026-10-01T10:00:00.000Z";
-const state = (extra) => ({ kind: "state", resourceId: "v1", resourceType: "vehicle", status: "AVAILABLE", batteryPercent: 80, ts: TS, ...extra });
+const state = (extra) => ({
+  kind: "state", runId: "r1", resourceId: "v1", resourceType: "VEHICLE", eventType: "vehicle.observed",
+  observedAt: TS, data: {}, ...extra,
+});
+const alertMsg = (extra) => ({
+  kind: "alert", runId: "r1", alertType: "LOW_BATTERY", status: "RAISED", resourceType: "VEHICLE", resourceId: "v1",
+  observedAt: TS, ...extra,
+});
 const only = (name) => calls.filter((c) => c[0] === name);
 
 beforeEach(() => {
   calls = [];
   for (const k of Object.keys(counters)) counters[k] = 0;
   impl = {
-    upsertState: (m) => ({ prev: null, next: m }), // mặc định: thiết bị mới
-    resolveAlert: () => null,                       // mặc định: không có alert đang mở
+    trackRun: () => ({ accepted: true, switched: false, resolved: [] }),
+    snapshot: () => ({ snap: true }),
+    upsertState: (m) => ({ prev: null, next: { ...m, status: "AVAILABLE" } }),
+    setStatus: () => null,
     openAlert: (m) => ({ id: "a1", ...m, status: "OPEN" }),
+    closeAlert: (m) => ({ id: "a1", ...m, status: "RESOLVED" }),
     addHubStats: (m) => m,
   };
 });
@@ -40,13 +50,14 @@ describe("phân loại message", () => {
   test("message hỏng bị đếm invalid, không làm kẹt cả batch", () => {
     handleMessages([
       null,
-      { kind: "unknown" },
-      { kind: "state", ts: TS },                  // thiếu resourceId
-      { kind: "alert", resourceId: "v1" },        // thiếu alertType
-      { kind: "hub_stats" },                      // thiếu hubId
+      { kind: "unknown", runId: "r1" },
+      state({ runId: undefined }),
+      state({ resourceId: undefined }),
+      alertMsg({ status: "OPEN" }),
+      { kind: "hub_stats", runId: "r1" },
       state(),
     ]);
-    assert.deepEqual(counters, { state: 1, alert: 0, hub_stats: 0, invalid: 5 });
+    assert.deepEqual(counters, { state: 1, alert: 0, hub_stats: 0, invalid: 6, ignored: 0 });
     assert.equal(only("upsertState").length, 1);
   });
 
@@ -56,93 +67,83 @@ describe("phân loại message", () => {
   });
 });
 
+describe("run", () => {
+  test("message của run cũ bị bỏ", () => {
+    impl.trackRun = () => ({ accepted: false, switched: false, resolved: [] });
+    handleMessages([state()]);
+    assert.deepEqual(calls.map((c) => c[0]), ["trackRun"]);
+    assert.equal(counters.ignored, 1);
+  });
+
+  test("đổi run: phát snapshot mới, báo RESOLVED cho alert bị đóng", () => {
+    const old = { id: "old", status: "RESOLVED" };
+    impl.trackRun = () => ({ accepted: true, switched: true, resolved: [old] });
+    handleMessages([state()]);
+    assert.deepEqual(only("publish").map((c) => c[1]), ["snapshot", "alert_updated", "state"]);
+    assert.deepEqual(only("notifyAlert"), [["notifyAlert", old, "RESOLVED"]]);
+  });
+});
+
 describe("state", () => {
   test("thiết bị mới: phát SSE và báo Backend với status cũ = null", () => {
-    const m = state();
-    handleMessages([m]);
-    assert.deepEqual(only("publish"), [["publish", "state", m]]);
-    assert.deepEqual(only("notifyStateChange"), [["notifyStateChange", m, null]]);
+    handleMessages([state()]);
+    const next = only("publish")[0][2];
+    assert.equal(only("publish")[0][1], "state");
+    assert.deepEqual(only("notifyStateChange"), [["notifyStateChange", next, null]]);
   });
 
-  test("message cũ hơn bản đang lưu thì bỏ qua hoàn toàn", () => {
+  test("message trùng / cũ hơn thì bỏ qua", () => {
     impl.upsertState = () => null;
     handleMessages([state()]);
-    assert.deepEqual(calls.map((c) => c[0]), ["upsertState"]);
+    assert.equal(only("publish").length, 0);
+    assert.equal(counters.ignored, 1);
   });
 
-  test("status không đổi (chỉ pin đổi) thì không báo Backend", () => {
-    impl.upsertState = (m) => ({ prev: { ...m, batteryPercent: 81 }, next: m });
+  test("status không đổi thì không báo Backend, đổi thì báo kèm status cũ", () => {
+    impl.upsertState = (m) => ({ prev: { status: "AVAILABLE" }, next: { ...m, status: "AVAILABLE" } });
     handleMessages([state()]);
-    assert.equal(only("publish").length, 1);
     assert.equal(only("notifyStateChange").length, 0);
-  });
 
-  test("status đổi thì báo Backend kèm status cũ", () => {
-    impl.upsertState = (m) => ({ prev: { ...m, status: "IN_USE" }, next: m });
-    const m = state();
-    handleMessages([m]);
-    assert.deepEqual(only("notifyStateChange"), [["notifyStateChange", m, "IN_USE"]]);
-  });
-});
-
-describe("tự đóng alert khi thiết bị bình thường lại", () => {
-  const resolved = () => only("resolveAlert").map((c) => c[1]);
-
-  test("xe pin >= 20: thử đóng HEARTBEAT_LOST và LOW_BATTERY", () => {
-    handleMessages([state({ batteryPercent: 20 })]);
-    assert.deepEqual(resolved(), ["HEARTBEAT_LOST", "LOW_BATTERY"]);
-  });
-
-  test("xe pin < 20 hoặc không có pin: không đóng LOW_BATTERY", () => {
-    handleMessages([state({ batteryPercent: 19 }), state({ batteryPercent: null })]);
-    assert.deepEqual(resolved(), ["HEARTBEAT_LOST", "HEARTBEAT_LOST"]);
-  });
-
-  test("connector / trụ sạc hết FAULTED thì đóng alert lỗi tương ứng", () => {
-    handleMessages([
-      state({ resourceType: "connector", status: "AVAILABLE" }),
-      state({ resourceType: "connector", status: "FAULTED" }),
-      state({ resourceType: "charging_point", status: "OPERATIONAL" }),
-    ]);
-    assert.deepEqual(resolved(), [
-      "HEARTBEAT_LOST", "CONNECTOR_FAULT",
-      "HEARTBEAT_LOST",
-      "HEARTBEAT_LOST", "CHARGING_POINT_FAULT",
-    ]);
-  });
-
-  test("đóng được alert thì phát alert_updated và báo Backend RESOLVED", () => {
-    const alert = { id: "a1", alertType: "LOW_BATTERY", status: "RESOLVED" };
-    impl.resolveAlert = (type) => (type === "LOW_BATTERY" ? alert : null);
+    impl.upsertState = (m) => ({ prev: { status: "IN_USE" }, next: { ...m, status: "AVAILABLE" } });
     handleMessages([state()]);
-    assert.deepEqual(only("publish").map((c) => c[1]), ["state", "alert_updated"]);
-    assert.deepEqual(only("notifyAlert"), [["notifyAlert", alert, "RESOLVED"]]);
+    assert.equal(only("notifyStateChange")[0][2], "IN_USE");
   });
 });
 
-describe("alert + hub_stats", () => {
-  const alertMsg = { kind: "alert", alertType: "LOW_BATTERY", resourceId: "v1", ts: TS };
-
-  test("alert mới: phát SSE và báo Backend OPENED", () => {
-    handleMessages([alertMsg]);
-    const opened = { id: "a1", ...alertMsg, status: "OPEN" };
-    assert.deepEqual(only("publish"), [["publish", "alert", opened]]);
+describe("alert", () => {
+  test("RAISED: mở alert, phát SSE và báo Backend OPENED", () => {
+    handleMessages([alertMsg()]);
+    const opened = only("publish")[0][2];
+    assert.equal(only("publish")[0][1], "alert");
     assert.deepEqual(only("notifyAlert"), [["notifyAlert", opened, "OPENED"]]);
     assert.equal(counters.alert, 1);
   });
 
-  test("alert trùng (đã đang mở) thì không phát lại", () => {
+  test("RAISED trùng (đã đang mở) thì không phát lại", () => {
     impl.openAlert = () => null;
-    handleMessages([alertMsg]);
+    handleMessages([alertMsg()]);
     assert.equal(only("publish").length, 0);
-    assert.equal(only("notifyAlert").length, 0);
   });
 
-  test("hub_stats được lưu và phát SSE", () => {
-    const m = { kind: "hub_stats", hubId: "h1", events: 3 };
-    impl.addHubStats = () => ({ ...m, saved: true });
-    handleMessages([m]);
-    assert.deepEqual(only("publish"), [["publish", "hub_stats", { ...m, saved: true }]]);
-    assert.equal(counters.hub_stats, 1);
+  test("CLEARED: đóng alert, phát alert_updated và báo Backend RESOLVED", () => {
+    handleMessages([alertMsg({ status: "CLEARED" })]);
+    assert.deepEqual(only("publish").map((c) => c[1]), ["alert_updated"]);
+    assert.equal(only("notifyAlert")[0][2], "RESOLVED");
   });
+
+  test("DEVICE_OFFLINE RAISED: đặt trụ sạc OFFLINE", () => {
+    impl.setStatus = (type, id, status) => ({ prev: { status: "OPERATIONAL" }, next: { resourceId: id, status } });
+    handleMessages([alertMsg({ alertType: "DEVICE_OFFLINE", resourceType: "CHARGING_POINT", resourceId: "cp1" })]);
+    assert.deepEqual(only("setStatus"), [["setStatus", "CHARGING_POINT", "cp1", "OFFLINE"]]);
+    assert.deepEqual(only("publish").map((c) => c[1]), ["alert", "state"]);
+    assert.equal(only("notifyStateChange")[0][2], "OPERATIONAL");
+  });
+});
+
+test("hub_stats được lưu và phát SSE", () => {
+  const m = { kind: "hub_stats", runId: "r1", hubId: "h1", samples: 3 };
+  impl.addHubStats = () => ({ ...m, saved: true });
+  handleMessages([m]);
+  assert.deepEqual(only("publish"), [["publish", "hub_stats", { ...m, saved: true }]]);
+  assert.equal(counters.hub_stats, 1);
 });

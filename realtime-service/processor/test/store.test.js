@@ -2,89 +2,139 @@ import { test, describe, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import * as store from "../src/store.js";
 
-const state = (extra) => ({ kind: "state", resourceId: "v1", resourceType: "vehicle", code: "EB-1", status: "AVAILABLE", ts: "2026-10-01T10:00:00.000Z", ...extra });
-const alertMsg = (extra) => ({ kind: "alert", alertType: "LOW_BATTERY", resourceId: "v1", code: "EB-1", ts: "2026-10-01T10:00:00.000Z", batteryPercent: 15, ...extra });
+const RUN = "live-1";
+const at = (s) => `2026-10-01T10:00:${String(s).padStart(2, "0")}.000Z`;
+
+const vehicle = (s, data = {}, extra = {}) => ({
+  kind: "state",
+  runId: RUN,
+  sourceId: "vehicle:V101",
+  eventId: `${RUN}:vehicle:V101:${s}`,
+  eventType: "vehicle.observed",
+  observedAt: at(s),
+  resourceType: "VEHICLE",
+  resourceId: "v1",
+  hubId: "h1",
+  data: { batteryPercent: 50, motion: "PARKED", health: "OK", position: { latitude: 1, longitude: 2 }, ...data },
+  ...extra,
+});
+
+const alert = (alertType, status, s, extra = {}) => ({
+  kind: "alert",
+  alertType,
+  status,
+  runId: RUN,
+  sourceId: "vehicle:V101",
+  resourceType: "VEHICLE",
+  resourceId: "v1",
+  hubId: "h1",
+  observedAt: at(s),
+  occurredAt: at(s),
+  ...extra,
+});
 
 beforeEach(() => store.reset());
 
-describe("upsertState", () => {
-  test("lần đầu: prev = null, bỏ field kind", () => {
-    const { prev, next } = store.upsertState(state());
+describe("state", () => {
+  test("suy status theo enum server và lấy nhãn từ sourceId", () => {
+    const { prev, next } = store.upsertState(vehicle(1, { motion: "RIDING" }));
     assert.equal(prev, null);
-    assert.equal(next.kind, undefined);
-    assert.equal(next.batteryPercent, null);
+    assert.equal(next.status, "IN_USE");
+    assert.equal(next.label, "V101");
+    assert.equal(next.batteryPercent, 50);
   });
 
-  test("message mới hơn hoặc cùng ts thì ghi đè, trả về bản cũ", () => {
-    store.upsertState(state());
-    const r = store.upsertState(state({ status: "IN_USE" }));
-    assert.equal(r.prev.status, "AVAILABLE");
-    assert.equal(r.next.status, "IN_USE");
+  test("health FAULT thắng motion", () => {
+    assert.equal(store.upsertState(vehicle(1, { health: "FAULT" })).next.status, "MAINTENANCE");
   });
 
-  test("message cũ hơn thì bỏ", () => {
-    store.upsertState(state({ ts: "2026-10-01T10:00:10.000Z" }));
-    assert.equal(store.upsertState(state({ status: "IN_USE" })), null);
-    assert.equal(store.snapshot().states[0].status, "AVAILABLE");
+  test("bỏ event trùng eventId và event cũ hơn bản đang lưu", () => {
+    store.upsertState(vehicle(5));
+    assert.equal(store.upsertState(vehicle(5)), null);
+    assert.equal(store.upsertState(vehicle(3)), null);
+    assert.ok(store.upsertState(vehicle(6)));
+  });
+
+  test("connector: charging.progress giữ status, thêm phiên sạc; hết CHARGING thì xoá", () => {
+    const base = { kind: "state", runId: RUN, sourceId: "connector:H/CP-01#1", resourceType: "CONNECTOR", resourceId: "c1", hubId: "h1" };
+    store.upsertState({ ...base, eventId: "e1", eventType: "connector.observed", observedAt: at(1), data: { state: "CHARGING" } });
+    const progress = store.upsertState({
+      ...base, eventId: "e2", eventType: "charging.progress", observedAt: at(1),
+      data: { vehicleId: "v1", batteryPercent: 40, powerKw: 0.5, energyKwh: 0.04 },
+    }).next;
+    assert.equal(progress.status, "CHARGING");
+    assert.equal(progress.charging.powerKw, 0.5);
+    assert.equal(progress.batteryPercent, null);
+    assert.equal(progress.data.state, "CHARGING");
+
+    const done = store.upsertState({ ...base, eventId: "e3", eventType: "connector.observed", observedAt: at(2), data: { state: "AVAILABLE" } }).next;
+    assert.equal(done.charging, null);
+  });
+
+  test("setStatus đổi status thiết bị đã có, không đổi thì null", () => {
+    store.upsertState({
+      kind: "state", runId: RUN, eventId: "e1", sourceId: "chargingpoint:H/CP-01", eventType: "chargingpoint.heartbeat",
+      observedAt: at(1), resourceType: "CHARGING_POINT", resourceId: "cp1", hubId: "h1", data: { state: "OPERATIONAL" },
+    });
+    assert.equal(store.setStatus("CHARGING_POINT", "cp1", "OFFLINE").next.status, "OFFLINE");
+    assert.equal(store.setStatus("CHARGING_POINT", "cp1", "OFFLINE"), null);
+    assert.equal(store.setStatus("CHARGING_POINT", "khong-co", "OFFLINE"), null);
   });
 });
 
 describe("alert", () => {
-  test("mở alert: có id, OPEN, occurredAt = ts", () => {
-    const a = store.openAlert(alertMsg());
-    assert.match(a.id, /^[0-9a-f-]{36}$/);
-    assert.equal(a.status, "OPEN");
-    assert.equal(a.occurredAt, "2026-10-01T10:00:00.000Z");
+  test("RAISED mở alert, RAISED lặp lại thì bỏ, CLEARED đóng", () => {
+    const opened = store.openAlert(alert("LOW_BATTERY", "RAISED", 1, { batteryPercent: 19.5 }));
+    assert.equal(opened.status, "OPEN");
+    assert.equal(opened.label, "V101");
+    assert.equal(opened.batteryPercent, 19.5);
+    assert.equal(store.openAlert(alert("LOW_BATTERY", "RAISED", 2)), null);
+
+    const closed = store.closeAlert(alert("LOW_BATTERY", "CLEARED", 3));
+    assert.equal(closed.id, opened.id);
+    assert.equal(closed.status, "RESOLVED");
+    assert.equal(closed.resolvedAt, at(3));
+    assert.equal(store.closeAlert(alert("LOW_BATTERY", "CLEARED", 4)), null);
   });
 
-  test("HEARTBEAT_LOST không có ts thì occurredAt = lúc nhận", () => {
-    const a = store.openAlert(alertMsg({ alertType: "HEARTBEAT_LOST", ts: undefined, lastSeen: "2026-10-01T09:58:00.000Z" }));
-    assert.ok(!Number.isNaN(Date.parse(a.occurredAt)));
-    assert.equal(a.lastSeen, "2026-10-01T09:58:00.000Z");
+  test("cùng resourceId nhưng khác loại tài nguyên là 2 alert riêng", () => {
+    assert.ok(store.openAlert(alert("DEVICE_FAULT", "RAISED", 1)));
+    assert.ok(store.openAlert(alert("DEVICE_FAULT", "RAISED", 1, { resourceType: "CONNECTOR" })));
   });
 
-  test("không mở trùng khi alert cùng loại + thiết bị còn mở (kể cả đã ack)", () => {
-    const a = store.openAlert(alertMsg());
-    assert.equal(store.openAlert(alertMsg()), null);
-    store.ackAlert(a.id);
-    assert.equal(store.openAlert(alertMsg()), null);
-    assert.ok(store.openAlert(alertMsg({ resourceId: "v2" })));
-    assert.ok(store.openAlert(alertMsg({ alertType: "HEARTBEAT_LOST" })));
-  });
-
-  test("ack chỉ áp dụng cho alert OPEN", () => {
-    const a = store.openAlert(alertMsg());
+  test("ack chỉ áp dụng cho alert OPEN, alert đã ack vẫn đóng được", () => {
+    const a = store.openAlert(alert("LOW_BATTERY", "RAISED", 1));
     assert.equal(store.ackAlert(a.id).status, "ACKNOWLEDGED");
     assert.equal(store.ackAlert(a.id), null);
-    assert.equal(store.ackAlert("khong-co"), null);
-  });
-
-  test("resolve xong thì được mở alert mới", () => {
-    store.openAlert(alertMsg());
-    assert.equal(store.resolveAlert("LOW_BATTERY", "v2"), null);
-    const r = store.resolveAlert("LOW_BATTERY", "v1");
-    assert.equal(r.status, "RESOLVED");
-    assert.ok(r.resolvedAt);
-    assert.equal(store.resolveAlert("LOW_BATTERY", "v1"), null);
-    assert.ok(store.openAlert(alertMsg()));
-  });
-
-  test("chỉ giữ 200 alert RESOLVED gần nhất", () => {
-    for (let i = 0; i < 205; i++) {
-      store.openAlert(alertMsg({ resourceId: `r${i}` }));
-      store.resolveAlert("LOW_BATTERY", `r${i}`);
-    }
-    store.openAlert(alertMsg({ resourceId: "open" }));
-    const alerts = store.snapshot().alerts;
-    assert.equal(alerts.length, 201);
-    assert.equal(alerts[0].resourceId, "r5");
+    assert.equal(store.closeAlert(alert("LOW_BATTERY", "CLEARED", 2)).status, "RESOLVED");
   });
 });
 
-test("hub_stats: chỉ giữ 100 cửa sổ gần nhất", () => {
-  for (let i = 0; i < 105; i++) store.addHubStats({ kind: "hub_stats", hubId: "h1", events: i });
-  const { hubStats } = store.snapshot();
-  assert.equal(hubStats.length, 100);
-  assert.equal(hubStats[0].events, 5);
-  assert.equal(hubStats[0].kind, undefined);
+describe("run", () => {
+  test("run mới hơn thay run cũ: xoá state, đóng alert đang mở", () => {
+    store.trackRun(vehicle(1));
+    store.upsertState(vehicle(1));
+    store.openAlert(alert("LOW_BATTERY", "RAISED", 1));
+
+    const next = store.trackRun(vehicle(10, {}, { runId: "live-2" }));
+    assert.equal(next.switched, true);
+    assert.equal(next.resolved.length, 1);
+    assert.equal(next.resolved[0].status, "RESOLVED");
+    assert.equal(store.currentRunId(), "live-2");
+    assert.deepEqual(store.snapshot().states, []);
+  });
+
+  test("message của run cũ đến sau (alert DEVICE_OFFLINE sau khi dừng) thì không nhận", () => {
+    store.trackRun(vehicle(10, {}, { runId: "live-2" }));
+    assert.equal(store.trackRun(alert("DEVICE_OFFLINE", "RAISED", 5)).accepted, false);
+    assert.equal(store.currentRunId(), "live-2");
+  });
+});
+
+test("hub_stats giữ field của ASA", () => {
+  const s = store.addHubStats({ kind: "hub_stats", runId: RUN, hubId: "h1", windowEnd: at(0), samples: 3, avgVehicleCount: 1.67, maxVehicleCount: 2 });
+  assert.deepEqual(s, {
+    runId: RUN, hubId: "h1", windowEnd: at(0), samples: 3,
+    avgVehicleCount: 1.67, maxVehicleCount: 2, avgOccupiedParking: null, maxOccupiedParking: null,
+  });
 });

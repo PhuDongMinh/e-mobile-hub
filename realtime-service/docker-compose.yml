@@ -1,5 +1,7 @@
 # Chạy cả 3 service: docker compose up
 # Dashboard: http://localhost:7072
+# Có simulator/.env và processor/.env (connection string Event Hub) thì đi qua Azure thật;
+# không có thì đi simulator -> fake-azure -> processor.
 x-node: &node
   image: node:24-alpine
   working_dir: /app
@@ -11,6 +13,9 @@ services:
     <<: *node
     volumes: ["./processor:/app", "/app/node_modules"]
     ports: ["7072:7072"]
+    env_file:
+      - path: ./processor/.env
+        required: false
     environment:
       PORT: 7072
 
@@ -27,6 +32,9 @@ services:
     <<: *node
     volumes: ["./simulator:/app", "/app/node_modules"]
     ports: ["7071:7071"]
+    env_file:
+      - path: ./simulator/.env
+        required: false
     environment:
       PORT: 7071
       FAKE_AZURE_URL: http://fake-azure:7070
