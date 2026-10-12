@@ -1,0 +1,1 @@
+{"name":"simulator","type":"module","scripts":{"start":"node --env-file-if-exists=.env src/index.js","test":"node --test \"test/**/*.test.js\""},"dependencies":{"@azure/event-hubs":"^6.0.4","express":"^5.2.1"}}
