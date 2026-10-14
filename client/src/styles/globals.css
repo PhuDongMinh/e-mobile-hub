@@ -33,17 +33,40 @@
 }
 
 :root {
-  color-scheme: dark;
-  font-family: Inter, system-ui, sans-serif;
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
-  background: #020817;
-  color: #f8fafc;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+/* Ensure inputs, buttons, and form controls inherit the Inter font */
+input,
+button,
+select,
+textarea {
+  font-family: inherit;
 }
 
 #root {
   min-height: 100vh;
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover, 
+input:-webkit-autofill:focus, 
+input:-webkit-autofill:active {
+  /* 1. Ép layer autofill của Chrome phải bo cong theo viền */
+  border-radius: inherit !important;
+  /* 2. Dùng inset shadow màu trắng đè lên màu nền xanh của browser */
+  -webkit-box-shadow: 0 0 0 1000px #ffffff inset !important;
+  box-shadow: 0 0 0 1000px #ffffff inset !important;
+  /* 3. Ép màu chữ về đúng màu mực #000000 */
+  -webkit-text-fill-color: #000000 !important;
+  caret-color: #000000 !important;
+  /* 4. Đặt transition thời gian cực dài để ngăn browser nháy màu vàng/xanh */
+  transition: background-color 5000s ease-in-out 0s;
 }
