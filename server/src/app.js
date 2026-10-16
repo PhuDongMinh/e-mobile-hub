@@ -73,11 +73,15 @@ export function createApp() {
   });
 
   v1Router.get('/parking', (_req, res) => {
-    res.json({ success: true, data: globalThis.__EMH_STATE__.parking ?? [] });
+    // Bug cũ: đọc sai tên field state ("parking" không tồn tại trong AppState,
+    // field thật là "parkingSpaces" — xem server/src/state/memory/state.ts).
+    // Luôn trả [] dù demoData.ts có data, khiến UI03 Park search luôn rỗng.
+    res.json({ success: true, data: globalThis.__EMH_STATE__.parkingSpaces ?? [] });
   });
 
   v1Router.get('/charging', (_req, res) => {
-    res.json({ success: true, data: globalThis.__EMH_STATE__.charging ?? [] });
+    // Bug cũ tương tự: field thật là "chargingPoints", không phải "charging".
+    res.json({ success: true, data: globalThis.__EMH_STATE__.chargingPoints ?? [] });
   });
 
   v1Router.get('/incidents', (_req, res) => {

@@ -1,75 +1,179 @@
+import { useEffect, useState } from 'react';
 import SearchBar from '../../components/SearchBar';
-import { useState } from 'react';
+import HubMap from '../../shared/components/HubMap/HubMap';
+import { searchRideHubs, searchParkHubs, searchChargeHubs } from '../../services/hubsApi';
+
+// 3 nút search theo docs/ui03-05.md (Phú) — xem hubsApi.js để biết
+// vì sao BE thật chưa lọc theo service, phải join client-side tạm thời.
+const TABS = [
+  { key: 'ride', label: '🚲 Ride', hint: 'Tìm hub còn xe gần vị trí bạn chọn' },
+  { key: 'park', label: '🅿️ Park', hint: 'Tìm hub còn chỗ đỗ' },
+  { key: 'charge', label: '🔌 Charge', hint: 'Tìm hub còn trụ sạc trống' },
+];
 
 export default function UI03SearchVehicleHubPage() {
+  const [activeTab, setActiveTab] = useState('ride');
   const [selectedLocation, setSelectedLocation] = useState(null);
-  const [nearbyHubs, setNearbyHubs] = useState([]);
+  const [hubs, setHubs] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [selectedHub, setSelectedHub] = useState(null);
+  const [startTime, setStartTime] = useState('');
+  const [endTime, setEndTime] = useState('');
 
-  const handleLocationSelect = async (loc) => {
-    setSelectedLocation(loc);
+  const runSearch = async (tab, loc) => {
     setIsSearching(true);
-
+    setSelectedHub(null);
     try {
-      console.log("SENDING POST REQUEST WITH BODY:", {
-        locationName: loc.label,
-        latitude: loc.lat,
-        longitude: loc.lng
-      });
-
-      setTimeout(() => {
-        setNearbyHubs([
-          { id: 1, name: "Hub Đại học Bách Khoa", distance: "0.5km", availableVehicles: 5 },
-          { id: 2, name: "Hub Bến Xe Miền Đông", distance: "1.2km", availableVehicles: 2 }
-        ]);
-        setIsSearching(false);
-      }, 1000);
-
-    } catch (error) {
-      console.error("Lỗi khi tìm Hub:", error);
+      const params = { lat: loc?.lat, lng: loc?.lng };
+      const result =
+        tab === 'ride' ? await searchRideHubs(params) :
+        tab === 'park' ? await searchParkHubs(params) :
+        await searchChargeHubs(params);
+      setHubs(result);
+    } finally {
       setIsSearching(false);
     }
   };
 
-  return (
-    <div className="p-4 space-y-4 max-w-4xl mx-auto text-slate-100">
-      <h1 className="text-2xl font-bold">UI-03 — Tìm kiếm Điểm đến & Hub</h1>
-      <p className="text-slate-400">
-        Demo theo quy trình: Gõ tên điểm đến ➔ (Geocoding API) lấy tọa độ ➔ Gửi `POST /api/search-hubs` với body `{'{'}`lat, lng`{'}'}` ➔ Nhận về danh sách Hub gần đó.
-      </p>
-      
-      <div className="w-full relative z-50">
-        <SearchBar onLocationSelect={handleLocationSelect} />
-      </div>
+  // Charge có mặc định (không cần chọn vị trí trước) — theo mục 3.2 "Default" trong doc
+  useEffect(() => {
+    if (activeTab === 'charge' && hubs.length === 0 && !selectedLocation) {
+      runSearch('charge', null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
-      {selectedLocation && (
-        <div className="mt-4 p-4 border border-green-200 bg-green-50 rounded-md">
-          <h3 className="font-semibold text-green-800">1. Đã lấy Geocoding thành công:</h3>
-          <p className="text-sm text-gray-800">Vị trí: {selectedLocation.label}</p>
-          <p className="text-sm text-gray-800">Tọa độ: {selectedLocation.lat.toFixed(5)}, {selectedLocation.lng.toFixed(5)}</p>
+  const handleLocationSelect = (loc) => {
+    setSelectedLocation(loc);
+    runSearch(activeTab, loc);
+  };
+
+  const handleTabChange = (tabKey) => {
+    setActiveTab(tabKey);
+    setHubs([]);
+    setSelectedHub(null);
+    if (tabKey === 'park' && selectedLocation && startTime && endTime) {
+      runSearch('park', selectedLocation);
+    } else if (tabKey === 'ride' && selectedLocation) {
+      runSearch('ride', selectedLocation);
+    }
+  };
+
+  const activeTabInfo = TABS.find((t) => t.key === activeTab);
+
+  return (
+    <div className="p-4 space-y-4 max-w-6xl mx-auto text-slate-100">
+      <h1 className="text-2xl font-bold">UI-03 — Tìm kiếm Điểm đến & Hub</h1>
+
+      {/* 3 nút Ride / Park / Charge */}
+      <div className="flex gap-2 border-b border-slate-700">
+        {TABS.map((tab) => (
+          <button
+            key={tab.key}
+            onClick={() => handleTabChange(tab.key)}
+            className={`px-4 py-2 font-semibold rounded-t-md transition-colors ${
+              activeTab === tab.key
+                ? 'bg-blue-600 text-white'
+                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-slate-400 text-sm">{activeTabInfo.hint}</p>
+
+      {/* Ride & Park cần chọn vị trí trước */}
+      {(activeTab === 'ride' || activeTab === 'park') && (
+        <div className="w-full relative z-50">
+          <SearchBar onLocationSelect={handleLocationSelect} />
         </div>
       )}
 
-      {isSearching && (
-        <p className="text-blue-400 font-semibold mt-4 animate-pulse">
-          Đang gửi method POST lên Server để lấy Hub...
-        </p>
+      {/* Park cần thêm khung giờ */}
+      {activeTab === 'park' && (
+        <div className="flex gap-3 items-end">
+          <label className="text-sm">
+            Bắt đầu
+            <input
+              type="datetime-local"
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+              className="block mt-1 px-2 py-1 rounded bg-slate-800 border border-slate-600"
+            />
+          </label>
+          <label className="text-sm">
+            Kết thúc
+            <input
+              type="datetime-local"
+              value={endTime}
+              onChange={(e) => setEndTime(e.target.value)}
+              className="block mt-1 px-2 py-1 rounded bg-slate-800 border border-slate-600"
+            />
+          </label>
+          <button
+            onClick={() => selectedLocation && runSearch('park', selectedLocation)}
+            disabled={!selectedLocation || !startTime || !endTime}
+            className="px-4 py-1.5 bg-blue-600 rounded disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            Tìm chỗ đỗ
+          </button>
+        </div>
       )}
 
-      {!isSearching && nearbyHubs.length > 0 && (
-        <div className="mt-4">
-          <h3 className="font-semibold text-lg mb-2 text-slate-100">2. Kết quả từ Server (Danh sách Hub lân cận):</h3>
-          <div className="grid gap-4 md:grid-cols-2">
-            {nearbyHubs.map(hub => (
-              <div key={hub.id} className="p-4 border border-gray-200 rounded shadow-sm bg-white">
-                <h4 className="font-bold text-blue-600">{hub.name}</h4>
-                <p className="text-gray-800">Khoảng cách: {hub.distance}</p>
-                <p className="text-gray-800">Số xe đang rảnh: {hub.availableVehicles} xe</p>
-                <button className="mt-2 text-sm bg-blue-500 text-white px-3 py-1 rounded hover:bg-blue-600">Xem chi tiết Hub</button>
+      {selectedLocation && (activeTab === 'ride' || activeTab === 'park') && (
+        <div className="p-3 border border-green-700 bg-green-950/40 rounded-md text-sm">
+          📍 Vị trí: {selectedLocation.label} ({selectedLocation.lat.toFixed(5)}, {selectedLocation.lng.toFixed(5)})
+        </div>
+      )}
+
+      {isSearching && <p className="text-blue-400 font-semibold animate-pulse">Đang tìm hub...</p>}
+
+      {!isSearching && hubs.length > 0 && (
+        <div className="grid gap-4 md:grid-cols-2">
+          {/* Bản đồ */}
+          <div className="h-[420px] rounded-md overflow-hidden border border-slate-700">
+            <HubMap
+              hubs={hubs}
+              onSelectHub={setSelectedHub}
+              center={[hubs[0].location.lat, hubs[0].location.lng]}
+            />
+          </div>
+
+          {/* Danh sách hub */}
+          <div className="space-y-2 max-h-[420px] overflow-auto">
+            {hubs.map((hub) => (
+              <div
+                key={hub.id}
+                onClick={() => setSelectedHub(hub)}
+                className={`p-3 rounded-md border cursor-pointer transition-colors ${
+                  selectedHub?.id === hub.id
+                    ? 'border-blue-500 bg-blue-950/40'
+                    : 'border-slate-700 bg-slate-800 hover:bg-slate-700'
+                }`}
+              >
+                <div className="font-bold">{hub.name}</div>
+                <div className="text-slate-400 text-sm">{hub.address}</div>
+                {hub.distanceMeters != null && (
+                  <div className="text-slate-400 text-xs">~{(hub.distanceMeters / 1000).toFixed(2)} km</div>
+                )}
+                <div className="flex gap-3 mt-1 text-sm">
+                  <span>🚲 {hub.availableVehicles}/{hub.totalSlots}</span>
+                  <span>🅿️ {hub.parking.total - hub.parking.used}/{hub.parking.total} trống</span>
+                  <span>🔌 {hub.chargingPoints.online}/{hub.chargingPoints.total}</span>
+                </div>
+                {!hub.isOpen && <div className="text-red-400 text-xs font-semibold mt-1">⚠ Hub đang offline</div>}
+                <button className="mt-2 text-sm bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700">
+                  Xem chi tiết Hub
+                </button>
               </div>
             ))}
           </div>
         </div>
+      )}
+
+      {!isSearching && hubs.length === 0 && (activeTab !== 'ride' && activeTab !== 'park' ? false : !!selectedLocation) && (
+        <p className="text-slate-400">Không tìm thấy hub nào phù hợp.</p>
       )}
     </div>
   );
