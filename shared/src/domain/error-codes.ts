@@ -28,4 +28,17 @@ export enum AdminErrorCode {
   EMAIL_ALREADY_EXISTS = 'EMAIL_ALREADY_EXISTS'
 }
 
-export type ErrorCode = SystemErrorCode | UserErrorCode | AuthErrorCode | AdminErrorCode;
+export enum HubErrorCode {
+  HUB_NOT_FOUND = 'HUB_NOT_FOUND',
+  INVALID_SERVICE_TYPE = 'INVALID_SERVICE_TYPE',
+  INVALID_COORDINATES = 'INVALID_COORDINATES',
+  INVALID_TIME_RANGE = 'INVALID_TIME_RANGE',
+  RESOURCE_SERVICE_UNAVAILABLE = 'RESOURCE_SERVICE_UNAVAILABLE'
+}
+
+export type ErrorCode =
+  | SystemErrorCode
+  | UserErrorCode
+  | AuthErrorCode
+  | AdminErrorCode
+  | HubErrorCode;
