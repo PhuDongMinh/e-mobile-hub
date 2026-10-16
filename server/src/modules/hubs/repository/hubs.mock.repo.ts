@@ -1,0 +1,146 @@
+import crypto from 'crypto';
+import { HubStatus } from '@e-mobile-hub/shared/domain/enum';
+import state from '../../../state/memory/state.js';
+import { Hub } from '../hub.model.js';
+import { Vehicle, VehicleType } from '../../vehicles/vehicle.model.js';
+import { ParkingSpace } from '../../parking/parking.model.js';
+import { ChargingPoint, ChargingConnector } from '../../charging/charging.model.js';
+import { ParkingReservation, ChargingReservation } from '../../bookings/reservations/reservation.model.js';
+import { IHubRepository } from './hubs.repo.js';
+
+const HUB_ID_ALIASES: Record<string, string> = {
+  hub_001: 'hub-1',
+  hub_002: 'hub-2',
+  hub_003: 'hub-3',
+  '00000001-0000-4000-8000-000000000001': 'hub-1',
+  '00000001-0000-4000-8000-000000000002': 'hub-2',
+  '00000001-0000-4000-8000-000000000003': 'hub-3',
+};
+
+function normalizeHubId(id: string): string {
+  return HUB_ID_ALIASES[id] || id;
+}
+
+function normalizeSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[-_]/g, ' ')
+    .trim();
+}
+
+export class HubMockRepository implements IHubRepository {
+  async findAll(): Promise<Hub[]> {
+    return state.hubs;
+  }
+
+  async findById(id: string): Promise<Hub | null> {
+    const resolvedId = normalizeHubId(id);
+    return state.hubs.find((h) => h.id === resolvedId || h.id === id) || null;
+  }
+
+  async findByNameSearch(keyword: string): Promise<Hub[]> {
+    const normalizedKeyword = normalizeSearchText(keyword);
+    if (!normalizedKeyword) {
+      return state.hubs;
+    }
+
+    const nameMatches = state.hubs.filter((hub) => {
+      const nameNorm = normalizeSearchText(hub.name);
+      const idNorm = normalizeSearchText(hub.id);
+      return (
+        nameNorm.includes(normalizedKeyword) ||
+        normalizedKeyword.includes(nameNorm) ||
+        idNorm === normalizedKeyword
+      );
+    });
+
+    if (nameMatches.length > 0) {
+      return nameMatches;
+    }
+
+    return state.hubs.filter((hub) => {
+      const addrNorm = normalizeSearchText(hub.address || '');
+      return addrNorm.includes(normalizedKeyword);
+    });
+  }
+
+  async getVehiclesByHubId(hubId: string): Promise<Vehicle[]> {
+    const resolvedId = normalizeHubId(hubId);
+    return state.vehicles.filter((v) => v.currentHubId === resolvedId);
+  }
+
+  async getVehicleTypes(): Promise<VehicleType[]> {
+    return state.vehicleTypes || [];
+  }
+
+  async getParkingSpacesByHubId(hubId: string): Promise<ParkingSpace[]> {
+    const resolvedId = normalizeHubId(hubId);
+    return (state.parkingSpaces || []).filter((p) => p.hubId === resolvedId);
+  }
+
+  async getParkingReservationsByHubId(hubId: string): Promise<ParkingReservation[]> {
+    const resolvedId = normalizeHubId(hubId);
+    return (state.parkingReservations || []).filter((r) => r.hubId === resolvedId);
+  }
+
+  async getChargingPointsByHubId(hubId: string): Promise<ChargingPoint[]> {
+    const resolvedId = normalizeHubId(hubId);
+    return (state.chargingPoints || []).filter((c) => c.hubId === resolvedId);
+  }
+
+  async getChargingConnectorsByPointIds(pointIds: string[]): Promise<ChargingConnector[]> {
+    const idSet = new Set(pointIds);
+    return (state.chargingConnectors || []).filter((conn) => idSet.has(conn.chargingPointId));
+  }
+
+  async getChargingReservationsByHubId(hubId: string): Promise<ChargingReservation[]> {
+    const resolvedId = normalizeHubId(hubId);
+    return (state.chargingReservations || []).filter((r) => r.hubId === resolvedId);
+  }
+
+  async create(data: Partial<Hub>): Promise<Hub> {
+    const newHub: Hub = {
+      id: data.id || crypto.randomUUID(),
+      name: data.name!,
+      latitude: data.latitude ?? 10.7721,
+      longitude: data.longitude ?? 106.6578,
+      address: data.address ?? null,
+      totalParkingCapacity: data.totalParkingCapacity ?? 20,
+      status: data.status ?? HubStatus.ACTIVE,
+      createdAt: data.createdAt || new Date(),
+      updatedAt: data.updatedAt || new Date(),
+    };
+    state.hubs.push(newHub);
+    return newHub;
+  }
+
+  async update(id: string, data: Partial<Hub>): Promise<Hub | null> {
+    const resolvedId = normalizeHubId(id);
+    const index = state.hubs.findIndex((h) => h.id === resolvedId);
+    if (index === -1) return null;
+
+    const existing = state.hubs[index];
+    if (!existing) return null;
+
+    state.hubs[index] = {
+      ...existing,
+      ...data,
+      id: existing.id,
+      updatedAt: new Date(),
+    };
+    return state.hubs[index];
+  }
+
+  async delete(id: string): Promise<boolean> {
+    const resolvedId = normalizeHubId(id);
+    const index = state.hubs.findIndex((h) => h.id === resolvedId);
+    if (index === -1) return false;
+
+    state.hubs.splice(index, 1);
+    return true;
+  }
+}
+
+export const hubMockRepository = new HubMockRepository();

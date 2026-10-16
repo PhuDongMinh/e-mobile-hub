@@ -10,6 +10,7 @@ import authRoutes from './modules/auth/auth.routes.js';
 import reservationRoutes from './modules/bookings/reservations/reservations.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import userRoutes from './modules/users/user.routes.js';
+import hubsRoutes from './modules/hubs/hubs.routes.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -55,32 +56,28 @@ export function createApp() {
   v1Router.use('/auth', authRoutes);
   v1Router.use('/users', userRoutes);
   v1Router.use('/bookings/reservations', reservationRoutes);
+  v1Router.use('/hubs', hubsRoutes);
+  v1Router.use('/search-hubs', hubsRoutes);
 
   v1Router.get('/vehicles', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.vehicles ?? [] });
   });
 
-  v1Router.get('/hubs', (_req, res) => {
-    res.json({ success: true, data: globalThis.__EMH_STATE__.hubs ?? [] });
-  });
-
   v1Router.get('/reservations', (_req, res) => {
-    res.json({ success: true, data: globalThis.__EMH_STATE__.reservations ?? [] });
+    res.json({ success: true, data: globalThis.__EMH_STATE__.vehicleReservations ?? [] });
   });
 
   v1Router.get('/trips', (_req, res) => {
-    res.json({ success: true, data: [] });
+    res.json({ success: true, data: globalThis.__EMH_STATE__.trips ?? [] });
   });
 
   v1Router.get('/parking', (_req, res) => {
-    // Bug cũ: đọc sai tên field state ("parking" không tồn tại trong AppState,
-    // field thật là "parkingSpaces" — xem server/src/state/memory/state.ts).
-    // Luôn trả [] dù demoData.ts có data, khiến UI03 Park search luôn rỗng.
+    // Field thật trong AppState là "parkingSpaces", không phải "parking".
     res.json({ success: true, data: globalThis.__EMH_STATE__.parkingSpaces ?? [] });
   });
 
   v1Router.get('/charging', (_req, res) => {
-    // Bug cũ tương tự: field thật là "chargingPoints", không phải "charging".
+    // Field thật trong AppState là "chargingPoints", không phải "charging".
     res.json({ success: true, data: globalThis.__EMH_STATE__.chargingPoints ?? [] });
   });
 
