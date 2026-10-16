@@ -1,3 +1,7 @@
+import { useEffect, useMemo } from 'react';
+import { AttributionControl, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import pinChargeSelected from '../../assets/figma/map-pin-charge-selected.svg';
 import pinCharge from '../../assets/figma/map-pin-charge.svg';
 import pinParkSelected from '../../assets/figma/map-pin-park-selected.svg';
@@ -11,72 +15,94 @@ const PINS = {
   charge: { default: pinCharge, selected: pinChargeSelected },
 };
 
-const GRID_X = [70, 160, 250, 320];
-const GRID_Y = [80, 180, 260, 340, 420, 500];
+// Campus Core Hub (HCMUT) — used until the first hubs arrive.
+const DEFAULT_CENTER = [10.7721, 106.6578];
 
-// Projects lat/lng into percentages of the map box, padded so pins never touch the edges.
-function makeProjection(points) {
-  const lats = points.map((p) => p.lat);
-  const lngs = points.map((p) => p.lng);
-  const minLat = Math.min(...lats);
-  const maxLat = Math.max(...lats);
-  const minLng = Math.min(...lngs);
-  const maxLng = Math.max(...lngs);
-  const spanLat = maxLat - minLat || 0.01;
-  const spanLng = maxLng - minLng || 0.01;
-  return ({ lat, lng }) => ({
-    left: `${15 + ((lng - minLng) / spanLng) * 70}%`,
-    top: `${12 + ((maxLat - lat) / spanLat) * 45}%`,
+// Keeps pins clear of the time/charging chip at the top and the hub list sheet at the bottom.
+const FIT_PADDING = { paddingTopLeft: [32, 72], paddingBottomRight: [32, 340], maxZoom: 16 };
+
+function pinIcon(src, selected) {
+  const [w, h] = selected ? [34, 40.8] : [26, 31.2];
+  return L.divIcon({
+    className: '',
+    html: `<img src="${src}" alt="" width="${w}" height="${h}" style="display:block" />`,
+    iconSize: [w, h],
+    iconAnchor: [w / 2, h], // pin tip sits on the hub's coordinate
   });
 }
 
+function destinationIcon(label) {
+  const safe = String(label ?? '').replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  return L.divIcon({
+    className: '',
+    html: `<div class="flex w-max items-center gap-1.5 rounded-2xl bg-[#121212] py-1.5 pr-3 pl-2.5 text-xs font-medium whitespace-nowrap text-white"><span class="size-2.5 rounded-full bg-white"></span>${safe}</div>`,
+    iconSize: null,
+    iconAnchor: [12, 14],
+  });
+}
+
+// Refits only when the set of points changes, not when a pin is selected.
+function FitToPoints({ points }) {
+  const map = useMap();
+  const key = points.map((p) => `${p.lat},${p.lng}`).join('|');
+
+  useEffect(() => {
+    if (points.length === 0) return;
+    if (points.length === 1) map.setView([points[0].lat, points[0].lng], 16);
+    else map.fitBounds(points.map((p) => [p.lat, p.lng]), FIT_PADDING);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, map]);
+
+  return null;
+}
+
 export default function HubMap({ mode, hubs, selectedHubId, onSelectHub, destination, children }) {
-  const points = hubs.map((h) => ({ lat: h.latitude, lng: h.longitude }));
-  if (destination) points.push(destination);
-  const project = points.length ? makeProjection(points) : null;
+  const located = hubs.filter((h) => Number.isFinite(h.latitude) && Number.isFinite(h.longitude));
+  const points = useMemo(() => {
+    const p = located.map((h) => ({ lat: h.latitude, lng: h.longitude }));
+    if (destination) p.push({ lat: destination.lat, lng: destination.lng });
+    return p;
+  }, [located, destination]);
 
   return (
-    <div className="absolute inset-0 overflow-hidden bg-hub-map" aria-label="Hub map">
-      {GRID_X.map((x) => (
-        <span key={`x${x}`} className="absolute inset-y-0 w-0.5 bg-hub-map-line" style={{ left: x }} />
-      ))}
-      {GRID_Y.map((y) => (
-        <span key={`y${y}`} className="absolute inset-x-0 h-0.5 bg-hub-map-line" style={{ top: y }} />
-      ))}
+    // isolate: keeps Leaflet's internal z-indexes (400–1000) below the hub list sheet drawn after the map.
+    <div className="absolute inset-0 isolate overflow-hidden bg-hub-map" aria-label="Hub map">
+      {/* OSM requires visible attribution; bottom-right would sit under the hub list sheet. */}
+      <MapContainer center={DEFAULT_CENTER} zoom={15} zoomControl={false} attributionControl={false} className="size-full">
+        <AttributionControl position="topright" prefix={false} />
+        <TileLayer
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          maxZoom={19}
+        />
+        <FitToPoints points={points} />
 
-      {project &&
-        hubs.map((hub) => {
+        {located.map((hub) => {
           const selected = hub.id === selectedHubId;
           return (
-            <button
+            <Marker
               key={hub.id}
-              type="button"
-              onClick={() => onSelectHub?.(hub.id)}
-              aria-label={hub.name}
-              className="absolute -translate-x-1/2 -translate-y-full cursor-pointer"
-              style={project({ lat: hub.latitude, lng: hub.longitude })}
-            >
-              <img
-                src={selected ? PINS[mode].selected : PINS[mode].default}
-                alt=""
-                width={selected ? 34 : 26}
-                height={selected ? 40.8 : 31.2}
-              />
-            </button>
+              position={[hub.latitude, hub.longitude]}
+              icon={pinIcon(selected ? PINS[mode].selected : PINS[mode].default, selected)}
+              zIndexOffset={selected ? 1000 : 0}
+              title={hub.name}
+              eventHandlers={{ click: () => onSelectHub?.(hub.id) }}
+            />
           );
         })}
 
-      {project && destination && (
-        <div
-          className="absolute flex items-center gap-1.5 rounded-2xl bg-[#121212] py-1.5 pr-3 pl-2.5 text-xs font-medium whitespace-nowrap text-white"
-          style={project(destination)}
-        >
-          <span className="size-2.5 rounded-full bg-white" />
-          {destination.shortLabel}
-        </div>
-      )}
+        {destination && (
+          <Marker
+            position={[destination.lat, destination.lng]}
+            icon={destinationIcon(destination.shortLabel)}
+            interactive={false}
+            zIndexOffset={-100}
+          />
+        )}
+      </MapContainer>
 
-      {children}
+      {/* Overlays from the page (time window / charging chip) sit above the map panes. */}
+      <div className="pointer-events-none absolute inset-0 z-[1000] *:pointer-events-auto">{children}</div>
     </div>
   );
 }
