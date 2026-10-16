@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import { AttributionControl, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -58,11 +58,8 @@ function FitToPoints({ points }) {
 
 export default function HubMap({ mode, hubs, selectedHubId, onSelectHub, destination, children }) {
   const located = hubs.filter((h) => Number.isFinite(h.latitude) && Number.isFinite(h.longitude));
-  const points = useMemo(() => {
-    const p = located.map((h) => ({ lat: h.latitude, lng: h.longitude }));
-    if (destination) p.push({ lat: destination.lat, lng: destination.lng });
-    return p;
-  }, [located, destination]);
+  const points = located.map((h) => ({ lat: h.latitude, lng: h.longitude }));
+  if (destination) points.push({ lat: destination.lat, lng: destination.lng });
 
   return (
     // isolate: keeps Leaflet's internal z-indexes (400–1000) below the hub list sheet drawn after the map.

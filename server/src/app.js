@@ -72,12 +72,10 @@ export function createApp() {
   });
 
   v1Router.get('/parking', (_req, res) => {
-    // Field thật trong AppState là "parkingSpaces", không phải "parking".
     res.json({ success: true, data: globalThis.__EMH_STATE__.parkingSpaces ?? [] });
   });
 
   v1Router.get('/charging', (_req, res) => {
-    // Field thật trong AppState là "chargingPoints", không phải "charging".
     res.json({ success: true, data: globalThis.__EMH_STATE__.chargingPoints ?? [] });
   });
 
