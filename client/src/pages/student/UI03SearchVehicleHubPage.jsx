@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import SearchBar from '../../components/SearchBar';
 import HubMap from '../../shared/components/HubMap/HubMap';
 import { searchRideHubs, searchParkHubs, searchChargeHubs } from '../../services/hubsApi';
 
-// 3 nút search theo docs/ui03-05.md (Phú) — xem hubsApi.js để biết
-// vì sao BE thật chưa lọc theo service, phải join client-side tạm thời.
+// 3 nút search theo docs/ui03-05.md (Phú), gọi API thật qua hubsApi.js
+// (xem file đó để biết chi tiết field BE trả về / normalize).
 const TABS = [
   { key: 'ride', label: '🚲 Ride', hint: 'Tìm hub còn xe gần vị trí bạn chọn' },
   { key: 'park', label: '🅿️ Park', hint: 'Tìm hub còn chỗ đỗ' },
@@ -12,13 +13,20 @@ const TABS = [
 ];
 
 export default function UI03SearchVehicleHubPage() {
-  const [activeTab, setActiveTab] = useState('ride');
-  const [selectedLocation, setSelectedLocation] = useState(null);
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab');
+  const initialLat = searchParams.get('lat');
+  const initialLng = searchParams.get('lng');
+
+  const [activeTab, setActiveTab] = useState(TABS.some((t) => t.key === initialTab) ? initialTab : 'ride');
+  const [selectedLocation, setSelectedLocation] = useState(
+    initialLat && initialLng ? { lat: Number(initialLat), lng: Number(initialLng), label: 'Vị trí từ URL' } : null
+  );
   const [hubs, setHubs] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
   const [selectedHub, setSelectedHub] = useState(null);
-  const [startTime, setStartTime] = useState('');
-  const [endTime, setEndTime] = useState('');
+  const [startTime, setStartTime] = useState(searchParams.get('startTime') ?? '');
+  const [endTime, setEndTime] = useState(searchParams.get('endTime') ?? '');
 
   const runSearch = async (tab, loc) => {
     setIsSearching(true);
@@ -42,6 +50,15 @@ export default function UI03SearchVehicleHubPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
+
+  // Deep-link: nếu URL đã có sẵn ?lat&lng (vd dùng để demo/test nhanh, chia sẻ link
+  // kèm toạ độ có sẵn) thì tự search luôn 1 lần khi vừa mở trang, khỏi phải gõ lại SearchBar.
+  useEffect(() => {
+    if ((activeTab === 'ride' || activeTab === 'park') && selectedLocation) {
+      runSearch(activeTab, selectedLocation);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleLocationSelect = (loc) => {
     setSelectedLocation(loc);
