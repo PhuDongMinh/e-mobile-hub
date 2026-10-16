@@ -29,15 +29,28 @@ const CHARGER_TONE = { OPERATIONAL: 'available', AVAILABLE: 'available', CHARGIN
 
 const titleCase = (s) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ');
 
-function ResourceRow({ icon, title, subtitle, tone, badge }) {
-  return (
-    <li className="flex w-full items-center gap-3 rounded-[20px] border border-hub-border bg-hub-surface p-4">
+// onOpen is only passed for free slots/chargers: tapping them continues to UI08 / UI09 (docs/ui03-05.md §5.2, §6.2).
+function ResourceRow({ icon, title, subtitle, tone, badge, onOpen }) {
+  const content = (
+    <>
       <Icon name={icon} size={24} />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
         <p className="truncate font-display text-base leading-[1.3] font-medium text-hub-ink">{title}</p>
         <p className="truncate text-xs leading-[1.3] font-medium text-hub-ink-muted">{subtitle}</p>
       </div>
       <StatusBadge tone={tone}>{badge}</StatusBadge>
+    </>
+  );
+  const box = 'flex w-full items-center gap-3 rounded-[20px] border border-hub-border bg-hub-surface p-4';
+  return (
+    <li>
+      {onOpen ? (
+        <button type="button" onClick={onOpen} className={`${box} cursor-pointer active:bg-hub-divider`}>
+          {content}
+        </button>
+      ) : (
+        <div className={box}>{content}</div>
+      )}
     </li>
   );
 }
@@ -190,6 +203,11 @@ export default function UI03HubDetailPage() {
                       subtitle={`${PARKING_ALLOCATION[p.allocationType] ?? 'Standard'} · ${titleCase(p.status)}`}
                       tone={PARKING_TONE[p.status] ?? 'unavailable'}
                       badge={titleCase(p.status)}
+                      onOpen={
+                        p.status === 'AVAILABLE'
+                          ? () => navigate(`/student/parking?hubId=${id}&slotId=${p.id}`)
+                          : undefined
+                      }
                     />
                   ))}
                 {tab === 'charging' &&
@@ -201,6 +219,11 @@ export default function UI03HubDetailPage() {
                       subtitle={`${c.powerKw ?? c.maxPowerKw} kW · ${CHARGER_TONE[c.status] === 'available' ? 'Available now' : titleCase(c.status)}`}
                       tone={CHARGER_TONE[c.status] ?? 'unavailable'}
                       badge={CHARGER_TONE[c.status] === 'available' ? 'Available' : titleCase(c.status)}
+                      onOpen={
+                        CHARGER_TONE[c.status] === 'available'
+                          ? () => navigate(`/student/charging?hubId=${id}&chargerId=${c.id}`)
+                          : undefined
+                      }
                     />
                   ))}
               </ul>
