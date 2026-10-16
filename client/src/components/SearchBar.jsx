@@ -1,68 +1,93 @@
 import { useState } from 'react';
+import Icon from './ui/Icon.jsx';
 
-export default function SearchBar({ onLocationSelect }) {
+export default function SearchBar({ onLocationSelect, placeholder = 'Search your destination' }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [message, setMessage] = useState('');
 
   const handleSearch = async (e) => {
     e.preventDefault();
     if (!query.trim()) return;
 
     setIsLoading(true);
+    setMessage('');
     try {
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}`);
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(query)}`);
       const data = await res.json();
       setResults(data);
+      if (data.length === 0) setMessage('No places found. Try another destination.');
     } catch (error) {
-      console.error("Search error:", error);
+      console.error('Search error:', error);
+      setMessage('Search is unavailable. Check your connection and try again.');
     } finally {
       setIsLoading(false);
     }
   };
 
   const handleSelect = (item) => {
-    setQuery(item.display_name);
+    const label = item.display_name.split(',').slice(0, 2).join(',').trim();
+    setQuery(label);
     setResults([]);
-    if (onLocationSelect) {
-      onLocationSelect({
-        lat: parseFloat(item.lat),
-        lng: parseFloat(item.lon),
-        label: item.display_name
-      });
+    onLocationSelect?.({ lat: parseFloat(item.lat), lng: parseFloat(item.lon), label });
+  };
+
+  const useCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      setMessage('Location is not available on this device.');
+      return;
     }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setQuery('Current location');
+        setResults([]);
+        setMessage('');
+        onLocationSelect?.({ lat: coords.latitude, lng: coords.longitude, label: 'Current location' });
+      },
+      () => setMessage('Allow location access to search near you.'),
+    );
   };
 
   return (
-    <div className="relative w-full max-w-md z-50">
-      <form onSubmit={handleSearch} className="relative flex items-center">
+    <div className="relative w-full">
+      <form
+        onSubmit={handleSearch}
+        className="flex w-full items-center gap-2 rounded-full border border-hub-border bg-hub-surface py-1.5 pr-1.5 pl-3.5 focus-within:border-hub-primary-deep"
+      >
+        <Icon name="search" size={18} className="text-hub-ink" />
         <input
-          type="text"
+          type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Nhập địa điểm tìm kiếm..."
-          className="w-full px-4 py-2 border border-gray-300 rounded-l-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          placeholder={isLoading ? 'Searching…' : placeholder}
+          aria-label="Destination"
+          className="min-w-0 flex-1 bg-transparent text-[15px] font-medium text-hub-ink outline-none placeholder:text-hub-offline"
         />
-        <button 
-          type="submit" 
-          disabled={isLoading}
-          className="px-4 py-2 bg-blue-500 text-white rounded-r-md hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 min-w-[80px]"
+        <button
+          type="button"
+          onClick={useCurrentLocation}
+          aria-label="Use my location"
+          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-hub-map text-hub-ink active:bg-hub-border"
         >
-          {isLoading ? 'Đang tìm...' : 'Tìm kiếm'}
+          <Icon name="location" size={16} />
         </button>
       </form>
 
-      {results.length > 0 && (
-        <ul className="absolute z-10 w-full mt-1 bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-auto">
-          {results.map((item, idx) => (
-            <li 
-              key={idx} 
-              onClick={() => handleSelect(item)}
-              className="px-4 py-2 hover:bg-blue-50 cursor-pointer text-sm border-b last:border-b-0 text-gray-700"
-            >
-              {item.display_name}
+      {(results.length > 0 || message) && (
+        <ul className="absolute z-30 mt-1 max-h-60 w-full overflow-auto rounded-2xl border border-hub-border bg-hub-surface py-1 shadow-hub-card">
+          {results.map((item) => (
+            <li key={item.place_id}>
+              <button
+                type="button"
+                onClick={() => handleSelect(item)}
+                className="w-full cursor-pointer px-4 py-2 text-left text-sm text-hub-ink active:bg-hub-map"
+              >
+                {item.display_name}
+              </button>
             </li>
           ))}
+          {message && <li className="px-4 py-2 text-sm text-hub-ink-muted">{message}</li>}
         </ul>
       )}
     </div>
