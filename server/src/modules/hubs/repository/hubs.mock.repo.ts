@@ -90,11 +90,6 @@ export class HubMockRepository implements IHubRepository {
     return (state.chargingPoints || []).filter((c) => c.hubId === resolvedId);
   }
 
-  async getChargingConnectorsByPointIds(pointIds: string[]): Promise<ChargingConnector[]> {
-    const idSet = new Set(pointIds);
-    return (state.chargingConnectors || []).filter((conn) => idSet.has(conn.chargingPointId));
-  }
-
   async getChargingReservationsByHubId(hubId: string): Promise<ChargingReservation[]> {
     const resolvedId = normalizeHubId(hubId);
     return (state.chargingReservations || []).filter((r) => r.hubId === resolvedId);

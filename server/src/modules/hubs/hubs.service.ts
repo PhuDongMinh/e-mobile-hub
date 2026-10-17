@@ -68,7 +68,7 @@ function mapVehicleCategoryLabel(
     return vehicleTypeId === 'type-2' ? 'E-MOTORCYCLE' : 'E-BIKE';
   }
   if (found.category === VehicleCategory.E_MOTORCYCLE) return 'E-MOTORCYCLE';
-  if (found.category === VehicleCategory.E_CAR) return 'E_MOPED';
+  if (found.category === VehicleCategory.E_MOPED || (found.category as string) === 'E_CAR') return 'E_MOPED';
   return 'E-BIKE';
 }
 

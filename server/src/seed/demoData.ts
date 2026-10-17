@@ -7,8 +7,6 @@ import {
   ReservationStatus,
   ParkingSpaceStatus,
   ChargingPointStatus,
-  ConnectorType,
-  ConnectorStatus,
   IncidentSeverity,
   IncidentStatus,
   IncidentTargetType,
@@ -19,7 +17,7 @@ import { Hub } from '../modules/hubs/hub.model';
 import { Vehicle, VehicleType } from '../modules/vehicles/vehicle.model';
 import { VehicleReservation, ParkingReservation, ChargingReservation } from '../modules/bookings/reservations/reservation.model';
 import { ParkingSpace } from '../modules/parking/parking.model';
-import { ChargingPoint, ChargingConnector } from '../modules/charging/charging.model';
+import { ChargingPoint } from '../modules/charging/charging.model';
 import { Incident } from '../modules/incidents/incident.model';
 
 export const demoUsers: User[] = [
@@ -36,9 +34,9 @@ export const demoHubs: Hub[] = [
 ];
 
 export const demoVehicleTypes: VehicleType[] = [
-  { id: 'type-1', name: 'Trekk E-Bike Gen2', category: VehicleCategory.E_BIKE, batteryCapacityKwh: 0.5, maxRangeKm: 50, compatibleConnectorType: ConnectorType.AC_STANDARD_PLUG, maxChargingPowerKw: 0.5, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'type-2', name: 'Dat Bike Weaver++', category: VehicleCategory.E_MOTORCYCLE, batteryCapacityKwh: 3.9, maxRangeKm: 120, compatibleConnectorType: ConnectorType.TYPE_2, maxChargingPowerKw: 3.5, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'type-3', name: 'VinFast Evo200 Lite (E-Moped)', category: VehicleCategory.E_CAR, batteryCapacityKwh: 2.0, maxRangeKm: 80, compatibleConnectorType: ConnectorType.AC_STANDARD_PLUG, maxChargingPowerKw: 1.5, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'type-1', name: 'Trekk E-Bike Gen2', category: VehicleCategory.E_BIKE, batteryCapacityKwh: 0.5, maxRangeKm: 50, compatibleConnectorType: 'AC_STANDARD_PLUG' as any, maxChargingPowerKw: 0.5, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'type-2', name: 'Dat Bike Weaver++', category: VehicleCategory.E_MOTORCYCLE, batteryCapacityKwh: 3.9, maxRangeKm: 120, compatibleConnectorType: 'TYPE_2' as any, maxChargingPowerKw: 3.5, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'type-3', name: 'VinFast Evo200 Lite (E-Moped)', category: VehicleCategory.E_MOPED, batteryCapacityKwh: 2.0, maxRangeKm: 80, compatibleConnectorType: 'AC_STANDARD_PLUG' as any, maxChargingPowerKw: 1.5, createdAt: new Date(), updatedAt: new Date() },
 ];
 
 export const demoVehicles: Vehicle[] = [
@@ -82,14 +80,6 @@ export const demoCharging: ChargingPoint[] = [
   { id: 'charging-5', hubId: 'hub-3', code: 'CP-C01', model: 'AC Standard 11kW', maxPowerKw: 11, status: ChargingPointStatus.OPERATIONAL, createdAt: new Date(), updatedAt: new Date() },
 ];
 
-export const demoChargingConnectors: ChargingConnector[] = [
-  { id: 'conn-1', chargingPointId: 'charging-1', parkingSpaceId: 'parking-1', connectorNumber: 1, connectorType: ConnectorType.AC_STANDARD_PLUG, maxOutputPowerKw: 7, status: ConnectorStatus.AVAILABLE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'conn-2', chargingPointId: 'charging-2', parkingSpaceId: 'parking-2', connectorNumber: 1, connectorType: ConnectorType.TYPE_2, maxOutputPowerKw: 7, status: ConnectorStatus.AVAILABLE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'conn-3', chargingPointId: 'charging-3', parkingSpaceId: 'parking-6', connectorNumber: 1, connectorType: ConnectorType.DC_FAST, maxOutputPowerKw: 22, status: ConnectorStatus.AVAILABLE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'conn-4', chargingPointId: 'charging-4', parkingSpaceId: 'parking-7', connectorNumber: 1, connectorType: ConnectorType.DC_FAST, maxOutputPowerKw: 22, status: ConnectorStatus.FAULTED, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'conn-5', chargingPointId: 'charging-5', parkingSpaceId: 'parking-9', connectorNumber: 1, connectorType: ConnectorType.AC_STANDARD_PLUG, maxOutputPowerKw: 11, status: ConnectorStatus.AVAILABLE, createdAt: new Date(), updatedAt: new Date() },
-];
-
 export const demoParkingReservations: ParkingReservation[] = [];
 export const demoChargingReservations: ChargingReservation[] = [];
 
@@ -107,7 +97,6 @@ export const mockSeed = {
   chargingReservations: demoChargingReservations,
   parkingSpaces: demoParking,
   chargingPoints: demoCharging,
-  chargingConnectors: demoChargingConnectors,
   incidents: demoIncidents,
 };
 
