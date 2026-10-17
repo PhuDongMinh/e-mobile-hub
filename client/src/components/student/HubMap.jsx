@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { AttributionControl, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { distanceMeters } from '../../services/hubService.js';
 import pinChargeSelected from '../../assets/figma/map-pin-charge-selected.svg';
 import pinCharge from '../../assets/figma/map-pin-charge.svg';
 import pinParkSelected from '../../assets/figma/map-pin-park-selected.svg';
@@ -20,6 +21,10 @@ const DEFAULT_CENTER = [10.7721, 106.6578];
 
 // Keeps pins clear of the time/charging chip at the top and the hub list sheet at the bottom.
 const FIT_PADDING = { paddingTopLeft: [32, 72], paddingBottomRight: [32, 340], maxZoom: 16 };
+
+// With a destination, frame only hubs within this radius so one far hub
+// (e.g. District 10 vs the Thu Duc campus) does not zoom the map out to the whole city.
+const NEARBY_METERS = 5000;
 
 function pinIcon(src, selected) {
   const [w, h] = selected ? [34, 40.8] : [26, 31.2];
@@ -56,9 +61,21 @@ function FitToPoints({ points }) {
   return null;
 }
 
+// Hubs within NEARBY_METERS of the destination, or the closest one when none are that near.
+function nearbyHubs(hubs, destination) {
+  const withDistance = hubs.map((h) => ({
+    hub: h,
+    meters: h.distanceM ?? distanceMeters(destination, { lat: h.latitude, lng: h.longitude }),
+  }));
+  const near = withDistance.filter((d) => d.meters <= NEARBY_METERS);
+  const chosen = near.length ? near : withDistance.sort((a, b) => a.meters - b.meters).slice(0, 1);
+  return chosen.map((d) => d.hub);
+}
+
 export default function HubMap({ mode, hubs, selectedHubId, onSelectHub, destination, children }) {
   const located = hubs.filter((h) => Number.isFinite(h.latitude) && Number.isFinite(h.longitude));
-  const points = located.map((h) => ({ lat: h.latitude, lng: h.longitude }));
+  const framed = destination ? nearbyHubs(located, destination) : located;
+  const points = framed.map((h) => ({ lat: h.latitude, lng: h.longitude }));
   if (destination) points.push({ lat: destination.lat, lng: destination.lng });
 
   return (
