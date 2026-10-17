@@ -195,7 +195,7 @@ export default function UI03SearchVehicleHubPage() {
     <>
       <StudentTopBar />
       <div className="relative z-20 bg-hub-surface px-4 py-2.5">
-        <SearchBar onLocationSelect={handleLocationSelect} />
+        <SearchBar onLocationSelect={handleLocationSelect} hubs={hubs} />
       </div>
       <div className="flex gap-2 bg-hub-surface px-4 pt-2 pb-3">
         {Object.entries(MODES).map(([key, m]) => (
