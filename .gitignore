@@ -41,6 +41,7 @@ pids
 .env.production.local
 *.env
 **/.env*
+!**/.env.example
 
 # ESLint/Prettier
 .eslintcache
