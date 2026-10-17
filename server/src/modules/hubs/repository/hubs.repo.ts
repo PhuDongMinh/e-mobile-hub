@@ -12,6 +12,5 @@ export interface IHubRepository extends IBaseRepository<Hub> {
   getParkingSpacesByHubId(hubId: string): Promise<ParkingSpace[]>;
   getParkingReservationsByHubId(hubId: string): Promise<ParkingReservation[]>;
   getChargingPointsByHubId(hubId: string): Promise<ChargingPoint[]>;
-  getChargingConnectorsByPointIds(pointIds: string[]): Promise<ChargingConnector[]>;
   getChargingReservationsByHubId(hubId: string): Promise<ChargingReservation[]>;
 }
