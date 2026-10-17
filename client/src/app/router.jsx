@@ -10,7 +10,7 @@ import UI03HubDetailPage from '../pages/student/UI03HubDetailPage.jsx';
 import UI04VehicleDetailReservePage from '../pages/student/UI04VehicleDetailReservePage.jsx';
 import UI04ReservationHoldPage from '../pages/student/UI04ReservationHoldPage.jsx';
 import UI05MyReservationsPage from '../pages/student/UI05MyReservationsPage.jsx';
-import UI06PickupPage from '../pages/student/UI06PickupPage.jsx';
+import UI06PickupPage from '../pages/student/UI06Pickup/UI06PickupPage.jsx';
 import UI07ActiveTripReturnPage from '../pages/student/UI07ActiveTripReturnPage.jsx';
 import UI08ParkingReservationPage from '../pages/student/UI08ParkingReservationPage.jsx';
 import UI09ChargingRequestPage from '../pages/student/UI09ChargingRequestPage.jsx';
