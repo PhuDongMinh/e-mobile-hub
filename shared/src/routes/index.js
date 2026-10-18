@@ -21,6 +21,13 @@ export const API_V1_ROUTES = {
   },
   VEHICLES: `${BASE_V1}/vehicles`,
   HUBS: `${BASE_V1}/hubs`,
+  HUB_RESOURCES: {
+    DETAIL: (hubId) => `${BASE_V1}/hubs/${hubId}`,
+    VEHICLES: (hubId) => `${BASE_V1}/hubs/${hubId}/vehicles`,
+    PARKING: (hubId) => `${BASE_V1}/hubs/${hubId}/parking`,
+    RESERVE_PARKING: (hubId) => `${BASE_V1}/hubs/reserve/${hubId}/parking`,
+    CHARGING: (hubId) => `${BASE_V1}/hubs/${hubId}/charging`,
+  },
   RESERVATIONS: `${BASE_V1}/reservations`,
   TRIPS: `${BASE_V1}/trips`,
   PARKING: `${BASE_V1}/parking`,
