@@ -279,7 +279,6 @@ export default function UI06PickupPage() {
           </>
         )}
       </div>
-      {trip && <TripStatusBar trip={trip} />}
     </>
   );
 }

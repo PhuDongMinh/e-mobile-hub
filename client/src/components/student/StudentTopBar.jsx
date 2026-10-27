@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import backButton from '../../assets/figma/back-button.svg';
 import brandDot from '../../assets/figma/brand-dot.svg';
 import Icon from '../ui/Icon.jsx';
@@ -22,7 +23,9 @@ export default function StudentTopBar({ title = 'Hub Explorer', onBack }) {
       </h1>
       <div className="flex shrink-0 items-center gap-3 text-hub-ink">
         <Icon name="help" size={20} label="Help" />
-        <Icon name="profile" size={20} label="Profile" />
+        <Link to="/student/profile" aria-label="Profile" className="flex">
+          <Icon name="profile" size={20} />
+        </Link>
       </div>
     </header>
   );

@@ -39,3 +39,11 @@ export function getSession() {
     return null;
   }
 }
+
+export function logout() {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}

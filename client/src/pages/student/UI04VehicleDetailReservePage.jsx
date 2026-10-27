@@ -11,7 +11,7 @@ import StatusBadge from '../../components/ui/StatusBadge.jsx';
 import Toast from '../../components/ui/Toast.jsx';
 import { getSession } from '../../services/authService.js';
 import { distanceMeters, fetchHubResources, formatDistance, formatUpdated, vehicleType } from '../../services/hubService.js';
-import { HOLD_MINUTES, getDestination, reserveVehicle } from '../../services/reservationService.js';
+import { HOLD_MINUTES, getDestination, getDropoffHub, reserveVehicle } from '../../services/reservationService.js';
 
 const VEHICLE_TONE = { AVAILABLE: 'available', RESERVED: 'reserved', CHARGING: 'charging' };
 const titleCase = (s) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ');
@@ -67,7 +67,9 @@ export default function UI04VehicleDetailReservePage() {
   const vehicle = data?.vehicles.find((v) => v.id === id);
   const pickupHub = data?.hubs.find((h) => h.id === vehicle?.currentHubId);
   const destination = getDestination();
-  const destinationHub = (data && nearestHub(data.hubs, destination)) ?? pickupHub;
+  const pickedDropoff = getDropoffHub();
+  const destinationHub =
+    (data && (data.hubs.find((h) => h.id === pickedDropoff?.id) ?? nearestHub(data.hubs, destination))) ?? pickupHub;
   const type = vehicle ? vehicleType(vehicle) : null;
   const isAvailable = vehicle?.status === 'AVAILABLE';
 

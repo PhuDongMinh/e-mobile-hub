@@ -156,13 +156,6 @@ export default function UI04ReservationHoldPage() {
         )}
       </div>
 
-      {!expired && (
-        <div className="flex shrink-0 items-center gap-2.5 bg-hub-ink px-4 py-3 text-sm leading-[1.4] font-medium text-hub-surface">
-          <span className="size-2.5 shrink-0 rounded-full bg-hub-reserved" />
-          <span className="min-w-0 flex-1 truncate">Vehicle held · {pickupHub.name}</span>
-          <span className="tabular-nums">{clock}</span>
-        </div>
-      )}
 
       <Modal open={confirmCancel} onClose={() => setConfirmCancel(false)} labelledBy="cancel-title">
         <h2 id="cancel-title" className="font-display text-xl font-semibold text-hub-ink">

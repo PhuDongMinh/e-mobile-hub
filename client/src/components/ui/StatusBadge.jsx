@@ -4,6 +4,7 @@ const TONES = {
   charging: { label: 'Charging', className: 'bg-hub-charging' },
   queued: { label: 'Queued', className: 'bg-hub-queued' },
   unavailable: { label: 'Unavailable', className: 'bg-hub-unavailable' },
+  neutral: { label: 'Closed', className: 'bg-hub-ink-subtle' },
 };
 
 export default function StatusBadge({ tone, children }) {

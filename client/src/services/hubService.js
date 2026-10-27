@@ -92,6 +92,12 @@ export async function fetchHubDetail(hubId) {
   };
 }
 
+// Bookable state of one hub's bays (only free bays are listed by the server), statuses uppercased.
+export async function fetchHubParking(hubId) {
+  const res = await apiClient(API_V1_ROUTES.HUB_RESOURCES.PARKING(hubId));
+  return (res.data?.slots ?? []).map((p) => ({ ...p, hubId, status: upper(p.status) }));
+}
+
 export function distanceMeters(from, to) {
   const toRad = (deg) => (deg * Math.PI) / 180;
   const dLat = toRad(to.lat - from.lat);
