@@ -8,6 +8,16 @@ export interface SearchHubsRequestDto {
   lng?: number;
   latitude?: number;
   longitude?: number;
+  startLat?: number;
+  startLng?: number;
+  destLat?: number;
+  destLng?: number;
+  destinationLat?: number;
+  destinationLng?: number;
+  dropoffLat?: number;
+  dropoffLng?: number;
+  radius?: number;
+  maxDistance?: number;
   startTime?: string;
   endTime?: string;
 }
@@ -67,13 +77,17 @@ export interface SearchHubsResponseDto {
   success: boolean;
   data: {
     hubs: HubSearchResultItemDto[];
+    dropoffHubs?: HubSearchResultItemDto[];
   };
   hubs: HubSearchResultItemDto[];
+  dropoffHubs?: HubSearchResultItemDto[];
   meta: {
     service: string;
+    radiusM?: number;
     startTime?: string;
     endTime?: string;
     total: number;
+    dropoffTotal?: number;
   };
 }
 
