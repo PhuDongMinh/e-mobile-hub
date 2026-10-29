@@ -99,8 +99,8 @@ export class HubMockRepository implements IHubRepository {
     const newHub: Hub = {
       id: data.id || crypto.randomUUID(),
       name: data.name!,
-      latitude: data.latitude ?? 10.7721,
-      longitude: data.longitude ?? 106.6578,
+      latitude: data.latitude ?? 10.8805,
+      longitude: data.longitude ?? 106.8054,
       address: data.address ?? null,
       totalParkingCapacity: data.totalParkingCapacity ?? 20,
       status: data.status ?? HubStatus.ACTIVE,
