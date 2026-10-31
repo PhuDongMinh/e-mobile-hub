@@ -26,7 +26,6 @@ import {
   saveStartPoint,
 } from '../../services/reservationService.js';
 
-// detailTab: which tab of the hub information view the CTA opens (docs/ui03-05.md §1.2, §2.2, §3).
 const MODES = {
   ride: { chip: 'Ride', title: 'Hubs near', cta: 'Reserve', detailTab: 'vehicles' },
   park: { chip: 'Park', title: 'Free spaces near', cta: 'Book space', detailTab: 'parking' },
@@ -36,14 +35,12 @@ const MODES = {
 const HOUR = 60 * 60 * 1000;
 const DURATIONS = [1, 2, 3, 4];
 
-// Next half hour → +2h, the default parking window (docs/ui03-05.md §2.1: "theo giờ hiện tại").
 function defaultParkWindow(now = new Date()) {
   const start = new Date(now);
   start.setMinutes(Math.ceil(start.getMinutes() / 30) * 30, 0, 0);
   return { start, end: new Date(start.getTime() + 2 * HOUR) };
 }
 
-// Half-hour start times left today, from the next half hour until 23:00.
 function startOptions(now = new Date()) {
   const first = defaultParkWindow(now).start;
   const last = new Date(now);
@@ -59,13 +56,11 @@ function timeWindowLabel({ start, end }) {
   return `Today · ${fmtTime(start)}–${fmtTime(end)}`;
 }
 
-// Each hub from GET /hubs?service=… carries resources.vehicles, parking and charging blocks.
 function resourcesFor(mode, hub) {
   if (mode === 'ride') {
     const v = hub.resources?.vehicles ?? {};
     return [
       { icon: 'bike', label: countLabel(v['e-bike'] ?? 0, 'e-bike') },
-      // The server sends both the misspelt "e-motocycle" and "e-motorcycle" with the same count.
       { icon: 'bike', label: countLabel(v['e-motorcycle'] ?? v['e-motocycle'] ?? 0, 'e-motorcycle') },
       { icon: 'bike', label: countLabel(v['e-moped'] ?? 0, 'e-moped') },
     ];
@@ -210,7 +205,6 @@ export default function UI03SearchVehicleHubPage() {
   const [dropoffHubId, setDropoffHubId] = useState(() => getDropoffHub()?.id ?? null);
   const [parkWindow, setParkWindow] = useState(defaultParkWindow);
   const [pickerOpen, setPickerOpen] = useState(false);
-  // One response carries both lists (docs/ui03-05.md): hubs near the start, dropoffHubs near the destination.
   const [found, setFound] = useState({ hubs: [], dropoffHubs: [] });
   const [status, setStatus] = useState('loading');
   const [selectedHubId, setSelectedHubId] = useState(null);
@@ -225,7 +219,6 @@ export default function UI03SearchVehicleHubPage() {
     () => [...new Map([...found.hubs, ...found.dropoffHubs].map((h) => [h.id, h])).values()],
     [found],
   );
-  // The point the hub list is sorted around: Ride uses the tab's own point, Park/Charge the destination.
   const anchor = isRide ? (routeTab === 'pickup' ? start : destination) : destination;
 
   // One GET /hubs?service=…&lat&lng(&destLat&destLng) per chip / start / destination / parking window
@@ -289,12 +282,10 @@ export default function UI03SearchVehicleHubPage() {
     pickDropoff(null);
   };
 
-  // Until the student picks one, the hub nearest the destination is the drop-off (same default as UI-04).
   const dropoffId = onDropoffTab ? (dropoffHubId ?? nearbyHubs[0]?.hub.id ?? null) : dropoffHubId;
   const activeHubId = selectedHubId ?? (onDropoffTab ? dropoffId : nearbyHubs[0]?.hub.id) ?? null;
   const pickedHub = hubs.find((h) => h.id === selectedHubId) ?? null;
 
-  // Tapping a pin brings its card into view in the list.
   const selectFromMap = (hubId) => {
     setSelectedHubId(hubId);
     requestAnimationFrame(() => cardRefs.current.get(hubId)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));

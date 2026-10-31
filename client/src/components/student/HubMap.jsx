@@ -16,15 +16,12 @@ const PINS = {
   charge: { default: pinCharge, selected: pinChargeSelected },
 };
 
-// Campus Core Hub (HCMUT) — used until the first hubs arrive.
 const DEFAULT_CENTER = [10.7721, 106.6578];
 
 // Keeps pins clear of the time/charging chip at the top, the hub list sheet at the bottom,
 // and leaves room on the right for the start/destination labels drawn to the right of their point.
 const FIT_PADDING = { paddingTopLeft: [32, 72], paddingBottomRight: [130, 340], maxZoom: 16 };
 
-// With a destination, frame only hubs within this radius so one far hub
-// (e.g. District 10 vs the Thu Duc campus) does not zoom the map out to the whole city.
 const NEARBY_METERS = 5000;
 
 function pinIcon(src, selected) {
@@ -33,7 +30,7 @@ function pinIcon(src, selected) {
     className: '',
     html: `<img src="${src}" alt="" width="${w}" height="${h}" style="display:block" />`,
     iconSize: [w, h],
-    iconAnchor: [w / 2, h], // pin tip sits on the hub's coordinate
+    iconAnchor: [w / 2, h],
   });
 }
 
@@ -57,7 +54,6 @@ function destinationIcon(label) {
   });
 }
 
-// Refits only when the set of points changes, not when a pin is selected.
 function FitToPoints({ points }) {
   const map = useMap();
   const key = points.map((p) => `${p.lat},${p.lng}`).join('|');
@@ -66,13 +62,11 @@ function FitToPoints({ points }) {
     if (points.length === 0) return;
     if (points.length === 1) map.setView([points[0].lat, points[0].lng], 16);
     else map.fitBounds(points.map((p) => [p.lat, p.lng]), FIT_PADDING);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, map]);
 
   return null;
 }
 
-// Hubs within NEARBY_METERS of the destination, or the closest one when none are that near.
 function nearbyHubs(hubs, destination) {
   const withDistance = hubs.map((h) => ({
     hub: h,
@@ -92,7 +86,6 @@ export default function HubMap({ mode, hubs, selectedHubId, onSelectHub, destina
   if (anchor) points.push({ lat: anchor.lat, lng: anchor.lng });
 
   return (
-    // isolate: keeps Leaflet's internal z-indexes (400–1000) below the hub list sheet drawn after the map.
     <div className="absolute inset-0 isolate overflow-hidden bg-hub-map" aria-label="Hub map">
       <MapContainer center={DEFAULT_CENTER} zoom={15} zoomControl={false} attributionControl={false} className="size-full">
         <TileLayer
@@ -134,7 +127,6 @@ export default function HubMap({ mode, hubs, selectedHubId, onSelectHub, destina
         )}
       </MapContainer>
 
-      {/* Overlays from the page (time window / charging chip) sit above the map panes. */}
       <div className="pointer-events-none absolute inset-0 z-[1000] *:pointer-events-auto">{children}</div>
     </div>
   );

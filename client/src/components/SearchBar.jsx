@@ -2,7 +2,6 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { UNIVERSITY_VILLAGE_BOUNDS as AREA, distanceMeters, formatDistance, isInUniversityVillage } from '../services/hubService.js';
 import Icon from './ui/Icon.jsx';
 
-// Nominatim allows ~1 request/second: only query after the user pauses typing.
 const DEBOUNCE_MS = 400;
 const MIN_QUERY = 2;
 const MAX_HUBS = 3;
@@ -10,10 +9,8 @@ const MAX_RECENT = 5;
 const MAX_RESULTS = 8;
 const RECENT_KEY = 'emh.recentDestinations';
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
-// Places are searched only inside the University Village (Nominatim viewbox = left,top,right,bottom).
 const VILLAGE_VIEWBOX = `${AREA.minLng},${AREA.maxLat},${AREA.maxLng},${AREA.minLat}`;
 
-// "Ký túc xá" → "ky tuc xa", so typing without accents still matches hub names.
 const fold = (s) =>
   String(s ?? '')
     .normalize('NFD')
@@ -25,7 +22,6 @@ const fold = (s) =>
 
 function readRecent() {
   try {
-    // Older entries may point outside the service area; hide them.
     return (JSON.parse(localStorage.getItem(RECENT_KEY)) ?? []).filter((p) => isInUniversityVillage(p.lat, p.lng));
   } catch {
     return [];
@@ -37,11 +33,9 @@ function saveRecent(place) {
     const next = [place, ...readRecent().filter((p) => p.title !== place.title)].slice(0, MAX_RECENT);
     localStorage.setItem(RECENT_KEY, JSON.stringify(next));
   } catch {
-    // Storage unavailable (private mode): suggestions still work, only history is skipped.
   }
 }
 
-// Nominatim result → { title, subtitle, lat, lng }
 function toPlace(item) {
   const a = item.address ?? {};
   const title = item.name || item.display_name.split(',')[0];
@@ -89,7 +83,6 @@ const hubToItem = (h) => ({
   lng: h.longitude,
 });
 
-// Bolds the part of the label that matches what was typed (accent-insensitive).
 function Highlight({ text, query }) {
   const q = fold(query);
   const i = q ? fold(text).indexOf(q) : -1;
@@ -156,7 +149,6 @@ export default function SearchBar({
 
   const trimmed = query.trim();
 
-  // Hubs whose name or address contains the typed text — instant, no network.
   const hubMatches = useMemo(() => {
     if (trimmed.length < MIN_QUERY) return [];
     const q = fold(trimmed);
@@ -166,7 +158,6 @@ export default function SearchBar({
       .map(hubToItem);
   }, [hubs, trimmed]);
 
-  // Debounced place lookup; a newer keystroke aborts the previous request.
   useEffect(() => {
     if (!typed || trimmed.length < MIN_QUERY) {
       setPlaces([]);
@@ -202,7 +193,6 @@ export default function SearchBar({
 
   useEffect(() => setActive(-1), [trimmed, results]);
 
-  // Close the list when tapping anywhere else.
   useEffect(() => {
     const close = (e) => !boxRef.current?.contains(e.target) && setOpen(false);
     document.addEventListener('pointerdown', close);

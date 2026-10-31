@@ -24,12 +24,10 @@ const EMPTY = {
 const VEHICLE_TONE = { AVAILABLE: 'available', RESERVED: 'reserved', CHARGING: 'charging' };
 const PARKING_TONE = { AVAILABLE: 'available', RESERVED: 'reserved', OCCUPIED: 'unavailable', MAINTENANCE: 'unavailable' };
 const PARKING_ALLOCATION = { SHARED_ONLY: 'Shared', PRIVATE_ONLY: 'Private', FLEXIBLE: 'Flexible' };
-// /hubs/:id/charging answers available | charging | queued (uppercased in hubService); OPERATIONAL is the raw state value.
 const CHARGER_TONE = { OPERATIONAL: 'available', AVAILABLE: 'available', CHARGING: 'charging', QUEUED: 'queued' };
 
 const titleCase = (s) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ');
 
-// onOpen is only passed for free slots/chargers: tapping them continues to UI08 / UI09 (docs/ui03-05.md §5.2, §6.2).
 function ResourceRow({ icon, title, subtitle, tone, badge, onOpen }) {
   const content = (
     <>
