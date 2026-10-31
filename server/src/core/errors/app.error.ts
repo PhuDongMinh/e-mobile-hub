@@ -4,7 +4,8 @@ export class AppError extends Error {
   constructor(
     message: string,
     public readonly statusCode: number,
-    public readonly errorCode: ErrorCode
+    public readonly errorCode: ErrorCode,
+    public readonly details?: unknown
   ) {
     super(message);
     this.name = this.constructor.name;
@@ -15,42 +16,42 @@ export class AppError extends Error {
 
 // Error 400
 export class BadRequestError extends AppError {
-  constructor(message: string, errorCode: ErrorCode) {
-    super(message, 400, errorCode);
+  constructor(message: string, errorCode: ErrorCode, details?: unknown) {
+    super(message, 400, errorCode, details);
   }
 }
 
 // Error 401
 export class UnauthorizedError extends AppError {
-  constructor(message: string, errorCode: ErrorCode) {
-    super(message, 401, errorCode);
+  constructor(message: string, errorCode: ErrorCode, details?: unknown) {
+    super(message, 401, errorCode, details);
   }
 }
 
 // Error 403
 export class ForbiddenError extends AppError {
-  constructor(message: string, errorCode: ErrorCode) {
-    super(message, 403, errorCode);
+  constructor(message: string, errorCode: ErrorCode, details?: unknown) {
+    super(message, 403, errorCode, details);
   }
 }
 
 // Error 404
 export class NotFoundError extends AppError {
-  constructor(message: string, errorCode: ErrorCode) {
-    super(message, 404, errorCode);
+  constructor(message: string, errorCode: ErrorCode, details?: unknown) {
+    super(message, 404, errorCode, details);
   }
 }
 
 // Error 409
 export class ConflictError extends AppError {
-  constructor(message: string, errorCode: ErrorCode) {
-    super(message, 409, errorCode);
+  constructor(message: string, errorCode: ErrorCode, details?: unknown) {
+    super(message, 409, errorCode, details);
   }
 }
 
 // Error 503
 export class ServiceUnavailableError extends AppError {
-  constructor(message: string, errorCode: ErrorCode) {
-    super(message, 503, errorCode);
+  constructor(message: string, errorCode: ErrorCode, details?: unknown) {
+    super(message, 503, errorCode, details);
   }
 }

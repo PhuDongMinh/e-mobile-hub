@@ -4,7 +4,7 @@ import state from '../../../state/memory/state.js';
 import { Hub } from '../hub.model.js';
 import { Vehicle, VehicleType } from '../../vehicles/vehicle.model.js';
 import { ParkingSpace } from '../../parking/parking.model.js';
-import { ChargingPoint, ChargingConnector } from '../../charging/charging.model.js';
+import { ChargingPoint } from '../../charging/charging.model.js';
 import { ParkingReservation, ChargingReservation } from '../../bookings/reservations/reservation.model.js';
 import { IHubRepository } from './hubs.repo.js';
 
@@ -12,12 +12,21 @@ const HUB_ID_ALIASES: Record<string, string> = {
   hub_001: 'hub-1',
   hub_002: 'hub-2',
   hub_003: 'hub-3',
+  'hub-001': 'hub-1',
+  'hub-002': 'hub-2',
+  'hub-003': 'hub-3',
+  'HUB-01': 'hub-1',
+  'HUB-02': 'hub-2',
+  'HUB-03': 'hub-3',
+  'HUB-001': 'hub-1',
+  'HUB-002': 'hub-2',
+  'HUB-003': 'hub-3',
   '00000001-0000-4000-8000-000000000001': 'hub-1',
   '00000001-0000-4000-8000-000000000002': 'hub-2',
   '00000001-0000-4000-8000-000000000003': 'hub-3',
 };
 
-function normalizeHubId(id: string): string {
+export function normalizeHubId(id: string): string {
   return HUB_ID_ALIASES[id] || id;
 }
 
@@ -93,6 +102,81 @@ export class HubMockRepository implements IHubRepository {
   async getChargingReservationsByHubId(hubId: string): Promise<ChargingReservation[]> {
     const resolvedId = normalizeHubId(hubId);
     return (state.chargingReservations || []).filter((r) => r.hubId === resolvedId);
+  }
+
+  async updateVehicleAtHub(
+    hubId: string,
+    vehicleId: string,
+    data: Partial<Vehicle>
+  ): Promise<Vehicle | null> {
+    const resolvedHubId = normalizeHubId(hubId);
+    const index = state.vehicles.findIndex(
+      (v) =>
+        v.currentHubId === resolvedHubId &&
+        (v.id === vehicleId || v.code === vehicleId)
+    );
+    if (index === -1) return null;
+
+    const existing = state.vehicles[index];
+    if (!existing) return null;
+
+    state.vehicles[index] = {
+      ...existing,
+      ...data,
+      id: existing.id,
+      updatedAt: new Date(),
+    };
+    return state.vehicles[index];
+  }
+
+  async updateParkingSpaceAtHub(
+    hubId: string,
+    spaceId: string,
+    data: Partial<ParkingSpace>
+  ): Promise<ParkingSpace | null> {
+    const resolvedHubId = normalizeHubId(hubId);
+    const index = (state.parkingSpaces || []).findIndex(
+      (p) =>
+        p.hubId === resolvedHubId &&
+        (p.id === spaceId || p.slotNumber === spaceId)
+    );
+    if (index === -1) return null;
+
+    const existing = state.parkingSpaces[index];
+    if (!existing) return null;
+
+    state.parkingSpaces[index] = {
+      ...existing,
+      ...data,
+      id: existing.id,
+      updatedAt: new Date(),
+    };
+    return state.parkingSpaces[index];
+  }
+
+  async updateChargingPointAtHub(
+    hubId: string,
+    pointId: string,
+    data: Partial<ChargingPoint>
+  ): Promise<ChargingPoint | null> {
+    const resolvedHubId = normalizeHubId(hubId);
+    const index = (state.chargingPoints || []).findIndex(
+      (c) =>
+        c.hubId === resolvedHubId &&
+        (c.id === pointId || c.code === pointId)
+    );
+    if (index === -1) return null;
+
+    const existing = state.chargingPoints[index];
+    if (!existing) return null;
+
+    state.chargingPoints[index] = {
+      ...existing,
+      ...data,
+      id: existing.id,
+      updatedAt: new Date(),
+    };
+    return state.chargingPoints[index];
   }
 
   async create(data: Partial<Hub>): Promise<Hub> {

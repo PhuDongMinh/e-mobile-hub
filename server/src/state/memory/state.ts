@@ -2,7 +2,7 @@ import { Hub } from '../../modules/hubs/hub.model.js';
 import { Vehicle, VehicleType } from '../../modules/vehicles/vehicle.model.js';
 import { User } from '../../modules/users/user.model.js';
 import { ParkingSpace } from '../../modules/parking/parking.model.js';
-import { ChargingPoint, ChargingConnector } from '../../modules/charging/charging.model.js';
+import { ChargingPoint } from '../../modules/charging/charging.model.js';
 import { VehicleReservation, ParkingReservation, ChargingReservation, SmartChargingPolicy } from '../../modules/bookings/reservations/reservation.model.js';
 import { ParkingSession, ChargingSession } from '../../modules/bookings/sessions/session.model.js';
 import { Trip } from '../../modules/bookings/trips/trip.model.js';
@@ -56,8 +56,8 @@ export const state: AppState = {
   trips: [],
   parkingSessions: [],
   chargingSessions: [],
-  dispatchOrders: [],
-  dispatchOrderItems: [],
+  dispatchOrders: [...(mockSeed.dispatchOrders || [])],
+  dispatchOrderItems: [...(mockSeed.dispatchOrderItems || [])],
   incidents: [...mockSeed.incidents],
   simulationScenarios: [],
   vehicleTelemetryLogs: [],

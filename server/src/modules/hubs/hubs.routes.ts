@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { Role } from '@e-mobile-hub/shared/domain/enum';
+import { verifyToken, requireRole } from '../../core/auth/auth.middleware.js';
 import { hubsController } from './hubs.controller.js';
 
 export const hubsRoutes = Router();
@@ -6,8 +8,8 @@ export const hubsRoutes = Router();
 /**
  * @openapi
  * tags:
- *   name: Hubs (UI-03 Search & Hub Resources)
- *   description: Search nearby hubs in VNU-HCM University Village (Thủ Đức, Dĩ An) for Ride, Parking, Charging and view live Hub resources (UI-03)
+ *   name: Hubs (UI-03 Search & UI-12 Hub Resources)
+ *   description: Search nearby hubs in VNU-HCM University Village (Thủ Đức, Dĩ An) for Ride, Parking, Charging (UI-03) and manage Hub Resource Details (UI-12)
  */
 
 /**
@@ -15,7 +17,7 @@ export const hubsRoutes = Router();
  * /hubs:
  *   get:
  *     summary: List or search hubs for Ride / Parking / Charging (UI-03)
- *     tags: [Hubs (UI-03 Search & Hub Resources)]
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
  *     parameters:
  *       - in: query
  *         name: service
@@ -90,7 +92,7 @@ hubsRoutes.get('/', hubsController.searchOrListHubs);
  * /hubs:
  *   post:
  *     summary: Search hubs via POST for Ride / Parking / Charging (UI-03)
- *     tags: [Hubs (UI-03 Search & Hub Resources)]
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
  *     parameters:
  *       - in: query
  *         name: service
@@ -174,7 +176,7 @@ hubsRoutes.post('/', hubsController.searchOrListHubs);
  * /hubs/reserve/{hubId}/parking:
  *   get:
  *     summary: Get available parking slots at a hub for reservation (UI-03 section 5.1)
- *     tags: [Hubs (UI-03 Search & Hub Resources)]
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
  *     parameters:
  *       - in: path
  *         name: hubId
@@ -192,10 +194,215 @@ hubsRoutes.get('/reserve/:hubId/parking', hubsController.getHubParking);
 
 /**
  * @openapi
+ * /hubs/{hubId}/resources:
+ *   get:
+ *     summary: Get full hub resource inventory for System Operator / Hub Operator (UI-12)
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: hubId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           example: hub-1
+ *       - in: query
+ *         name: vehicleStatus
+ *         schema:
+ *           type: string
+ *           example: AVAILABLE
+ *         description: Optional filter by vehicle status
+ *       - in: query
+ *         name: parkingStatus
+ *         schema:
+ *           type: string
+ *           example: AVAILABLE
+ *         description: Optional filter by parking space status
+ *       - in: query
+ *         name: chargingStatus
+ *         schema:
+ *           type: string
+ *           example: OPERATIONAL
+ *         description: Optional filter by charging point status
+ *       - in: query
+ *         name: search
+ *         schema:
+ *           type: string
+ *         description: Optional search keyword across vehicle code, parking slot, or charger code
+ *     responses:
+ *       200:
+ *         description: Complete hub resource detail (parkingSpaces, vehicles, chargingPoints)
+ *       401:
+ *         description: Missing or invalid authentication token
+ *       403:
+ *         description: Insufficient role permissions or Hub Operator accessing another hub
+ *       404:
+ *         description: Hub not found
+ */
+hubsRoutes.get(
+  '/:hubId/resources',
+  verifyToken,
+  requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
+  hubsController.getHubResources
+);
+
+/**
+ * @openapi
+ * /hubs/{hubId}/resources/vehicles/{vehicleId}:
+ *   patch:
+ *     summary: Update vehicle status or battery level at a hub (UI-12)
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: hubId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           example: hub-1
+ *       - in: path
+ *         name: vehicleId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           example: vehicle-1
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               status:
+ *                 type: string
+ *                 example: MAINTENANCE
+ *               currentBatterySoc:
+ *                 type: number
+ *                 example: 85
+ *     responses:
+ *       200:
+ *         description: Updated vehicle at hub
+ *       400:
+ *         description: Invalid status or battery value
+ *       403:
+ *         description: Forbidden hub access
+ *       404:
+ *         description: Hub or vehicle not found
+ */
+hubsRoutes.patch(
+  '/:hubId/resources/vehicles/:vehicleId',
+  verifyToken,
+  requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
+  hubsController.updateHubVehicle
+);
+
+/**
+ * @openapi
+ * /hubs/{hubId}/resources/parking-spaces/{spaceId}:
+ *   patch:
+ *     summary: Update parking space status or allocation type at a hub (UI-12)
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: hubId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           example: hub-1
+ *       - in: path
+ *         name: spaceId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           example: parking-1
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               status:
+ *                 type: string
+ *                 example: MAINTENANCE
+ *               allocationType:
+ *                 type: string
+ *                 example: FLEXIBLE
+ *     responses:
+ *       200:
+ *         description: Updated parking space at hub
+ *       400:
+ *         description: Invalid status or allocation type
+ *       403:
+ *         description: Forbidden hub access
+ *       404:
+ *         description: Hub or parking space not found
+ */
+hubsRoutes.patch(
+  '/:hubId/resources/parking-spaces/:spaceId',
+  verifyToken,
+  requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
+  hubsController.updateHubParkingSpace
+);
+
+/**
+ * @openapi
+ * /hubs/{hubId}/resources/charging-points/{pointId}:
+ *   patch:
+ *     summary: Update charging point status at a hub (UI-12)
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: hubId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           example: hub-1
+ *       - in: path
+ *         name: pointId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           example: charging-1
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               status:
+ *                 type: string
+ *                 example: MAINTENANCE
+ *     responses:
+ *       200:
+ *         description: Updated charging point at hub
+ *       400:
+ *         description: Invalid status
+ *       403:
+ *         description: Forbidden hub access
+ *       404:
+ *         description: Hub or charging point not found
+ */
+hubsRoutes.patch(
+  '/:hubId/resources/charging-points/:pointId',
+  verifyToken,
+  requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
+  hubsController.updateHubChargingPoint
+);
+
+/**
+ * @openapi
  * /hubs/{hubId}:
  *   get:
  *     summary: Get single hub information and resource summary (UI-03 section 4.1)
- *     tags: [Hubs (UI-03 Search & Hub Resources)]
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
  *     parameters:
  *       - in: path
  *         name: hubId
@@ -224,7 +431,7 @@ hubsRoutes.get('/:hubId', hubsController.getHubById);
  * /hubs/{hubId}/vehicles:
  *   get:
  *     summary: Get available vehicles at a hub (UI-03 section 4.2)
- *     tags: [Hubs (UI-03 Search & Hub Resources)]
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
  *     parameters:
  *       - in: path
  *         name: hubId
@@ -251,7 +458,7 @@ hubsRoutes.get('/:hubId/vehicles', hubsController.getHubVehicles);
  * /hubs/{hubId}/parking:
  *   get:
  *     summary: Get available parking slots at a hub (UI-03 section 4 & 5.1)
- *     tags: [Hubs (UI-03 Search & Hub Resources)]
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
  *     parameters:
  *       - in: path
  *         name: hubId
@@ -272,7 +479,7 @@ hubsRoutes.get('/:hubId/parking', hubsController.getHubParking);
  * /hubs/{hubId}/charging:
  *   get:
  *     summary: Get charging points/slots at a hub (UI-03 section 4 & 6.1)
- *     tags: [Hubs (UI-03 Search & Hub Resources)]
+ *     tags: [Hubs (UI-03 Search & UI-12 Hub Resources)]
  *     parameters:
  *       - in: path
  *         name: hubId

@@ -23,6 +23,7 @@ export const API_V1_ROUTES = {
   HUBS: `${BASE_V1}/hubs`,
   HUB_RESOURCES: {
     DETAIL: (hubId) => `${BASE_V1}/hubs/${hubId}`,
+    RESOURCES: (hubId) => `${BASE_V1}/hubs/${hubId}/resources`,
     VEHICLES: (hubId) => `${BASE_V1}/hubs/${hubId}/vehicles`,
     PARKING: (hubId) => `${BASE_V1}/hubs/${hubId}/parking`,
     RESERVE_PARKING: (hubId) => `${BASE_V1}/hubs/reserve/${hubId}/parking`,
@@ -34,6 +35,7 @@ export const API_V1_ROUTES = {
   CHARGING: `${BASE_V1}/charging`,
   INCIDENTS: `${BASE_V1}/incidents`,
   DISPATCH: `${BASE_V1}/dispatch`,
+  DISPATCH_ORDERS: `${BASE_V1}/dispatch-orders`,
   MAINTENANCE: `${BASE_V1}/maintenance`,
   DASHBOARD: `${BASE_V1}/dashboard`,
 };
@@ -49,6 +51,7 @@ export const API_ROUTES = {
   CHARGING: `${BASE_V1}/charging`,
   INCIDENTS: `${BASE_V1}/incidents`,
   DISPATCH: `${BASE_V1}/dispatch`,
+  DISPATCH_ORDERS: `${BASE_V1}/dispatch-orders`,
   MAINTENANCE: `${BASE_V1}/maintenance`,
   DASHBOARD: `${BASE_V1}/dashboard`,
 };
