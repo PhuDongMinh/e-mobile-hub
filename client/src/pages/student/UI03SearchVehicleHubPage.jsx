@@ -195,8 +195,8 @@ function RoutePlanner({ start, destination, hubs, onStart, onDestination, onClea
 }
 
 const ROUTE_TABS = {
-  pickup: { label: 'Pick up · near start', missing: 'Choose a start point to see pickup hubs nearby.' },
-  dropoff: { label: 'Drop off · near destination', missing: 'Search a destination to see drop-off hubs nearby.' },
+  pickup: { label: 'Hubs near start point', missing: 'Choose a start point to see hubs near it.' },
+  dropoff: { label: 'Drop off hubs', missing: 'Search a destination to see drop-off hubs near it.' },
 };
 
 const withShortLabel = (loc) => ({ ...loc, shortLabel: loc.label.split(',')[0] });
@@ -210,29 +210,38 @@ export default function UI03SearchVehicleHubPage() {
   const [dropoffHubId, setDropoffHubId] = useState(() => getDropoffHub()?.id ?? null);
   const [parkWindow, setParkWindow] = useState(defaultParkWindow);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [hubs, setHubs] = useState([]);
+  // One response carries both lists (docs/ui03-05.md): hubs near the start, dropoffHubs near the destination.
+  const [found, setFound] = useState({ hubs: [], dropoffHubs: [] });
   const [status, setStatus] = useState('loading');
   const [selectedHubId, setSelectedHubId] = useState(null);
   const requestId = useRef(0);
   const cardRefs = useRef(new Map());
 
   const isRide = mode === 'ride';
+  const onDropoffTab = isRide && routeTab === 'dropoff';
+  const hubs = onDropoffTab ? found.dropoffHubs : found.hubs;
+  const origin = isRide ? start : null;
+  const knownHubs = useMemo(
+    () => [...new Map([...found.hubs, ...found.dropoffHubs].map((h) => [h.id, h])).values()],
+    [found],
+  );
   // The point the hub list is sorted around: Ride uses the tab's own point, Park/Charge the destination.
   const anchor = isRide ? (routeTab === 'pickup' ? start : destination) : destination;
 
-  // One GET /hubs?service=…&lat&lng per chip / point / parking window (sequence 8.2.2: findNearbyHubs(location)).
+  // One GET /hubs?service=…&lat&lng(&destLat&destLng) per chip / start / destination / parking window
+  // (sequence 8.2.2: findNearbyHubs(location)). Switching the Pick up / Drop off tab does not refetch.
   const load = useCallback(async () => {
     const id = ++requestId.current;
     setStatus('loading');
     try {
-      const result = await searchHubs({ mode, destination: anchor, window: parkWindow });
+      const result = await searchHubs({ mode, origin, destination, window: parkWindow });
       if (id !== requestId.current) return; // a newer request already started
-      setHubs(result);
+      setFound(result);
       setStatus('ready');
     } catch {
       if (id === requestId.current) setStatus('error');
     }
-  }, [mode, anchor, parkWindow]);
+  }, [mode, origin, destination, parkWindow]);
 
   useEffect(() => {
     load();
@@ -280,7 +289,6 @@ export default function UI03SearchVehicleHubPage() {
     pickDropoff(null);
   };
 
-  const onDropoffTab = isRide && routeTab === 'dropoff';
   // Until the student picks one, the hub nearest the destination is the drop-off (same default as UI-04).
   const dropoffId = onDropoffTab ? (dropoffHubId ?? nearbyHubs[0]?.hub.id ?? null) : dropoffHubId;
   const activeHubId = selectedHubId ?? (onDropoffTab ? dropoffId : nearbyHubs[0]?.hub.id) ?? null;
@@ -316,7 +324,7 @@ export default function UI03SearchVehicleHubPage() {
   const listTitle = isRide
     ? routeTab === 'pickup'
       ? `Hubs near ${start?.shortLabel}`
-      : `Hubs near ${destination?.shortLabel}`
+      : `Drop-off hubs near ${destination?.shortLabel}`
     : `${MODES[mode].title} ${destination?.shortLabel}`;
 
   return (
@@ -327,7 +335,7 @@ export default function UI03SearchVehicleHubPage() {
           <RoutePlanner
             start={start}
             destination={destination}
-            hubs={hubs}
+            hubs={knownHubs}
             onStart={setStartPoint}
             onDestination={setDestinationPoint}
             onClearStart={() => setStartPoint(null)}
@@ -339,7 +347,7 @@ export default function UI03SearchVehicleHubPage() {
             value={destination?.label}
             onLocationSelect={setDestinationPoint}
             onClear={() => setDestinationPoint(null)}
-            hubs={hubs}
+            hubs={knownHubs}
           />
         )}
       </div>

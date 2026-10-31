@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { AttributionControl, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
+import { MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { distanceMeters } from '../../services/hubService.js';
@@ -94,11 +94,8 @@ export default function HubMap({ mode, hubs, selectedHubId, onSelectHub, destina
   return (
     // isolate: keeps Leaflet's internal z-indexes (400–1000) below the hub list sheet drawn after the map.
     <div className="absolute inset-0 isolate overflow-hidden bg-hub-map" aria-label="Hub map">
-      {/* OSM requires visible attribution; bottom-right would sit under the hub list sheet. */}
       <MapContainer center={DEFAULT_CENTER} zoom={15} zoomControl={false} attributionControl={false} className="size-full">
-        <AttributionControl position="topright" prefix={false} />
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           maxZoom={19}
         />

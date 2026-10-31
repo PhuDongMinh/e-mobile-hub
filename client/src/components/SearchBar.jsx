@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { distanceMeters, formatDistance } from '../services/hubService.js';
+import { UNIVERSITY_VILLAGE_BOUNDS as AREA, distanceMeters, formatDistance, isInUniversityVillage } from '../services/hubService.js';
 import Icon from './ui/Icon.jsx';
 
 // Nominatim allows ~1 request/second: only query after the user pauses typing.
@@ -10,8 +10,8 @@ const MAX_RECENT = 5;
 const MAX_RESULTS = 8;
 const RECENT_KEY = 'emh.recentDestinations';
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
-// Ho Chi Minh City area (lng/lat box) — results here rank first, others are still allowed.
-const HCMC_VIEWBOX = '106.55,10.95,106.85,10.70';
+// Places are searched only inside the University Village (Nominatim viewbox = left,top,right,bottom).
+const VILLAGE_VIEWBOX = `${AREA.minLng},${AREA.maxLat},${AREA.maxLng},${AREA.minLat}`;
 
 // "Ký túc xá" → "ky tuc xa", so typing without accents still matches hub names.
 const fold = (s) =>
@@ -25,7 +25,8 @@ const fold = (s) =>
 
 function readRecent() {
   try {
-    return JSON.parse(localStorage.getItem(RECENT_KEY)) ?? [];
+    // Older entries may point outside the service area; hide them.
+    return (JSON.parse(localStorage.getItem(RECENT_KEY)) ?? []).filter((p) => isInUniversityVillage(p.lat, p.lng));
   } catch {
     return [];
   }
@@ -59,12 +60,13 @@ async function searchPlaces(q, limit, signal) {
     addressdetails: '1',
     countrycodes: 'vn',
     'accept-language': 'vi',
-    viewbox: HCMC_VIEWBOX,
+    viewbox: VILLAGE_VIEWBOX,
+    bounded: '1',
     q,
   });
   const res = await fetch(`${NOMINATIM_URL}?${params}`, { signal });
   if (!res.ok) throw new Error(`Place search failed (${res.status})`);
-  return (await res.json()).map(toPlace);
+  return (await res.json()).map(toPlace).filter((p) => isInUniversityVillage(p.lat, p.lng));
 }
 
 // Looser versions of a query for the Search button: without accents, then dropping trailing words
@@ -296,6 +298,11 @@ export default function SearchBar({
     }
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
+        if (!isInUniversityVillage(coords.latitude, coords.longitude)) {
+          setMessage('Your location is outside the University Village service area.');
+          setOpen(true);
+          return;
+        }
         setQuery('Current location');
         setTyped(false);
         setOpen(false);
@@ -424,7 +431,9 @@ export default function SearchBar({
               {results.status === 'ready' && results.items.length === 0 && (
                 <li className="flex flex-col gap-1 px-3.5 py-2">
                   <span className="text-sm font-medium text-hub-ink">No places found for “{results.query}”</span>
-                  <span className="text-xs text-hub-ink-muted">Check the spelling, or try a landmark, street name or district.</span>
+                  <span className="text-xs text-hub-ink-muted">
+                    Search covers the University Village (Thủ Đức – Dĩ An). Check the spelling, or try a landmark or street name.
+                  </span>
                 </li>
               )}
               {results.status === 'ready' && results.items.length > 0 && (
@@ -448,7 +457,7 @@ export default function SearchBar({
               {isLoading && <li className="px-4 py-2 text-sm text-hub-ink-muted">Searching…</li>}
               {showEmpty && (
                 <li className="px-4 py-2 text-sm text-hub-ink-muted">
-                  {showSubmit ? 'No suggestions. Tap Search to look for similar places.' : 'No places found. Try another destination.'}
+                  {showSubmit ? 'No suggestions. Tap Search to look for similar places.' : 'No places found in the University Village.'}
                 </li>
               )}
               {message && <li className="px-4 py-2 text-sm text-hub-ink-muted">{message}</li>}

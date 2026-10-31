@@ -54,23 +54,42 @@ const toLocalIso = (date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00`;
 };
 
+// Service area: the VNU-HCM University Village (Thu Duc - Di An). Keep in sync with
+// UNIVERSITY_VILLAGE_BOUNDS in server/src/modules/hubs/hubs.service.ts, which drops hubs outside it.
+export const UNIVERSITY_VILLAGE_BOUNDS = { minLat: 10.84, maxLat: 10.915, minLng: 106.75, maxLng: 106.84 };
+
+export const isInUniversityVillage = (lat, lng) =>
+  Number.isFinite(lat) &&
+  Number.isFinite(lng) &&
+  lat >= UNIVERSITY_VILLAGE_BOUNDS.minLat &&
+  lat <= UNIVERSITY_VILLAGE_BOUNDS.maxLat &&
+  lng >= UNIVERSITY_VILLAGE_BOUNDS.minLng &&
+  lng <= UNIVERSITY_VILLAGE_BOUNDS.maxLng;
+
 /**
- * Hubs for one of the three search chips. The server sorts by distance when
- * lat/lng are given and returns every resource block (vehicles, parking, charging)
+ * Hubs for one of the three search chips, in a single request.
+ * Ride: lat/lng is the start point (-> `hubs`, the pickup list) and destLat/destLng the destination
+ * (-> `dropoffHubs`, nearest to the destination). Park / Charge only have a destination (lat/lng).
+ * The server sorts by distance and returns every resource block (vehicles, parking, charging)
  * on each hub regardless of the service asked for.
  */
-export async function searchHubs({ mode, destination, window }) {
+export async function searchHubs({ mode, origin, destination, window }) {
   const params = new URLSearchParams({ service: SERVICE_BY_MODE[mode] });
-  if (destination) {
-    params.set('lat', destination.lat);
-    params.set('lng', destination.lng);
+  const near = mode === 'ride' ? origin : destination;
+  if (near) {
+    params.set('lat', near.lat);
+    params.set('lng', near.lng);
+  }
+  if (mode === 'ride' && destination) {
+    params.set('destLat', destination.lat);
+    params.set('destLng', destination.lng);
   }
   if (mode === 'park' && window) {
     params.set('startTime', toLocalIso(window.start));
     params.set('endTime', toLocalIso(window.end));
   }
   const res = await apiClient(`${API_V1_ROUTES.HUBS}?${params}`);
-  return res.data?.hubs ?? [];
+  return { hubs: res.data?.hubs ?? [], dropoffHubs: res.data?.dropoffHubs ?? [] };
 }
 
 const upper = (s) => String(s ?? '').toUpperCase();
