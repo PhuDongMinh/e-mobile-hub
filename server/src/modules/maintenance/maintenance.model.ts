@@ -1,6 +1,5 @@
 import { MaintenanceBlockReason, MaintenanceTaskStatus, IncidentSeverity, Role } from '@e-mobile-hub/shared/domain/enum';
 
-// One entry of the task history shown in the "Activity" panel (newest first when listed).
 export interface MaintenanceTaskActivity {
   status: MaintenanceTaskStatus;
   actorId: string;
@@ -10,26 +9,23 @@ export interface MaintenanceTaskActivity {
   at: Date;
 }
 
-// A repair job created from an incident and assigned to one maintenance technician.
-// The incident keeps its own status (REPORTED -> ASSIGNED -> IN_PROGRESS -> RESOLVED); the task adds
-// the technician-side steps the incident has no value for (ACCEPTED, BLOCKED).
 export interface MaintenanceTask {
-  id: string; // e.g. TASK-001
+  id: string;
   incidentId: string;
   hubId: string;
   title: string;
-  description: string; // "Problem reported"
+  description: string;
   severity: IncidentSeverity;
   status: MaintenanceTaskStatus;
-  assignedTo: string; // Maintenance staff user id
-  assignedBy: string; // System Operator user id
+  assignedTo: string;
+  assignedBy: string;
   assignedAt: Date;
   acceptedAt?: Date | null;
-  startedAt?: Date | null; // First time the task moved to IN_PROGRESS
+  startedAt?: Date | null;
   completedAt?: Date | null;
-  block?: { reason: MaintenanceBlockReason; note?: string | null; blockedAt: Date } | null; // Set while status = BLOCKED
-  result?: { text: string; reportedBy: string; reportedAt: Date } | null; // Set once COMPLETED
-  activity: MaintenanceTaskActivity[]; // Oldest first
+  block?: { reason: MaintenanceBlockReason; note?: string | null; blockedAt: Date } | null;
+  result?: { text: string; reportedBy: string; reportedAt: Date } | null;
+  activity: MaintenanceTaskActivity[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -37,6 +33,6 @@ export interface MaintenanceTask {
 export interface MaintenanceTeam {
   id: string;
   name: string;
-  hubIds: string[]; // Hubs the team covers (shown in the sidebar)
-  memberIds: string[]; // Maintenance staff user ids
+  hubIds: string[];
+  memberIds: string[];
 }

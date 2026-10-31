@@ -7,7 +7,6 @@ import { ParkingSpace } from '../../parking/parking.model.js';
 import { ChargingPoint } from '../../charging/charging.model.js';
 import { IMaintenanceRepository } from './maintenance.repo.js';
 
-// In-memory implementation over the shared app state (the MVP has no database yet).
 export class MaintenanceMockRepository implements IMaintenanceRepository {
   async findAll(): Promise<MaintenanceTask[]> {
     return state.maintenanceTasks;

@@ -5,7 +5,6 @@ import { maintenanceController } from './maintenance.controller.js';
 
 export const maintenanceRoutes = Router();
 
-// Every maintenance endpoint is for signed-in maintenance technicians only (other roles get 403).
 maintenanceRoutes.use(verifyToken, requireRole([Role.MAINTENANCE_STAFF]));
 
 /**

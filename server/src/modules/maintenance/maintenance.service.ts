@@ -10,20 +10,18 @@ import { maintenanceRepository } from './repository/maintenance.mock.repo.js';
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 
-// The three tabs of UI-17; "in_progress" also covers accepted and blocked tasks (each row keeps its own badge).
 const TAB_STATUSES: Record<TaskTabValue, MaintenanceTaskStatus[]> = {
   assigned: [MaintenanceTaskStatus.ASSIGNED],
   in_progress: [MaintenanceTaskStatus.ACCEPTED, MaintenanceTaskStatus.IN_PROGRESS, MaintenanceTaskStatus.BLOCKED],
   completed: [MaintenanceTaskStatus.COMPLETED],
 };
 
-const COMPLETED_WINDOW_DAYS = 7; // "Last 7 days · newest first" on the Completed tab
+const COMPLETED_WINDOW_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const wire = (status: MaintenanceTaskStatus): TaskStatusValue => status.toLowerCase() as TaskStatusValue;
 const iso = (d?: Date | null): string | null => (d ? new Date(d).toISOString() : null);
 
-// "Ký túc xá" -> "ky tuc xa" so searching without accents still matches.
 const fold = (s: string): string =>
   s
     .normalize('NFD')
@@ -36,7 +34,6 @@ const fold = (s: string): string =>
 export class MaintenanceService {
   constructor(private readonly repo: IMaintenanceRepository = maintenanceRepository) {}
 
-  /** GET /maintenance/tasks — the signed-in technician's tasks for one tab. */
   async listMyTasks(user: AuthUserPayload, query: ListTasksQueryDto): Promise<ListTasksResponseDto> {
     const tab = this.parseTab(query.status);
 
@@ -58,7 +55,6 @@ export class MaintenanceService {
       if (!search || haystack.includes(search)) items.push({ task, item });
     }
 
-    // Open tabs: most severe first, then oldest first. Completed: newest first.
     items.sort((a, b) =>
       tab === 'completed'
         ? (b.task.completedAt?.getTime() ?? 0) - (a.task.completedAt?.getTime() ?? 0)
@@ -81,8 +77,6 @@ export class MaintenanceService {
     };
   }
 
-  // ---------------------------------------------------------------------------------------------
-
   private parseTab(raw?: string): TaskTabValue {
     const value = (raw ?? 'assigned').toLowerCase();
     if (!(value in TAB_STATUSES)) {
@@ -94,7 +88,6 @@ export class MaintenanceService {
     return value as TaskTabValue;
   }
 
-  // The equipment the incident is about: its code (CP-01, EB-2041, P-03...) shown in the task row.
   private async describeEquipment(incident: Incident | null): Promise<{ id: string; type: string }> {
     if (!incident) return { id: '-', type: 'Unknown equipment' };
     switch (incident.targetType) {

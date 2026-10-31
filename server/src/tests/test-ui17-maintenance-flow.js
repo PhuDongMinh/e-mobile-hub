@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 
-// Tokens are signed with JWT_SECRET; the dev env file may not define it, so fall back for the test run.
 process.env.JWT_SECRET ??= 'test-secret-for-maintenance-flow';
 
 const { createApp } = await import('../app.js');
@@ -25,7 +24,6 @@ async function runMaintenanceTests() {
     const tech = await login('MAINTENANCE_STAFF');
     const student = await login('STUDENT');
 
-    // 1. Authentication and role
     {
       assert.equal((await call('/maintenance/tasks')).status, 401);
       const wrongRole = await call('/maintenance/tasks', { token: student });
@@ -33,12 +31,11 @@ async function runMaintenanceTests() {
       console.log('✅ Step 1: no token -> 401, student token -> 403');
     }
 
-    // 2. Assigned tab (default): most severe first, then oldest first
     {
       const { status, body } = await call('/maintenance/tasks', { token: tech });
       assert.equal(status, 200);
       assert.deepEqual(body.data.map((t) => t.id), ['TASK-001', 'TASK-006', 'TASK-007']);
-      assert.deepEqual(body.meta.counts, { assigned: 3, in_progress: 3, completed: 3 }); // the 12-day-old task is hidden
+      assert.deepEqual(body.meta.counts, { assigned: 3, in_progress: 3, completed: 3 });
       assert.equal(body.meta.openCount, 6);
       assert.equal(body.meta.team.name, 'Field Maintenance B');
       const first = body.data[0];
@@ -49,7 +46,6 @@ async function runMaintenanceTests() {
       console.log('✅ Step 2: GET /maintenance/tasks (assigned tab) passed', body.meta.counts);
     }
 
-    // 3. In-progress tab returns accepted + in_progress + blocked, critical first
     {
       const { body } = await call('/maintenance/tasks?status=in_progress', { token: tech });
       assert.deepEqual(body.data.map((t) => [t.id, t.status]), [
@@ -60,7 +56,6 @@ async function runMaintenanceTests() {
       console.log('✅ Step 3: in_progress tab keeps each row\'s own status');
     }
 
-    // 4. Completed tab: newest first, last 7 days only; search and bad filter
     {
       const done = await call('/maintenance/tasks?status=completed', { token: tech });
       assert.deepEqual(done.body.data.map((t) => t.id), ['TASK-002', 'TASK-099', 'TASK-098']);

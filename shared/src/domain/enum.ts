@@ -133,18 +133,17 @@ export enum SimulationScenarioStatus {
   FAILED = 'FAILED'
 }
 
-// Maintenance task lifecycle (UI-17/UI-18). The API exposes these in lowercase (assigned, in_progress, ...).
 export enum MaintenanceTaskStatus {
-  ASSIGNED = 'ASSIGNED',             // Given to a technician by the System Operator
-  ACCEPTED = 'ACCEPTED',             // Technician accepted the task
-  IN_PROGRESS = 'IN_PROGRESS',       // Technician is working on it
-  BLOCKED = 'BLOCKED',               // Technician cannot continue (parts, access, safety)
-  COMPLETED = 'COMPLETED'            // Repair finished and the result was reported
+  ASSIGNED = 'ASSIGNED',
+  ACCEPTED = 'ACCEPTED',
+  IN_PROGRESS = 'IN_PROGRESS',
+  BLOCKED = 'BLOCKED',
+  COMPLETED = 'COMPLETED'
 }
 
 export enum MaintenanceBlockReason {
-  MISSING_PARTS = 'MISSING_PARTS',   // Missing parts or tools
-  NO_ACCESS = 'NO_ACCESS',           // Cannot access the equipment
-  SAFETY_RISK = 'SAFETY_RISK',       // Safety risk, needs another team
+  MISSING_PARTS = 'MISSING_PARTS',
+  NO_ACCESS = 'NO_ACCESS',
+  SAFETY_RISK = 'SAFETY_RISK',
   OTHER = 'OTHER'
 }

@@ -9,9 +9,6 @@ import {
 import { Incident } from '../modules/incidents/incident.model.js';
 import { MaintenanceTask, MaintenanceTaskActivity, MaintenanceTeam } from '../modules/maintenance/maintenance.model.js';
 
-// Demo repair tasks for the maintenance technician (UI-17 / UI-18): three waiting, three in progress
-// (accepted, working, blocked) and three completed in the last week, plus one older than 7 days
-// that the Completed tab must hide. Times are relative to server start so "today" always looks fresh.
 const TECH = { id: 'user-maintenance-1', name: 'Maintenance Demo' };
 const SYSOP = { id: 'user-system-operator-1', name: 'System Operator Demo' };
 
@@ -20,7 +17,7 @@ const ago = (hours: number, minutes = 0) => new Date(now - (hours * 60 + minutes
 const day = 24;
 
 interface SeedSpec {
-  n: number; // TASK-00n / IR-20nn
+  n: number;
   title: string;
   description: string;
   hubId: string;
@@ -28,7 +25,7 @@ interface SeedSpec {
   targetType: IncidentTargetType;
   target: { vehicleId?: string; chargingPointId?: string; parkingSpaceId?: string };
   status: S;
-  assignedAgo: number; // hours
+  assignedAgo: number;
   acceptedAgo?: number;
   startedAgo?: number;
   blockedAgo?: number;
