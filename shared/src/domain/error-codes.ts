@@ -36,9 +36,14 @@ export enum HubErrorCode {
   RESOURCE_SERVICE_UNAVAILABLE = 'RESOURCE_SERVICE_UNAVAILABLE'
 }
 
+export enum MaintenanceErrorCode {
+  INVALID_TASK_FILTER = 'INVALID_TASK_FILTER'
+}
+
 export type ErrorCode =
   | SystemErrorCode
   | UserErrorCode
   | AuthErrorCode
   | AdminErrorCode
-  | HubErrorCode;
+  | HubErrorCode
+  | MaintenanceErrorCode;

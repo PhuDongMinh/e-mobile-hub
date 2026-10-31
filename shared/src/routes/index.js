@@ -35,6 +35,7 @@ export const API_V1_ROUTES = {
   INCIDENTS: `${BASE_V1}/incidents`,
   DISPATCH: `${BASE_V1}/dispatch`,
   MAINTENANCE: `${BASE_V1}/maintenance`,
+  MAINTENANCE_TASKS: `${BASE_V1}/maintenance/tasks`,
   DASHBOARD: `${BASE_V1}/dashboard`,
 };
 
