@@ -26,6 +26,16 @@
   --color-hub-queued: #6d28d9;
   --color-hub-offline: #6e756f;
 
+  /* System Operator desktop (Figma: system-operator-2 / SO Screens v2) */
+  --color-so-sidebar: #13281e;
+  --color-so-sidebar-active: #22392c;
+  --color-so-sidebar-muted: #9fb3a6;
+  --color-so-canvas: #f4f5f2;
+  --color-so-primary: #17733a;
+  --color-so-primary-hover: #125e2f;
+  --color-so-cell: #c9ceca;
+  --color-so-cell-empty: #eceeeb;
+
   --shadow-hub-card: 0 8px 24px 0 rgb(0 0 0 / 0.1);
   --shadow-hub-sheet: 0 -2px 12px 0 rgb(0 0 0 / 0.12);
   --shadow-hub-pill: 0 4px 12px 0 rgb(0 0 0 / 0.12);
