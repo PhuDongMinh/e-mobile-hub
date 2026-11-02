@@ -6,7 +6,7 @@ const SESSION_KEY = 'emh.session';
 export const HOME_BY_ROLE = {
   STUDENT: '/student/search',
   SYSTEM_OPERATOR: '/system/network',
-  HUB_OPERATOR: '/hub/dispatch',
+  HUB_OPERATOR: '/hub/my-hub',
   MAINTENANCE_STAFF: '/maintenance/tasks',
 };
 

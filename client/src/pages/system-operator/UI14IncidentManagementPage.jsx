@@ -19,6 +19,8 @@ const TEAMS = [
   { id: 'Team C', skill: 'General · parking & facility', load: 0, eta: '15 min' },
 ];
 const STEPS = ['Review', 'Classify', 'Isolate', 'Dispatch'];
+// What the maintenance team reported back from its workspace (MT-02).
+const teamState = (inc) => (inc.workDone ? 'fix reported' : inc.blocked ? 'blocked' : inc.status === 'IN_PROGRESS' ? 'repairing' : inc.status === 'ASSIGNED' ? 'not accepted' : 'done');
 
 const sinceLabel = (iso) => {
   const min = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
@@ -224,7 +226,7 @@ function IncidentDetail({ inc, network, onToast }) {
                 {[
                   ['Target', inc.targetType ? inc.targetType.replace(/_/g, ' ').toLowerCase() : '—'],
                   ['Type', inc.type ?? 'not classified'],
-                  ['Team', inc.team ? `${inc.team} · ${inc.status === 'IN_PROGRESS' ? 'repairing' : inc.status === 'ASSIGNED' ? 'not accepted' : 'done'}` : '—'],
+                  ['Team', inc.team ? `${inc.team} · ${teamState(inc)}` : '—'],
                   ['Open for', sinceLabel(inc.reportedAt)],
                 ].map(([k, v], i) => (
                   <div key={k} className={`flex px-3 py-[7px] ${i ? 'border-t border-so-border' : ''}`}>
@@ -273,7 +275,7 @@ function IncidentDetail({ inc, network, onToast }) {
       {open && (
         <div className="flex items-center gap-2 border-t border-so-border px-6 py-3">
           <p className="flex-1 text-xs text-so-text-muted">
-            {step < 4 ? `Step ${Math.min(step + 1, 4)} of 4 · ${['review the report', 'classify', 'resources locked', 'dispatch to maintenance'][step]}` : `${inc.team} · ${inc.status === 'IN_PROGRESS' ? 'repairing' : 'waiting for the team to accept'}`}
+            {step < 4 ? `Step ${Math.min(step + 1, 4)} of 4 · ${['review the report', 'classify', 'resources locked', 'dispatch to maintenance'][step]}` : `${inc.team} · ${inc.workDone ? `fix reported: ${inc.workDone}` : inc.blocked ? `blocked: ${inc.blocked}` : inc.status === 'IN_PROGRESS' ? 'repairing' : 'waiting for the team to accept'}`}
           </p>
           {inc.status === 'REPORTED' && (
             <Button variant="ghost" onClick={() => setConfirm(true)}>
@@ -367,7 +369,7 @@ export default function UI14IncidentManagementPage() {
           <span className="flex items-center gap-2">
             {inc.status === 'REJECTED' ? <Tag tone="neutral" hollow>Dismissed</Tag> : inc.status === 'RESOLVED' ? <Tag tone="available">Resolved</Tag> : sev ? <Tag tone={sev.tone} hollow={sev.tone === 'neutral'}>{sev.label}</Tag> : <Tag tone="neutral" hollow>Unclassified</Tag>}
             <span className="truncate text-xs text-so-text-secondary">
-              {inc.team ? `${inc.team} · ${inc.status === 'IN_PROGRESS' ? 'repairing' : inc.status === 'ASSIGNED' ? 'not accepted' : 'closed'}` : inc.reporter}
+              {inc.team ? `${inc.team} · ${['RESOLVED', 'REJECTED'].includes(inc.status) ? 'closed' : teamState(inc)}` : inc.reporter}
             </span>
           </span>
         </span>

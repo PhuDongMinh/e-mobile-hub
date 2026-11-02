@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import StudentLayout from '../layouts/StudentLayout.jsx';
 import OperatorLayout from '../layouts/OperatorLayout.jsx';
 import MaintenanceLayout from '../layouts/MaintenanceLayout.jsx';
+import HubOperatorLayout from '../layouts/HubOperatorLayout.jsx';
 import UI01LoginPage from '../pages/auth/UI01LoginPage.jsx';
 import UI01ForgotPasswordPage from '../pages/auth/UI01ForgotPasswordPage.jsx';
 import UI02RegisterPage from '../pages/auth/UI02RegisterPage.jsx';
@@ -76,12 +77,14 @@ export default function AppRouter() {
         <Route path="simulation" element={<UI16WhatIfSimulationPage />} />
       </Route>
 
-      <Route path="/hub" element={<OperatorLayout />}>
-        <Route path="hub/:id" element={<UI12HubResourceDetailPageHub />} />
+      <Route path="/hub" element={<HubOperatorLayout />}>
+        <Route index element={<Navigate to="my-hub" replace />} />
+        <Route path="my-hub" element={<UI12HubResourceDetailPageHub />} />
         <Route path="dispatch" element={<UI13VehicleDispatchPageHub />} />
       </Route>
 
       <Route path="/maintenance" element={<MaintenanceLayout />}>
+        <Route index element={<Navigate to="tasks" replace />} />
         <Route path="tasks" element={<UI17AssignedTasksPage />} />
         <Route path="tasks/:id" element={<UI18TaskDetailPage />} />
       </Route>

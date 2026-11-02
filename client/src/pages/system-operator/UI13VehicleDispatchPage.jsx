@@ -3,7 +3,10 @@ import { useSearchParams } from 'react-router-dom';
 import SoIcon from '../../components/operator/SoIcon.jsx';
 import { Button, Card, Confirm, Drawer, Field, PageHeader, Segmented, Table, Tabs, Tag, Toast, inputClass } from '../../components/operator/NetworkParts.jsx';
 import { useNetwork } from '../../services/networkService.js';
+import { HUB as HO_HUB_INFO } from '../../services/hoStore.js';
 import { act, nextOrderCode, useSoStore } from '../../services/soStore.js';
+
+const HO_HUB = HO_HUB_INFO.id;
 
 // Forecast placeholder until a demand model exists: each hub should hold 40 % of its fleet for the next 3 h.
 const TARGET_SHARE = 0.4;
@@ -241,9 +244,14 @@ function OrderDetail({ order, hubs, onClose, onDone }) {
           ))}
         </ol>
       </div>
-      {['awaiting', 'accepted', 'transit'].includes(order.status) && (
+      {['awaiting', 'accepted', 'transit'].includes(order.status) && order.fromId === HO_HUB && (
+        <p className="rounded-so-md bg-so-subtle px-3.5 py-3 text-xs text-so-text-secondary">
+          Waiting for {order.operator ?? 'the Hub Operator'} at {from?.code} — they answer in the Hub Operator workspace and this order updates here.
+        </p>
+      )}
+      {['awaiting', 'accepted', 'transit'].includes(order.status) && order.fromId !== HO_HUB && (
         <div className="rounded-so-md border border-dashed border-so-border-strong px-3.5 py-3">
-          <p className="text-xs text-so-text-secondary">Hub Operator response — stands in for the HO screens until they are built.</p>
+          <p className="text-xs text-so-text-secondary">Hub Operator response — this hub has no Hub Operator workspace in the demo, so answer for them here.</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {order.status === 'awaiting' && (
               <>

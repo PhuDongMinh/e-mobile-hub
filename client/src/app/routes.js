@@ -30,6 +30,8 @@ export const APP_ROUTES = {
   INCIDENT_MANAGEMENT: '/system/incidents',
   CHARGING_POLICY: '/system/charging-policy',
   WHAT_IF: '/system/simulation',
+  HO_MY_HUB: '/hub/my-hub',
+  HO_ORDERS: '/hub/dispatch',
   ASSIGNED_TASKS: '/maintenance/tasks',
   TASK_DETAIL: '/maintenance/tasks/:id',
 };
