@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import NetworkMap from '../../components/operator/NetworkMap.jsx';
-import { Button, Card, KpiStrip, MapLegend } from '../../components/operator/NetworkParts.jsx';
+import { Button, Card, KpiStrip } from '../../components/operator/NetworkParts.jsx';
 import { fetchNetworkSnapshot } from '../../services/networkService.js';
+import { act } from '../../services/soStore.js';
 import {
   DEFAULT_POLICY,
   EVENT_TYPES,
@@ -19,6 +20,7 @@ import {
 
 // Simulated hours per real second. 2 h/s plays a 7-day run in under a minute and a half.
 const SPEEDS = [0.5, 1, 2, 4, 8, 16];
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const DEFAULT_SPEED = 2;
 const MAX_DOTS_PER_TRIP = 4;
 const SESSIONS_KEY = 'emh:so:simulation-sessions';
@@ -71,13 +73,13 @@ function ConfigureStep({ snapshot, sessions, onReview, onReplay }) {
     <div className="grid grid-cols-[1fr_360px] gap-4">
       <Card className="p-6">
         <h2 className="font-display text-[22px] font-semibold">New simulation</h2>
-        <p className="mt-1 text-[13px] text-hub-ink-muted">
+        <p className="mt-1 text-[13px] text-so-text-muted">
           Runs on an isolated copy of the current network ({snapshot.totals.hubs} hubs, {snapshot.totals.fleet} vehicles). Live operations are not changed.
         </p>
         <form onSubmit={submit} className="mt-6 max-w-[480px] space-y-4 text-[13px]">
           <label className="block">
             <span className="mb-1 block font-medium">Scenario name</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-lg border border-hub-border px-3 py-2" />
+            <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-lg border border-so-border px-3 py-2" />
           </label>
           <label className="block">
             <span className="mb-1 block font-medium">Duration (days)</span>
@@ -89,13 +91,13 @@ function ConfigureStep({ snapshot, sessions, onReview, onReplay }) {
               }}
               inputMode="numeric"
               aria-invalid={Boolean(error)}
-              className={`w-32 rounded-lg border px-3 py-2 ${error ? 'border-hub-unavailable bg-hub-unavailable-bg' : 'border-hub-border'}`}
+              className={`w-32 rounded-lg border px-3 py-2 ${error ? 'border-so-danger bg-so-danger-bg' : 'border-so-border'}`}
             />
-            <span className={`mt-1 block text-xs ${error ? 'text-hub-unavailable' : 'text-hub-ink-muted'}`}>{error ?? `1–${MAX_DAYS} days · each day runs 24 hourly intervals`}</span>
+            <span className={`mt-1 block text-xs ${error ? 'text-so-danger' : 'text-so-text-muted'}`}>{error ?? `1–${MAX_DAYS} days · each day runs 24 hourly intervals`}</span>
           </label>
           <label className="block">
             <span className="mb-1 block font-medium">Smart-charging policy</span>
-            <select value={policyId} onChange={(e) => setPolicyId(e.target.value)} className="w-full rounded-lg border border-hub-border bg-white px-3 py-2">
+            <select value={policyId} onChange={(e) => setPolicyId(e.target.value)} className="w-full rounded-lg border border-so-border bg-white px-3 py-2">
               {POLICIES.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.label}
@@ -112,14 +114,14 @@ function ConfigureStep({ snapshot, sessions, onReview, onReplay }) {
       <Card className="p-5">
         <h3 className="font-display text-[17px] font-semibold">Saved sessions</h3>
         {sessions.length === 0 ? (
-          <p className="mt-2 text-[13px] text-hub-ink-muted">No sessions yet.</p>
+          <p className="mt-2 text-[13px] text-so-text-muted">No sessions yet.</p>
         ) : (
-          <ul className="mt-3 divide-y divide-hub-divider text-[13px]">
+          <ul className="mt-3 divide-y divide-so-border text-[13px]">
             {sessions.map((s) => (
               <li key={s.id} className="flex items-center gap-3 py-2.5">
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{s.name}</p>
-                  <p className="text-xs text-hub-ink-muted">
+                  <p className="text-xs text-so-text-muted">
                     {s.id} · {s.days} d · seed {formatSeed(s.masterSeed)} · {s.status}
                   </p>
                 </div>
@@ -144,7 +146,7 @@ function ReviewStep({ config, dataset, onRegenerate, onStart, onBack }) {
       <div className="flex items-start justify-between">
         <div>
           <h2 className="font-display text-[22px] font-semibold">{config.name}</h2>
-          <p className="mt-1 text-[13px] text-hub-ink-muted">
+          <p className="mt-1 text-[13px] text-so-text-muted">
             {config.days} days · {config.days * 24} hourly intervals · {config.policy.label} · master seed {formatSeed(dataset.masterSeed)} · seeds and test cases locked
           </p>
         </div>
@@ -164,11 +166,11 @@ function ReviewStep({ config, dataset, onRegenerate, onStart, onBack }) {
             <EventMark type={type} /> {EVENT_TYPES[type].label} <b>{n}</b>
           </span>
         ))}
-        <span className="text-hub-ink-muted">Shortages and full hubs are detected during the run.</span>
+        <span className="text-so-text-muted">Shortages and full hubs are detected during the run.</span>
       </div>
-      <div className="mt-4 max-h-[460px] overflow-auto rounded-lg border border-hub-border">
+      <div className="mt-4 max-h-[460px] overflow-auto rounded-lg border border-so-border">
         <table className="w-full text-left text-[13px]">
-          <thead className="sticky top-0 bg-so-canvas text-xs text-hub-ink-muted">
+          <thead className="sticky top-0 bg-so-base text-xs text-so-text-muted">
             <tr>
               <th className="px-3 py-2 font-medium">Case</th>
               <th className="px-3 py-2 font-medium">Starts</th>
@@ -178,10 +180,10 @@ function ReviewStep({ config, dataset, onRegenerate, onStart, onBack }) {
               <th className="px-3 py-2 font-medium">Profile</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-hub-divider">
+          <tbody className="divide-y divide-so-border">
             {dataset.cases.map((c) => (
               <tr key={c.id}>
-                <td className="px-3 py-1.5 text-hub-ink-muted">{c.id}</td>
+                <td className="px-3 py-1.5 text-so-text-muted">{c.id}</td>
                 <td className="px-3 py-1.5 tabular-nums">{shortClock(c.start)}</td>
                 <td className="px-3 py-1.5">
                   <span className="flex items-center gap-2">
@@ -190,7 +192,7 @@ function ReviewStep({ config, dataset, onRegenerate, onStart, onBack }) {
                 </td>
                 <td className="px-3 py-1.5">{dataset.hubName[c.hubId]}</td>
                 <td className="px-3 py-1.5">{c.duration} h</td>
-                <td className="px-3 py-1.5 text-hub-ink-muted">{profileOf(c.start % 24)}</td>
+                <td className="px-3 py-1.5 text-so-text-muted">{profileOf(c.start % 24)}</td>
               </tr>
             ))}
           </tbody>
@@ -206,14 +208,14 @@ function TimeAxis({ run, days, time, limit, onSeek }) {
   const now = Math.floor(time);
   return (
     <div>
-      <div className="ml-12 grid grid-cols-24 gap-[3px] text-[11px] text-hub-ink-muted">
+      <div className="ml-12 grid grid-cols-24 gap-[3px] text-[11px] text-so-text-muted">
         {Array.from({ length: 24 }, (_, h) => (
           <span key={h}>{h % 3 === 0 ? pad(h) : ''}</span>
         ))}
       </div>
       {Array.from({ length: days }, (_, d) => (
         <div key={d} className="mt-[3px] flex items-center">
-          <span className="w-12 shrink-0 text-xs text-hub-ink-muted">Day {d + 1}</span>
+          <span className="w-12 shrink-0 text-xs text-so-text-muted">Day {d + 1}</span>
           <div className="grid flex-1 grid-cols-24 gap-[3px]">
             {Array.from({ length: 24 }, (_, h) => {
               const t = d * 24 + h;
@@ -229,7 +231,7 @@ function TimeAxis({ run, days, time, limit, onSeek }) {
                   onClick={() => onSeek(t)}
                   title={`${shortClock(t)}${marks.length ? ' · ' + marks.map((m) => EVENT_TYPES[m].label).join(', ') : ''}`}
                   className={`flex h-[16px] items-center justify-center gap-0.5 rounded-[3px] ${
-                    t === now ? 'bg-white ring-[1.5px] ring-hub-ink' : done ? 'bg-so-cell hover:brightness-95' : 'bg-so-cell-empty'
+                    t === now ? 'bg-white ring-[1.5px] ring-so-text' : done ? 'bg-so-cell hover:brightness-95' : 'bg-so-cell-empty'
                   } ${reachable ? 'cursor-pointer' : 'cursor-default'}`}
                 >
                   {marks.map((m) => (
@@ -298,6 +300,7 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
       snapshot,
       createdAt: Date.now(),
     });
+    act({ module: 'Simulation', action: status === 'completed' ? 'Completed simulation' : 'Stopped simulation early', target: sessionId.current, detail: `${config.name} · ${limit} of ${config.days * 24} h · seed ${formatSeed(dataset.masterSeed)}` });
   }, [finished, status, replayOf, config, dataset, snapshot, limit]);
 
   const seek = useCallback((t) => {
@@ -320,6 +323,7 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
     open: states[i].open,
   }));
   const hubName = Object.fromEntries(hubs.map((h) => [h.id, h.name]));
+  const hubCode = Object.fromEntries(hubs.map((h) => [h.id, h.code]));
 
   const trips = run.frames[index].trips;
   const movers = trips.flatMap((trip, k) =>
@@ -335,18 +339,15 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
   const fleet = hubs.reduce((a, h) => a + h.fleet, 0);
   const available = hubs.reduce((a, h) => a + h.vehiclesAvailable, 0);
   const inTransit = trips.reduce((a, t) => a + t.count, 0);
-  const parkingUsed = hubs.reduce((a, h) => a + h.parkingUsed, 0);
-  const parkingTotal = hubs.reduce((a, h) => a + h.parkingTotal, 0);
-  const short = hubs.filter((h) => h.open && h.fleet && h.vehiclesAvailable / h.fleet < 0.15);
   const recent = run.events.filter((e) => e.t <= index).slice(-9).reverse();
   const pct = Math.round((Math.min(time, limit) / total) * 100);
 
   const pill = {
     running: ['bg-hub-queued/10 text-hub-queued', `Running · ${clock(shown)}`],
     replay: ['bg-hub-charging/10 text-hub-charging', `Replay · ${clock(shown)}`],
-    paused: ['bg-hub-reserved/10 text-hub-reserved', `Paused · ${clock(shown)}`],
-    stopped: ['bg-hub-unavailable-bg text-hub-unavailable', `Stopped · through ${shortClock(Math.max(0, limit - 1))}`],
-    completed: ['bg-hub-available/10 text-hub-available', 'Completed'],
+    paused: ['bg-so-warning/10 text-so-warning', `Paused · ${clock(shown)}`],
+    stopped: ['bg-so-danger-bg text-so-danger', `Stopped · through ${shortClock(Math.max(0, limit - 1))}`],
+    completed: ['bg-so-available/10 text-so-available', 'Completed'],
   }[status];
 
   return (
@@ -354,20 +355,10 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
       <div className="flex items-center gap-3">
         <h2 className="font-display text-[26px] font-semibold">{config.name}</h2>
         <span className={`rounded-md px-2 py-0.5 text-[13px] font-medium tabular-nums ${pill[0]}`}>● {pill[1]}</span>
-        <span className="text-[13px] text-hub-ink-muted">
+        <span className="text-[13px] text-so-text-muted">
           {sessionId.current} · seed {formatSeed(dataset.masterSeed)} · {config.policy.label}
         </span>
         <div className="ml-auto flex items-center gap-2">
-          <label className="flex items-center gap-2 text-[13px] text-hub-ink-muted">
-            Speed
-            <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} className="rounded-lg border border-hub-border bg-white px-2 py-1.5 text-hub-ink">
-              {SPEEDS.map((s) => (
-                <option key={s} value={s}>
-                  {s} h/s
-                </option>
-              ))}
-            </select>
-          </label>
           {status === 'running' && (
             <Button variant="ghost" onClick={() => setConfirmStop(true)}>
               Stop
@@ -388,61 +379,84 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
 
       <KpiStrip
         items={[
-          { value: short.length, of: `of ${hubs.length}`, label: 'Hubs short now', hint: short.map((h) => h.code).join(' · ') || 'none', tone: short.length ? 'warn' : undefined },
-          { value: available, of: `/ ${fleet}`, label: 'Vehicles at hubs', hint: `${inTransit} on the road this hour` },
-          { value: `${parkingTotal ? Math.round((parkingUsed / parkingTotal) * 100) : 0}%`, label: 'Parking occupancy', hint: `${profileOf(index % 24)} profile` },
-          { value: sofar.incidents, label: 'Incidents detected', hint: `${sofar.shortageHours} shortage hours so far`, tone: sofar.incidents ? 'alert' : undefined },
+          { value: sofar.shortageHours, label: 'Shortage hours', hint: `so far · ${sofar.hours} of ${total} h`, tone: sofar.shortageHours ? 'warn' : undefined },
+          { value: `${Math.round(sofar.peakUtil.value * 100)}%`, label: 'Peak utilisation', hint: sofar.hours ? shortClock(sofar.peakUtil.at) : '—' },
+          { value: sofar.incidents, label: 'Incidents detected', hint: `in ${sofar.hours} simulated hours`, tone: sofar.incidents ? 'alert' : undefined },
+          { value: sofar.trips, label: 'Vehicles moved', hint: `${inTransit} on the road now · ${available}/${fleet} at hubs` },
         ]}
       />
 
       <div className="grid grid-cols-[1fr_340px] gap-4">
-        <Card className="relative h-[520px] overflow-hidden">
+        <Card className="relative h-[600px] overflow-hidden">
           <NetworkMap hubs={hubs} flows={flows} movers={movers} selectedId={selectedId} onSelect={setSelectedId} />
-          <div className="absolute top-4 left-4 z-[500] rounded-xl border border-hub-border bg-white/95 px-4 py-2.5 shadow-hub-card">
-            <p className="font-display text-[22px] leading-none font-semibold tabular-nums">{clock(shown)}</p>
-            <p className="mt-1 text-xs text-hub-ink-muted">
-              Simulated time · {speed} h per second · isolated copy
+          <div className="absolute top-4 left-4 z-[500] flex flex-col gap-2.5 rounded-xl border border-so-border bg-white px-3.5 py-3 shadow-hub-card">
+            <div className="flex items-center gap-2.5">
+              <span className={`size-2 rounded-full ${playing ? 'bg-so-primary' : 'bg-so-text-muted'}`} />
+              <p className="font-display text-[22px] leading-none font-semibold tabular-nums">{clock(shown)}</p>
+              <span className="text-xs text-so-text-muted">{WEEKDAYS[Math.floor(index / 24) % 7]} · simulated</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-so-text-muted">Speed</span>
+              <div className="flex gap-0.5 rounded-lg bg-so-subtle p-0.5">
+                {SPEEDS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setSpeed(s)}
+                    className={`rounded-md px-2 py-1 text-xs ${s === speed ? 'bg-so-inverse font-semibold text-white' : 'font-medium text-so-text'}`}
+                  >
+                    {s}×
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-[11px] text-so-text-muted">
+              1 s real time = {speed} simulated {speed === 1 ? 'hour' : 'hours'} · hubs and vehicles update every simulated minute
             </p>
+          </div>
+          <div className="absolute right-4 bottom-4 z-[500] flex items-center gap-2 rounded-lg bg-white px-2.5 py-1.5 text-xs">
+            <span className="size-2.5 rounded-full border-2 border-white bg-so-primary ring-1 ring-so-primary/30" /> Vehicle moving between hubs
+            <span className="h-0.5 w-[18px] bg-so-inverse" /> Simulated trip
           </div>
         </Card>
 
-        <div className="flex h-[520px] flex-col gap-4">
-          <Card className="min-h-0 flex-1 overflow-auto px-4 py-3.5">
-            <p className="mb-2 text-[11px] font-semibold tracking-wider text-hub-ink-muted uppercase">Latest simulated events</p>
+        <div className="flex h-[600px] flex-col">
+          <Card className="flex min-h-0 flex-1 flex-col overflow-auto px-4 py-3.5">
+            <p className="mb-2 text-[11px] font-semibold tracking-wider text-so-text-muted uppercase">Latest simulated events</p>
             {recent.length === 0 ? (
-              <p className="text-[13px] text-hub-ink-muted">Nothing abnormal yet.</p>
+              <p className="text-[13px] text-so-text-muted">Nothing abnormal yet.</p>
             ) : (
               <ul className="space-y-2 text-[13px]">
                 {recent.map((e) => (
                   <li key={`${e.t}-${e.type}-${e.hubId}`} className="flex items-center gap-3">
-                    <span className="w-16 shrink-0 text-xs text-hub-ink-muted tabular-nums">{shortClock(e.t)}</span>
+                    <span className="w-16 shrink-0 text-xs text-so-text-muted tabular-nums">{shortClock(e.t)}</span>
                     <span className="grid w-3 place-items-center">
                       <EventMark type={e.type} size={8} />
                     </span>
-                    <span className="truncate">
-                      {EVENT_TYPES[e.type].label} · {hubName[e.hubId]}
+                    <span className="truncate" title={hubName[e.hubId]}>
+                      {EVENT_TYPES[e.type].label} · {hubCode[e.hubId]}
                     </span>
                   </li>
                 ))}
               </ul>
             )}
+            <p className="mt-auto pt-3 text-xs text-so-text-muted">Isolated copy · live network unchanged</p>
           </Card>
-          <MapLegend extra={[[<span key="d" className="size-2 rounded-full bg-hub-available" />, 'Vehicle on a simulated trip']]} />
         </div>
       </div>
 
       <Card className="px-5 py-4">
         <div className="mb-3 flex items-baseline gap-3">
-          <h3 className="font-display text-[17px] font-semibold">Timeline</h3>
-          <span className="text-[13px] text-hub-ink-muted">
+          <h3 className="font-display text-[17px] font-semibold">Progress</h3>
+          <span className="text-[13px] text-so-text-muted">
             {Math.floor(Math.min(time, limit))} of {total} hours · {pct}% · click an hour to replay from it
           </span>
         </div>
         <div className="mb-3 h-1.5 rounded-full bg-so-cell-empty">
-          <div className="h-full rounded-full bg-so-sidebar" style={{ width: `${pct}%` }} />
+          <div className="h-full rounded-full bg-so-inverse" style={{ width: `${pct}%` }} />
         </div>
         <TimeAxis run={run} days={config.days} time={time} limit={limit} onSeek={seek} />
-        <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-hub-ink-muted">
+        <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-so-text-muted">
           <span className="flex items-center gap-1.5">
             <span className="h-2.5 w-3.5 rounded-sm bg-so-cell" /> Simulated
           </span>
@@ -470,22 +484,22 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
                 ['Peak parking', `${Math.round(result.peakUtil.value * 100)}% · ${shortClock(result.peakUtil.at)}`],
               ];
             })().map(([label, value]) => (
-              <div key={label} className="rounded-lg bg-so-canvas px-3 py-2.5">
-                <p className="text-hub-ink-muted">{label}</p>
+              <div key={label} className="rounded-lg bg-so-base px-3 py-2.5">
+                <p className="text-so-text-muted">{label}</p>
                 <p className="font-display text-xl font-semibold">{value}</p>
               </div>
             ))}
           </div>
-          <p className="mt-4 mb-2 text-[11px] font-semibold tracking-wider text-hub-ink-muted uppercase">Recommendations</p>
+          <p className="mt-4 mb-2 text-[11px] font-semibold tracking-wider text-so-text-muted uppercase">Recommendations</p>
           <ul className="space-y-2 text-[13px]">
             {run.recommendations.map((r) => (
-              <li key={r.title} className="rounded-lg border border-hub-border px-3 py-2">
+              <li key={r.title} className="rounded-lg border border-so-border px-3 py-2">
                 <p className="font-medium">{r.title}</p>
-                <p className="text-hub-ink-muted">{r.detail}</p>
+                <p className="text-so-text-muted">{r.detail}</p>
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-xs text-hub-ink-muted">Simulation results do not change live resources.</p>
+          <p className="mt-3 text-xs text-so-text-muted">Simulation results do not change live resources.</p>
         </Card>
       )}
 
@@ -493,14 +507,14 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
         <div className="fixed inset-0 z-[1000] grid place-items-center bg-black/40" role="dialog" aria-modal="true">
           <Card className="w-[400px] p-5">
             <h3 className="font-display text-[17px] font-semibold">Stop simulation?</h3>
-            <p className="mt-2 text-[13px] text-hub-ink-muted">Results will be kept through the latest completed hour ({shortClock(Math.max(0, Math.floor(time) - 1))}). You can replay it later.</p>
+            <p className="mt-2 text-[13px] text-so-text-muted">Results will be kept through the latest completed hour ({shortClock(Math.max(0, Math.floor(time) - 1))}). You can replay it later.</p>
             <div className="mt-4 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setConfirmStop(false)}>
                 Keep running
               </Button>
               <Button
                 variant="primary"
-                className="!bg-hub-unavailable hover:!bg-hub-unavailable-pressed"
+                className="!bg-so-danger hover:!bg-so-danger"
                 onClick={() => {
                   const reached = Math.max(1, Math.floor(timeRef.current));
                   setLimit(reached);
@@ -543,7 +557,7 @@ export default function UI16WhatIfSimulationPage() {
     setDataset({ masterSeed: seed, cases, snapshot: frozen, hubName: Object.fromEntries(frozen.hubs.map((h) => [h.id, h.name])) });
   };
 
-  if (!liveSnapshot) return <p className="text-sm text-hub-ink-muted">Loading network…</p>;
+  if (!liveSnapshot) return <p className="text-sm text-so-text-muted">Loading network…</p>;
 
   if (step === 'configure') {
     return (

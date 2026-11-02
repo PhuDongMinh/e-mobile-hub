@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { APP_ROUTES } from '../../app/routes.js';
 import NetworkMap from '../../components/operator/NetworkMap.jsx';
-import { Button, Card, KpiStrip, MapLegend } from '../../components/operator/NetworkParts.jsx';
-import { fetchNetworkSnapshot, isParkingTight, isShort } from '../../services/networkService.js';
+import { Button, Card, KpiStrip, MapLegend, Tag } from '../../components/operator/NetworkParts.jsx';
+import { isParkingTight, isShort, useNetwork } from '../../services/networkService.js';
+import { useSoStore } from '../../services/soStore.js';
 
-const REFRESH_MS = 30_000;
+const IN_FLIGHT = { awaiting: ['neutral', 'Awaiting hub', 'suggested'], accepted: ['info', 'Accepted', 'accepted'], transit: ['progress', 'In transit', 'transit'], partial: ['warning', 'Partial', null] };
 
 const hubPath = (id) => APP_ROUTES.HUB_DETAIL.replace(':id', encodeURIComponent(id));
 
@@ -39,32 +40,18 @@ function suggestRebalance(hubs) {
 
 export default function UI11NetworkDashboardPage() {
   const navigate = useNavigate();
-  const [snapshot, setSnapshot] = useState(null);
-  const [updatedAt, setUpdatedAt] = useState(null);
+  const snapshot = useNetwork();
+  const orders = useSoStore((s) => s.orders);
+  const [updatedAt] = useState(() => new Date());
   const [selectedId, setSelectedId] = useState(null);
   const [dismissed, setDismissed] = useState(false);
 
-  useEffect(() => {
-    let alive = true;
-    const load = () =>
-      fetchNetworkSnapshot().then((data) => {
-        if (!alive) return;
-        setSnapshot(data);
-        setUpdatedAt(new Date());
-      });
-    load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, []);
-
-  const hubs = useMemo(() => (snapshot?.hubs ?? []).map((h, i) => ({ ...h, code: `HUB-${String(i + 1).padStart(2, '0')}` })), [snapshot]);
+  const hubs = useMemo(() => (snapshot?.hubs ?? []).filter((h) => h.status !== 'DEACTIVATED'), [snapshot]);
+  const inFlight = orders.filter((o) => IN_FLIGHT[o.status]);
   const issues = useMemo(() => decisions(hubs), [hubs]);
   const suggestion = useMemo(() => (dismissed ? null : suggestRebalance(hubs)), [hubs, dismissed]);
 
-  if (!snapshot) return <p className="text-sm text-hub-ink-muted">Loading network…</p>;
+  if (!snapshot) return <p className="text-sm text-so-text-muted">Loading network…</p>;
 
   const { totals } = snapshot;
   const atRisk = hubs.filter((h) => isShort(h) || isParkingTight(h) || (h.portsTotal && h.portsOnline === 0));
@@ -76,10 +63,10 @@ export default function UI11NetworkDashboardPage() {
     <div className="flex h-full min-h-[760px] flex-col gap-4">
       <div className="flex items-baseline gap-3">
         <h2 className="font-display text-[26px] font-semibold">Network overview</h2>
-        <p className="text-[13px] text-hub-ink-muted">
+        <p className="text-[13px] text-so-text-muted">
           {updatedAt?.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · {totals.hubs} hubs, {totals.fleet} shared vehicles
         </p>
-        {snapshot.source === 'demo' && <span className="rounded bg-hub-reserved/10 px-2 py-0.5 text-xs text-hub-reserved">Demo data · API unreachable</span>}
+        {snapshot.source === 'demo' && <span className="rounded bg-so-warning/10 px-2 py-0.5 text-xs text-so-warning">Demo data · API unreachable</span>}
       </div>
 
       <KpiStrip
@@ -97,23 +84,26 @@ export default function UI11NetworkDashboardPage() {
             hubs={hubs}
             selectedId={selectedId}
             onSelect={setSelectedId}
-            flows={suggestion ? [{ from: suggestion.from.id, to: suggestion.to.id, kind: 'suggested' }] : []}
+            flows={[
+              ...inFlight.filter((o) => IN_FLIGHT[o.status][2]).map((o) => ({ from: o.fromId, to: o.toId, kind: IN_FLIGHT[o.status][2] })),
+              ...(suggestion ? [{ from: suggestion.from.id, to: suggestion.to.id, kind: 'suggested' }] : []),
+            ]}
           />
           {issues.length > 0 && (
-            <div className="absolute top-4 left-4 z-[500] w-[370px] rounded-xl border border-hub-border bg-white shadow-hub-card">
-              <div className="flex items-center justify-between border-b border-hub-divider px-4 py-2.5">
+            <div className="absolute top-4 left-4 z-[500] w-[370px] rounded-xl border border-so-border bg-white shadow-hub-card">
+              <div className="flex items-center justify-between border-b border-so-border px-4 py-2.5">
                 <p className="text-[11px] font-semibold tracking-wider uppercase">
-                  Needs a decision <span className="ml-1 rounded-full bg-so-sidebar px-1.5 text-white">{issues.length}</span>
+                  Needs a decision <span className="ml-1 rounded-full bg-so-inverse px-1.5 text-white">{issues.length}</span>
                 </p>
-                <span className="text-xs text-hub-ink-muted">by time to impact</span>
+                <span className="text-xs text-so-text-muted">by time to impact</span>
               </div>
               {issues.slice(0, 3).map(({ hub, when, text, action, to }) => (
-                <div key={hub.id} className="flex items-center gap-3 border-b border-hub-divider px-4 py-2.5 last:border-0">
-                  <span className={`h-9 w-[3px] rounded ${when === 'now' ? 'bg-hub-unavailable' : 'bg-hub-reserved'}`} />
+                <div key={hub.id} className="flex items-center gap-3 border-b border-so-border px-4 py-2.5 last:border-0">
+                  <span className={`h-9 w-[3px] rounded ${when === 'now' ? 'bg-so-danger' : 'bg-so-warning'}`} />
                   <div className="min-w-0 flex-1 text-[13px]">
                     <p className="truncate font-medium">{hub.name}</p>
-                    <p className="truncate text-xs text-hub-ink-muted">
-                      <span className={when === 'now' ? 'text-hub-unavailable' : 'text-hub-reserved'}>{when}</span> · {text}
+                    <p className="truncate text-xs text-so-text-muted">
+                      <span className={when === 'now' ? 'text-so-danger' : 'text-so-warning'}>{when}</span> · {text}
                     </p>
                   </div>
                   <Button onClick={() => navigate(to)}>{action}</Button>
@@ -122,15 +112,15 @@ export default function UI11NetworkDashboardPage() {
             </div>
           )}
           {selectedId && (
-            <div className="absolute right-4 bottom-4 z-[500] rounded-xl border border-hub-border bg-white px-4 py-3 text-[13px] shadow-hub-card">
+            <div className="absolute right-4 bottom-4 z-[500] rounded-xl border border-so-border bg-white px-4 py-3 text-[13px] shadow-hub-card">
               {(() => {
                 const hub = hubs.find((h) => h.id === selectedId);
                 return (
                   <>
                     <p className="font-medium">
-                      {hub.name} <span className="text-hub-ink-muted">{hub.code}</span>
+                      {hub.name} <span className="text-so-text-muted">{hub.code}</span>
                     </p>
-                    <p className="text-hub-ink-muted">
+                    <p className="text-so-text-muted">
                       {hub.vehiclesAvailable}/{hub.fleet} vehicles · parking {hub.parkingUsed}/{hub.parkingTotal} · ports {hub.portsOnline}/{hub.portsTotal}
                     </p>
                     <Link to={hubPath(hub.id)} className="mt-1 inline-block font-medium text-so-primary">
@@ -147,18 +137,18 @@ export default function UI11NetworkDashboardPage() {
           <Card className="px-4 py-4">
             <div className="mb-3 flex items-baseline gap-2">
               <h3 className="font-display text-[17px] font-semibold">Suggested rebalance</h3>
-              <span className="text-xs text-hub-ink-muted">from current state</span>
+              <span className="text-xs text-so-text-muted">from current state</span>
             </div>
             {suggestion ? (
               <>
-                <div className="rounded-lg bg-so-canvas px-3 py-2.5 text-[13px]">
+                <div className="rounded-lg bg-so-base px-3 py-2.5 text-[13px]">
                   <p className="font-medium">
                     {suggestion.from.code} {suggestion.from.name} → {suggestion.to.code} {suggestion.to.name}
                   </p>
-                  <p className="text-xs text-hub-ink-muted">{suggestion.count} vehicles · dotted line on the map</p>
+                  <p className="text-xs text-so-text-muted">{suggestion.count} vehicles · dotted line on the map</p>
                 </div>
                 <div className="my-3 flex justify-between text-[13px]">
-                  <span className="text-hub-ink-muted">{suggestion.to.code} availability</span>
+                  <span className="text-so-text-muted">{suggestion.to.code} availability</span>
                   <span className="font-semibold">
                     {suggestion.before}% → {suggestion.after}%
                   </span>
@@ -177,7 +167,7 @@ export default function UI11NetworkDashboardPage() {
                 </div>
               </>
             ) : (
-              <p className="text-[13px] text-hub-ink-muted">{dismissed ? 'Suggestion dismissed.' : 'Network is balanced — no move needed.'}</p>
+              <p className="text-[13px] text-so-text-muted">{dismissed ? 'Suggestion dismissed.' : 'Network is balanced — no move needed.'}</p>
             )}
           </Card>
 
@@ -188,7 +178,27 @@ export default function UI11NetworkDashboardPage() {
                 All orders →
               </Link>
             </div>
-            <p className="mt-2 text-[13px] text-hub-ink-muted">No dispatch orders in flight.</p>
+            {inFlight.length === 0 && <p className="mt-2 text-[13px] text-so-text-muted">No dispatch orders in flight.</p>}
+            {inFlight.slice(0, 4).map((o) => {
+              const from = snapshot.hubs.find((h) => h.id === o.fromId);
+              const to = snapshot.hubs.find((h) => h.id === o.toId);
+              const [tone, label] = IN_FLIGHT[o.status];
+              return (
+                <Link key={o.code} to={APP_ROUTES.DISPATCH} className="mt-2 flex items-center gap-2 border-t border-so-border pt-2 first-of-type:border-0">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px]">
+                      {from?.name.split(' ')[0]} → {to?.name.split(' ')[0]}
+                    </span>
+                    <span className="block text-xs text-so-text-muted">
+                      {o.code} · {o.qty} vehicles
+                    </span>
+                  </span>
+                  <Tag tone={tone} hollow={tone === 'neutral'}>
+                    {label}
+                  </Tag>
+                </Link>
+              );
+            })}
           </Card>
 
           <MapLegend

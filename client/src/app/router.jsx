@@ -29,6 +29,7 @@ import UI13VehicleDispatchPage from '../pages/system-operator/UI13VehicleDispatc
 import UI14IncidentManagementPage from '../pages/system-operator/UI14IncidentManagementPage.jsx';
 import UI15ChargingPolicyPage from '../pages/system-operator/UI15ChargingPolicyPage.jsx';
 import UI16WhatIfSimulationPage from '../pages/system-operator/UI16WhatIfSimulationPage.jsx';
+import SO07AuditLogPage from '../pages/system-operator/SO07AuditLogPage.jsx';
 import UI12HubResourceDetailPageHub from '../pages/hub-operator/UI12HubResourceDetailPage.jsx';
 import UI13VehicleDispatchPageHub from '../pages/hub-operator/UI13VehicleDispatchPage.jsx';
 import UI17AssignedTasksPage from '../pages/maintenance/UI17AssignedTasksPage.jsx';
@@ -66,7 +67,9 @@ export default function AppRouter() {
 
       <Route path="/system" element={<OperatorLayout />}>
         <Route path="network" element={<UI11NetworkDashboardPage />} />
+        <Route path="hubs" element={<UI12HubResourceDetailPage />} />
         <Route path="hub/:id" element={<UI12HubResourceDetailPage />} />
+        <Route path="audit" element={<SO07AuditLogPage />} />
         <Route path="dispatch" element={<UI13VehicleDispatchPage />} />
         <Route path="incidents" element={<UI14IncidentManagementPage />} />
         <Route path="charging-policy" element={<UI15ChargingPolicyPage />} />

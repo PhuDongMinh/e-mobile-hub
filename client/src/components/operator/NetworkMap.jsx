@@ -3,7 +3,7 @@ import { AttributionControl, CircleMarker, MapContainer, Marker, Polyline, TileL
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
-const RING = { ink: '#13281e', amber: '#a86100', track: '#e2e6df', red: '#c42b2b' };
+const RING = { ink: '#10241a', amber: '#a35a0b', track: '#e2e6df', red: '#bf3434' };
 
 // SO-01 legend: ring = share of shared vehicles available, amber under 15 %,
 // P badge = parking ≥ 85 %, plug badge = charging offline (amber when under half online), red = open incidents.
