@@ -83,13 +83,6 @@ export enum TripStatus {
   CANCELLED = 'CANCELLED'            // Cancelled immediately after unlocking
 }
 
-export enum ParkingSessionStatus {
-  BOOKED = 'BOOKED',                 // UPDATE
-  HELD = 'HELD',                     // UPDATE
-  PARKED = 'PARKED',                 // UPDATE
-  REJECT = 'REJECT'                  // UPDATE
-}
-
 export enum ChargingSessionStatus {
   CONFIRM = 'CONFIRM',               // UPDATE
   CHARGING = 'CHARGING',             // UPDATE

@@ -15,7 +15,9 @@ import {
 import { User } from '../modules/users/user.model';
 import { Hub } from '../modules/hubs/hub.model';
 import { Vehicle, VehicleType } from '../modules/vehicles/vehicle.model';
-import { VehicleReservation, ParkingReservation, ChargingReservation } from '../modules/bookings/reservations/reservation.model';
+import { VehicleReservation } from '../modules/bookings/reservations/reservation.model';
+import { ParkingReservation } from '../modules/parking/parking.model';
+import { ChargingReservation } from '../modules/charging/charging.model';
 import { ParkingSpace } from '../modules/parking/parking.model';
 import { ChargingPoint } from '../modules/charging/charging.model';
 import { Incident } from '../modules/incidents/incident.model';

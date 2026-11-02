@@ -1,10 +1,10 @@
 import { Hub } from '../../modules/hubs/hub.model.js';
 import { Vehicle, VehicleType } from '../../modules/vehicles/vehicle.model.js';
 import { User } from '../../modules/users/user.model.js';
-import { ParkingSpace } from '../../modules/parking/parking.model.js';
-import { ChargingPoint, ChargingConnector } from '../../modules/charging/charging.model.js';
-import { VehicleReservation, ParkingReservation, ChargingReservation, SmartChargingPolicy } from '../../modules/bookings/reservations/reservation.model.js';
-import { ParkingSession, ChargingSession } from '../../modules/bookings/sessions/session.model.js';
+import { VehicleReservation } from '../../modules/bookings/reservations/reservation.model.js';
+import { ParkingReservation, ParkingSpace } from '../../modules/parking/parking.model.js';
+import { ChargingReservation, SmartChargingPolicy } from '../../modules/charging/charging.model.js'; 
+import { ChargingSession } from '../../modules/bookings/sessions/session.model.js';
 import { Trip } from '../../modules/bookings/trips/trip.model.js';
 import { Incident } from '../../modules/incidents/incident.model.js';
 import { DispatchOrder, DispatchOrderItem } from '../../modules/dispatch/dispatch.model.js';
@@ -16,8 +16,6 @@ export interface AppState {
   users: User[];
   hubs: Hub[];
   parkingSpaces: ParkingSpace[];
-  chargingPoints: ChargingPoint[];
-  // chargingConnectors: ChargingConnector[]; Removed
   vehicleTypes: VehicleType[];
   vehicles: Vehicle[];
   vehicleReservations: VehicleReservation[];
@@ -25,7 +23,6 @@ export interface AppState {
   chargingReservations: ChargingReservation[];
   smartChargingPolicies: SmartChargingPolicy[];
   trips: Trip[];
-  parkingSessions: ParkingSession[];
   chargingSessions: ChargingSession[];
   dispatchOrders: DispatchOrder[];
   dispatchOrderItems: DispatchOrderItem[];
@@ -45,8 +42,6 @@ export const state: AppState = {
   users: [...mockSeed.users],
   hubs: [...mockSeed.hubs],
   parkingSpaces: [...(mockSeed.parkingSpaces || [])],
-  chargingPoints: [...(mockSeed.chargingPoints || [])],
-  // chargingConnectors: [],
   vehicleTypes: [...(mockSeed.vehicleTypes || [])],
   vehicles: [...mockSeed.vehicles],
   vehicleReservations: [...mockSeed.vehicleReservations],
@@ -54,7 +49,6 @@ export const state: AppState = {
   chargingReservations: [...(mockSeed.chargingReservations || [])],
   smartChargingPolicies: [],
   trips: [],
-  parkingSessions: [],
   chargingSessions: [],
   dispatchOrders: [],
   dispatchOrderItems: [],

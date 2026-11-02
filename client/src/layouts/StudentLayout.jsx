@@ -6,7 +6,7 @@ import SystemDialog from '../components/student/SystemDialog.jsx';
 export default function StudentLayout() {
   return (
     <div className="min-h-screen bg-hub-surface font-body text-hub-ink">
-      <div className="mx-auto flex h-dvh max-w-[375px] flex-col">
+      <div className="mx-auto flex h-dvh max-w-93.75 flex-col">
         <div className="flex min-h-0 flex-1 flex-col">
           <Outlet />
         </div>
