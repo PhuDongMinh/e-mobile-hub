@@ -1,16 +1,12 @@
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
 import apiClient from './apiClient.js';
 
-// Labels follow the seeded demo types in server/src/seed/demoData.ts:
-// type-1 Trekk E-Bike, type-2 Dat Bike Weaver (e-motorcycle), type-3 VinFast Evo (e-moped).
 export const VEHICLE_TYPES = {
   'type-1': { label: 'E-bike', plural: 'e-bikes' },
   'type-2': { label: 'E-motorcycle', plural: 'e-motorcycles' },
   'type-3': { label: 'E-moped', plural: 'e-mopeds' },
 };
 
-// Hub endpoints return a category string ("E-BIKE", "E-MOTORCYCLE", "E_MOPED");
-// the raw /vehicles list only has vehicleTypeId.
 const CATEGORY_TYPES = {
   'E-BIKE': VEHICLE_TYPES['type-1'],
   'E-MOTORCYCLE': VEHICLE_TYPES['type-2'],
@@ -22,14 +18,12 @@ export function vehicleType(vehicle) {
   return CATEGORY_TYPES[category] ?? VEHICLE_TYPES[vehicle.vehicleTypeId] ?? { label: 'Vehicle', plural: 'vehicles' };
 }
 
-// Hub status is "ACTIVE" in the raw state and "OPEN"/"open" on the UI-03 search endpoints.
 export function isHubOpen(hub) {
   return ['ACTIVE', 'OPEN'].includes(String(hub?.status ?? '').toUpperCase());
 }
 
 const getData = async (endpoint) => (await apiClient(endpoint)).data ?? [];
 
-// GET /hubs now answers in the docs/ui03-05.md shape { data: { hubs } } instead of a bare array.
 export const fetchHubs = async () => {
   const data = await getData(API_V1_ROUTES.HUBS);
   return Array.isArray(data) ? data : data.hubs ?? [];
@@ -43,10 +37,6 @@ export async function fetchHubResources() {
   return { hubs, vehicles, parking, charging };
 }
 
-// ---------------------------------------------------------------------------
-// UI-03 search and hub detail (docs/ui03-05.md, served by the hubs module)
-// ---------------------------------------------------------------------------
-
 const SERVICE_BY_MODE = { ride: 'ride', park: 'parking', charge: 'charging' };
 
 const toLocalIso = (date) => {
@@ -54,23 +44,33 @@ const toLocalIso = (date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00`;
 };
 
-/**
- * Hubs for one of the three search chips. The server sorts by distance when
- * lat/lng are given and returns every resource block (vehicles, parking, charging)
- * on each hub regardless of the service asked for.
- */
-export async function searchHubs({ mode, destination, window }) {
+export const UNIVERSITY_VILLAGE_BOUNDS = { minLat: 10.84, maxLat: 10.915, minLng: 106.75, maxLng: 106.84 };
+
+export const isInUniversityVillage = (lat, lng) =>
+  Number.isFinite(lat) &&
+  Number.isFinite(lng) &&
+  lat >= UNIVERSITY_VILLAGE_BOUNDS.minLat &&
+  lat <= UNIVERSITY_VILLAGE_BOUNDS.maxLat &&
+  lng >= UNIVERSITY_VILLAGE_BOUNDS.minLng &&
+  lng <= UNIVERSITY_VILLAGE_BOUNDS.maxLng;
+
+export async function searchHubs({ mode, origin, destination, window }) {
   const params = new URLSearchParams({ service: SERVICE_BY_MODE[mode] });
-  if (destination) {
-    params.set('lat', destination.lat);
-    params.set('lng', destination.lng);
+  const near = mode === 'ride' ? origin : destination;
+  if (near) {
+    params.set('lat', near.lat);
+    params.set('lng', near.lng);
+  }
+  if (mode === 'ride' && destination) {
+    params.set('destLat', destination.lat);
+    params.set('destLng', destination.lng);
   }
   if (mode === 'park' && window) {
     params.set('startTime', toLocalIso(window.start));
     params.set('endTime', toLocalIso(window.end));
   }
   const res = await apiClient(`${API_V1_ROUTES.HUBS}?${params}`);
-  return res.data?.hubs ?? [];
+  return { hubs: res.data?.hubs ?? [], dropoffHubs: res.data?.dropoffHubs ?? [] };
 }
 
 const upper = (s) => String(s ?? '').toUpperCase();
@@ -85,11 +85,16 @@ export async function fetchHubDetail(hubId) {
   ]);
   return {
     hub: hub.data,
-    // Resource endpoints use lowercase statuses ("available"); the UI tone maps use uppercase.
     vehicles: (vehicles.data?.vehicles ?? []).map((v) => ({ ...v, status: upper(v.status) })),
     parking: (parking.data?.slots ?? []).map((p) => ({ ...p, status: upper(p.status) })),
     charging: (charging.data?.slots ?? []).map((c) => ({ ...c, status: upper(c.status) })),
   };
+}
+
+// Bookable state of one hub's bays (only free bays are listed by the server), statuses uppercased.
+export async function fetchHubParking(hubId) {
+  const res = await apiClient(API_V1_ROUTES.HUB_RESOURCES.PARKING(hubId));
+  return (res.data?.slots ?? []).map((p) => ({ ...p, hubId, status: upper(p.status) }));
 }
 
 export function distanceMeters(from, to) {

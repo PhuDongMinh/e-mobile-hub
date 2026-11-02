@@ -28,7 +28,7 @@ export const demoUsers: User[] = [
 ];
 
 export const demoHubs: Hub[] = [
-  { id: 'hub-1', name: 'Campus Core Hub', latitude: 10.7721, longitude: 106.6578, address: '268 Lý Thường Kiệt, District 10', totalParkingCapacity: 24, status: HubStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'hub-1', name: 'Campus Core Hub', latitude: 10.8805, longitude: 106.8054, address: 'ĐH Bách Khoa Cơ sở Dĩ An, Khu đô thị ĐHQG-HCM', totalParkingCapacity: 24, status: HubStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
   { id: 'hub-2', name: 'Dorm B Hub', latitude: 10.8821, longitude: 106.7826, address: 'KTX Khu B ĐHQG, Mạc Đĩnh Chi, Thủ Đức', totalParkingCapacity: 18, status: HubStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
   { id: 'hub-3', name: 'Metro Station Hub', latitude: 10.8663, longitude: 106.8012, address: 'Ga Metro ĐHQG, Xa lộ Hà Nội, Thủ Đức', totalParkingCapacity: 20, status: HubStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
 ];

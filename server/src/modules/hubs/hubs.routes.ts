@@ -7,7 +7,7 @@ export const hubsRoutes = Router();
  * @openapi
  * tags:
  *   name: Hubs (UI-03 Search & Hub Resources)
- *   description: Search nearby hubs for Ride, Parking, Charging and view live Hub resources (UI-03)
+ *   description: Search nearby hubs in VNU-HCM University Village (Thủ Đức, Dĩ An) for Ride, Parking, Charging and view live Hub resources (UI-03)
  */
 
 /**
@@ -33,14 +33,33 @@ export const hubsRoutes = Router();
  *         name: lat
  *         schema:
  *           type: number
- *           example: 10.7721
- *         description: Optional user/destination latitude to compute distance (in meters) and sort nearest first
+ *           example: 10.8805
+ *         description: Optional start/search point latitude in University Village (Thủ Đức, Dĩ An)
  *       - in: query
  *         name: lng
  *         schema:
  *           type: number
- *           example: 106.6578
- *         description: Optional user/destination longitude to compute distance (in meters)
+ *           example: 106.8054
+ *         description: Optional start/search point longitude in University Village (Thủ Đức, Dĩ An)
+ *       - in: query
+ *         name: destLat
+ *         schema:
+ *           type: number
+ *           example: 10.8821
+ *         description: Optional destination latitude to also return nearest drop-off hubs (dropoffHubs)
+ *       - in: query
+ *         name: destLng
+ *         schema:
+ *           type: number
+ *           example: 106.7826
+ *         description: Optional destination longitude to also return nearest drop-off hubs (dropoffHubs)
+ *       - in: query
+ *         name: radius
+ *         schema:
+ *           type: number
+ *           default: 5000
+ *           example: 5000
+ *         description: Max search radius in meters (default 5000m within University Village)
  *       - in: query
  *         name: startTime
  *         schema:
@@ -57,9 +76,9 @@ export const hubsRoutes = Router();
  *         description: Optional reservation end time window (for parking/charging availability)
  *     responses:
  *       200:
- *         description: List of matching active hubs with live resource counts
+ *         description: List of matching active hubs with live resource counts (and dropoffHubs if destLat/destLng provided)
  *       400:
- *         description: Invalid service mode, coordinates, or time range
+ *         description: Invalid service mode, coordinates, radius, or time range
  *         content:
  *           application/json:
  *             schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -114,16 +133,25 @@ hubsRoutes.get('/', hubsController.searchOrListHubs);
  *                 example: Campus Core Hub
  *               latitude:
  *                 type: number
- *                 example: 10.7721
+ *                 example: 10.8805
  *               longitude:
  *                 type: number
- *                 example: 106.6578
+ *                 example: 106.8054
  *               lat:
  *                 type: number
- *                 example: 10.7721
+ *                 example: 10.8805
  *               lng:
  *                 type: number
- *                 example: 106.6578
+ *                 example: 106.8054
+ *               destLat:
+ *                 type: number
+ *                 example: 10.8821
+ *               destLng:
+ *                 type: number
+ *                 example: 106.7826
+ *               radius:
+ *                 type: number
+ *                 example: 5000
  *               startTime:
  *                 type: string
  *                 example: "2026-10-04T09:30:00"

@@ -26,6 +26,35 @@
   --color-hub-queued: #6d28d9;
   --color-hub-offline: #6e756f;
 
+  /* System Operator desktop — Figma system-operator-2, "v2" variables */
+  --color-so-base: #f4f6f4;
+  --color-so-subtle: #edf1ee;
+  --color-so-inverse: #10241a;
+  --color-so-inverse-raised: #1b3527;
+  --color-so-inverse-border: #264433;
+  --color-so-inverse-muted: #9db5a7;
+  --color-so-accent: #7be38f;
+  --color-so-border: #e1e7e3;
+  --color-so-border-strong: #c3ccc6;
+  --color-so-text: #13201a;
+  --color-so-text-secondary: #4e5b54;
+  --color-so-text-muted: #647069;
+  --color-so-primary: #1f7a4a;
+  --color-so-primary-hover: #19643c;
+  --color-so-available: #1e7a45;
+  --color-so-available-bg: #e6f4ec;
+  --color-so-warning: #a35a0b;
+  --color-so-warning-bg: #fbf0e1;
+  --color-so-danger: #bf3434;
+  --color-so-danger-bg: #fbeaea;
+  --color-so-info: #2f5fd0;
+  --color-so-info-bg: #e8eefb;
+  --color-so-cell: #c9ceca;
+  --color-so-cell-empty: #eceeeb;
+  --radius-so-sm: 6px;
+  --radius-so-md: 10px;
+  --radius-so-lg: 14px;
+
   --shadow-hub-card: 0 8px 24px 0 rgb(0 0 0 / 0.1);
   --shadow-hub-sheet: 0 -2px 12px 0 rgb(0 0 0 / 0.12);
   --shadow-hub-pill: 0 4px 12px 0 rgb(0 0 0 / 0.12);
@@ -46,4 +75,28 @@ body {
 
 #root {
   min-height: 100vh;
+}
+
+/* Thin, inset scrollbar for lists inside the mobile screens (search suggestions, hub list). */
+.hub-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.hub-scroll::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: 12px;
+}
+.hub-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-hub-border);
+  border-radius: 999px;
+}
+.hub-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--color-hub-icon-inactive);
+}
+/* Firefox has no ::-webkit-scrollbar; Chrome would ignore the rules above if scrollbar-width were set. */
+@supports (-moz-appearance: none) {
+  .hub-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-hub-border) transparent;
+  }
 }

@@ -20,6 +20,39 @@ import {
 } from './hub.dto.js';
 import { VehicleType } from '../vehicles/vehicle.model.js';
 
+// Geographic bounds for VNU-HCM University Village (Làng Đại học Quốc gia - Thủ Đức, Dĩ An)
+export const UNIVERSITY_VILLAGE_BOUNDS = {
+  minLat: 10.84,
+  maxLat: 10.915,
+  minLng: 106.75,
+  maxLng: 106.84,
+} as const;
+
+export const DEFAULT_SEARCH_RADIUS_METERS = 5000;
+
+function isWithinUniversityVillage(lat: number, lng: number): boolean {
+  return (
+    lat >= UNIVERSITY_VILLAGE_BOUNDS.minLat &&
+    lat <= UNIVERSITY_VILLAGE_BOUNDS.maxLat &&
+    lng >= UNIVERSITY_VILLAGE_BOUNDS.minLng &&
+    lng <= UNIVERSITY_VILLAGE_BOUNDS.maxLng
+  );
+}
+
+function parseCoordinate(
+  rawValue: unknown,
+  fieldName: string
+): number | undefined {
+  if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
+    return undefined;
+  }
+  const num = Number(rawValue);
+  if (!Number.isFinite(num)) {
+    throw new BadRequestError(`Invalid ${fieldName} parameter`, HubErrorCode.INVALID_COORDINATES);
+  }
+  return num;
+}
+
 function calculateDistanceMeters(
   lat1: number,
   lon1: number,
@@ -77,22 +110,24 @@ export class HubsService {
 
   async searchHubs(dto: SearchHubsRequestDto): Promise<SearchHubsResponseDto> {
     const mode = normalizeServiceMode(dto.service);
-    const rawLat = dto.lat ?? dto.latitude;
-    const rawLng = dto.lng ?? dto.longitude;
+    const userLat = parseCoordinate(dto.lat ?? dto.latitude ?? dto.startLat, 'latitude');
+    const userLng = parseCoordinate(dto.lng ?? dto.longitude ?? dto.startLng, 'longitude');
 
-    let userLat: number | undefined;
-    let userLng: number | undefined;
+    const destLat = parseCoordinate(
+      dto.destLat ?? dto.destinationLat ?? dto.dropoffLat,
+      'destination latitude'
+    );
+    const destLng = parseCoordinate(
+      dto.destLng ?? dto.destinationLng ?? dto.dropoffLng,
+      'destination longitude'
+    );
 
-    if (rawLat !== undefined && rawLat !== null && String(rawLat) !== '') {
-      userLat = Number(rawLat);
-      if (!Number.isFinite(userLat)) {
-        throw new BadRequestError('Invalid latitude parameter', HubErrorCode.INVALID_COORDINATES);
-      }
-    }
-    if (rawLng !== undefined && rawLng !== null && String(rawLng) !== '') {
-      userLng = Number(rawLng);
-      if (!Number.isFinite(userLng)) {
-        throw new BadRequestError('Invalid longitude parameter', HubErrorCode.INVALID_COORDINATES);
+    const rawRadius = dto.radius ?? dto.maxDistance;
+    let radiusM = DEFAULT_SEARCH_RADIUS_METERS;
+    if (rawRadius !== undefined && rawRadius !== null && String(rawRadius).trim() !== '') {
+      radiusM = Number(rawRadius);
+      if (!Number.isFinite(radiusM) || radiusM <= 0) {
+        throw new BadRequestError('Invalid radius parameter', HubErrorCode.INVALID_COORDINATES);
       }
     }
 
@@ -120,11 +155,13 @@ export class HubsService {
       ? await this.hubRepo.findByNameSearch(searchKeyword)
       : await this.hubRepo.findAll();
 
-    // Filter hubs with status = ACTIVE (open)
-    const activeHubs = matchedHubs.filter((h) => h.status === HubStatus.ACTIVE);
+    // Filter hubs with status = ACTIVE (open) and within University Village (Thủ Đức, Dĩ An)
+    const activeHubs = matchedHubs.filter(
+      (h) => h.status === HubStatus.ACTIVE && isWithinUniversityVillage(h.latitude, h.longitude)
+    );
     const vehicleTypes = await this.hubRepo.getVehicleTypes();
 
-    const results: HubSearchResultItemDto[] = [];
+    const baseHubs: HubSearchResultItemDto[] = [];
 
     for (const hub of activeHubs) {
       const [
@@ -206,11 +243,6 @@ export class HubsService {
       for (const c of chargingPoints) timestamps.push(new Date(c.updatedAt).getTime());
       const latestTimestamp = new Date(Math.max(...timestamps.filter(Number.isFinite))).toISOString();
 
-      const distance =
-        userLat !== undefined && userLng !== undefined
-          ? calculateDistanceMeters(userLat, userLng, hub.latitude, hub.longitude)
-          : undefined;
-
       const hubItem: HubSearchResultItemDto = {
         id: hub.id,
         hubId: hub.id,
@@ -222,7 +254,6 @@ export class HubsService {
           latitude: hub.latitude,
           longitude: hub.longitude,
         },
-        ...(distance !== undefined ? { distance, distanceM: distance } : {}),
         totalParkingCapacity: hub.totalParkingCapacity,
         resources: {
           vehicles: {
@@ -251,24 +282,56 @@ export class HubsService {
         updatedAt: latestTimestamp,
       };
 
-      results.push(hubItem);
+      baseHubs.push(hubItem);
     }
 
+    let results: HubSearchResultItemDto[];
     if (userLat !== undefined && userLng !== undefined) {
-      results.sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
+      results = baseHubs
+        .map((hub) => {
+          const distance = calculateDistanceMeters(userLat, userLng, hub.latitude, hub.longitude);
+          return {
+            ...hub,
+            distance,
+            distanceM: distance,
+          };
+        })
+        .filter((hub) => (hub.distance ?? 0) <= radiusM)
+        .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
+    } else {
+      results = baseHubs;
+    }
+
+    let dropoffHubs: HubSearchResultItemDto[] | undefined;
+    if (destLat !== undefined && destLng !== undefined) {
+      dropoffHubs = baseHubs
+        .map((hub) => {
+          const distance = calculateDistanceMeters(destLat, destLng, hub.latitude, hub.longitude);
+          return {
+            ...hub,
+            distance,
+            distanceM: distance,
+          };
+        })
+        .filter((hub) => (hub.distance ?? 0) <= radiusM)
+        .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
     }
 
     return {
       success: true,
       data: {
         hubs: results,
+        ...(dropoffHubs !== undefined ? { dropoffHubs } : {}),
       },
       hubs: results,
+      ...(dropoffHubs !== undefined ? { dropoffHubs } : {}),
       meta: {
         service: mode,
+        ...(userLat !== undefined || destLat !== undefined ? { radiusM } : {}),
         ...(dto.startTime ? { startTime: dto.startTime } : {}),
         ...(dto.endTime ? { endTime: dto.endTime } : {}),
         total: results.length,
+        ...(dropoffHubs !== undefined ? { dropoffTotal: dropoffHubs.length } : {}),
       },
     };
   }
@@ -287,6 +350,7 @@ export class HubsService {
       service: 'ride',
       lat,
       lng,
+      radius: Number.MAX_SAFE_INTEGER,
     });
 
     const matched = searchResult.data.hubs.find((h) => h.id === hub.id);
