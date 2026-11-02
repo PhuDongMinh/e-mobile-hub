@@ -36,15 +36,15 @@ export const parkingRoutes = Router();
  *         schema:
  *           type: string
  *           format: date-time
- *           example: "2026-10-31T09:00:00Z"
- *         description: Start time of parking window (ISO 8601)
+ *           example: "2026-11-03T09:00:00+07:00"
+ *         description: Start time of parking window (ISO 8601 with +07:00 offset)
  *       - in: query
  *         name: endTime
  *         required: true
  *         schema:
  *           type: string
  *           format: date-time
- *           example: "2026-10-31T11:00:00Z"
+ *           example: "2026-11-03T11:00:00+07:00"
  *         description: End time of parking window (ISO 8601, 30m to 4h)
  *       - in: query
  *         name: excludeBookingCode
@@ -88,11 +88,11 @@ parkingRoutes.get('/availability', parkingController.checkAvailability);
  *               startTime:
  *                 type: string
  *                 format: date-time
- *                 example: "2026-10-31T09:00:00Z"
+ *                 example: "2026-11-03T09:00:00+07:00"
  *               endTime:
  *                 type: string
  *                 format: date-time
- *                 example: "2026-10-31T11:00:00Z"
+ *                 example: "2026-11-03T11:00:00+07:00"
  *     responses:
  *       201:
  *         description: Parking space successfully reserved
@@ -217,11 +217,11 @@ parkingRoutes.post('/reservations/:bookingCode/extend', parkingController.extend
  *               startTime:
  *                 type: string
  *                 format: date-time
- *                 example: "2026-10-31T10:00:00Z"
+ *                 example: "2026-11-03T10:00:00+07:00"
  *               endTime:
  *                 type: string
  *                 format: date-time
- *                 example: "2026-10-31T12:00:00Z"
+ *                 example: "2026-11-03T12:00:00+07:00"
  *     responses:
  *       200:
  *         description: Scheduled time changed successfully

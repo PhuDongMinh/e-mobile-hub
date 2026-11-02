@@ -3,7 +3,7 @@ import { ReservationStatus, VehicleCategory, ParkingSpaceStatus } from '@e-mobil
 import { ParkingErrorCode, HubErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { BadRequestError, NotFoundError, ConflictError, ForbiddenError } from '../../core/errors/app.error.js';
 import { parkingPolicy, noShowPolicy } from '../../core/configs/config.js';
-import { addMinutes, subMinutes, diffInMinutes, subHours, isBefore, isAfter } from '../../core/utils/time.util.js';
+import { addMinutes, subMinutes, diffInMinutes, subHours, isBefore, isAfter, extractTimezoneOffset, formatIsoWithOffset } from '../../core/utils/time.util.js';
 import { IParkingRepository } from './repository/parking.repo.js';
 import { parkingMockRepository } from './repository/parking.mock.repo.js';
 import {
@@ -343,6 +343,7 @@ export class ParkingService {
 
     const bookingCode = await this.generateUniqueBookingCode();
     const id = crypto.randomUUID();
+    const timezoneOffset = extractTimezoneOffset(dto.startTime, '+07:00');
 
     const newReservation: ParkingReservation = {
       id,
@@ -357,6 +358,7 @@ export class ParkingService {
       checkInAt: null,
       checkOutAt: null,
       cancelledAt: null,
+      timezoneOffset,
       createdAt: now,
       updatedAt: now,
     };
@@ -374,14 +376,14 @@ export class ParkingService {
       slotId: assignedSlot.id,
       slotNumber: assignedSlot.slotNumber,
       vehicleCategory: newReservation.vehicleCategory,
-      startTime: newReservation.startTime.toISOString(),
-      endTime: newReservation.endTime.toISOString(),
-      arriveBy: arriveBy.toISOString(),
-      freeCancellationUntil: freeCancellationUntil.toISOString(),
+      startTime: formatIsoWithOffset(newReservation.startTime, timezoneOffset),
+      endTime: formatIsoWithOffset(newReservation.endTime, timezoneOffset),
+      arriveBy: formatIsoWithOffset(arriveBy, timezoneOffset),
+      freeCancellationUntil: formatIsoWithOffset(freeCancellationUntil, timezoneOffset),
       status: newReservation.status,
       checkInAt: null,
       checkOutAt: null,
-      createdAt: newReservation.createdAt.toISOString(),
+      createdAt: formatIsoWithOffset(newReservation.createdAt, timezoneOffset),
     };
   }
 
@@ -415,29 +417,11 @@ export class ParkingService {
       displayStatus = 'EXPIRED';
     }
 
-    const canCheckIn = ['BOOKED', 'HELD'].includes(displayStatus) && !isBefore(now, earlyCheckInTime);
+    const canCheckIn = displayStatus === 'HELD' && !isBefore(now, start);
     const canCancel = ['BOOKED', 'HELD'].includes(displayStatus);
     const isFreeCancellation = isBefore(now, freeCancellationUntil);
     const canExtend = ['BOOKED', 'HELD', 'PARKED'].includes(displayStatus);
-
-    const extendOptions: ExtendOptionItemDto[] = [];
-    const minutesList = [30, 60, 120];
-
-    for (const mins of minutesList) {
-      const candidateEnd = addMinutes(end, mins);
-      const conflicts = await this.parkingRepo.findConflictingReservations(
-        reservation.parkingSpaceId,
-        end,
-        candidateEnd,
-        reservation.bookingCode
-      );
-      extendOptions.push({
-        minutes: mins,
-        label: mins === 30 ? '+30 min' : `+${mins / 60} h`,
-        newEndTime: candidateEnd.toISOString(),
-        ok: conflicts.length === 0,
-      });
-    }
+    const offset = reservation.timezoneOffset || '+07:00';
 
     return {
       id: reservation.id,
@@ -448,20 +432,19 @@ export class ParkingService {
       slotNumber: slot?.slotNumber || 'P-XX',
       slotKind: slot?.allocationType === 'PRIVATE_ONLY' ? 'Standard' : 'Flexible',
       vehicleCategory: reservation.vehicleCategory,
-      startTime: start.toISOString(),
-      endTime: end.toISOString(),
-      arriveBy: arriveBy.toISOString(),
-      freeCancellationUntil: freeCancellationUntil.toISOString(),
+      startTime: formatIsoWithOffset(start, offset),
+      endTime: formatIsoWithOffset(end, offset),
+      arriveBy: formatIsoWithOffset(arriveBy, offset),
+      freeCancellationUntil: formatIsoWithOffset(freeCancellationUntil, offset),
       status: reservation.status,
       displayStatus,
-      checkInAt: reservation.checkInAt ? new Date(reservation.checkInAt).toISOString() : null,
-      checkOutAt: reservation.checkOutAt ? new Date(reservation.checkOutAt).toISOString() : null,
+      checkInAt: reservation.checkInAt ? formatIsoWithOffset(new Date(reservation.checkInAt), offset) : null,
+      checkOutAt: reservation.checkOutAt ? formatIsoWithOffset(new Date(reservation.checkOutAt), offset) : null,
       canCheckIn,
       canCancel,
       isFreeCancellation,
       canExtend,
-      extendOptions,
-      createdAt: new Date(reservation.createdAt).toISOString(),
+      createdAt: formatIsoWithOffset(new Date(reservation.createdAt), offset),
     };
   }
 
@@ -484,12 +467,11 @@ export class ParkingService {
     }
 
     const start = new Date(reservation.startTime);
-    const earlyAllowed = subMinutes(start, parkingPolicy.earlyCheckInMinutes);
     const graceDeadline = addMinutes(start, parkingPolicy.arriveGraceMinutes);
 
-    if (isBefore(now, earlyAllowed)) {
+    if (isBefore(now, start)) {
       throw new BadRequestError(
-        `Too early to check in. Check-in opens ${parkingPolicy.earlyCheckInMinutes} minutes before scheduled start time`,
+        'Cannot check in before scheduled start time. Check-in opens at start time.',
         ParkingErrorCode.PARKING_CANNOT_CHECKIN
       );
     }
@@ -513,6 +495,7 @@ export class ParkingService {
 
     const arriveBy = addMinutes(start, parkingPolicy.arriveGraceMinutes);
     const freeCancellationUntil = subHours(start, parkingPolicy.freeCancellationHours);
+    const offset = reservation.timezoneOffset || '+07:00';
 
     return {
       id: reservation.id,
@@ -522,14 +505,14 @@ export class ParkingService {
       slotId: reservation.parkingSpaceId,
       slotNumber: slot?.slotNumber || 'P-XX',
       vehicleCategory: reservation.vehicleCategory,
-      startTime: start.toISOString(),
-      endTime: new Date(reservation.endTime).toISOString(),
-      arriveBy: arriveBy.toISOString(),
-      freeCancellationUntil: freeCancellationUntil.toISOString(),
+      startTime: formatIsoWithOffset(start, offset),
+      endTime: formatIsoWithOffset(new Date(reservation.endTime), offset),
+      arriveBy: formatIsoWithOffset(arriveBy, offset),
+      freeCancellationUntil: formatIsoWithOffset(freeCancellationUntil, offset),
       status: updated?.status || ReservationStatus.CHECKED_IN,
-      checkInAt: now.toISOString(),
+      checkInAt: formatIsoWithOffset(now, offset),
       checkOutAt: null,
-      createdAt: new Date(reservation.createdAt).toISOString(),
+      createdAt: formatIsoWithOffset(new Date(reservation.createdAt), offset),
     };
   }
 
@@ -585,10 +568,13 @@ export class ParkingService {
       endTime: newEnd,
     });
 
+    const offset = reservation.timezoneOffset || '+07:00';
+    const formattedNewEnd = formatIsoWithOffset(newEnd, offset);
+
     return {
       bookingCode: reservation.bookingCode,
-      newEndTime: newEnd.toISOString(),
-      message: `Extension confirmed: parking extended until ${newEnd.toISOString()}`,
+      newEndTime: formattedNewEnd,
+      message: `Extension confirmed: parking extended until ${formattedNewEnd}`,
     };
   }
 
@@ -640,9 +626,14 @@ export class ParkingService {
       );
     }
 
+    const offset = dto.startTime
+      ? extractTimezoneOffset(dto.startTime, reservation.timezoneOffset || '+07:00')
+      : (reservation.timezoneOffset || '+07:00');
+
     const updated = await this.parkingRepo.updateReservation(reservation.id, {
       startTime: newStart,
       endTime: newEnd,
+      timezoneOffset: offset,
     });
 
     const hub = await this.parkingRepo.findHubById(reservation.hubId);
@@ -659,14 +650,14 @@ export class ParkingService {
       slotId: reservation.parkingSpaceId,
       slotNumber: slot?.slotNumber || 'P-XX',
       vehicleCategory: reservation.vehicleCategory,
-      startTime: newStart.toISOString(),
-      endTime: newEnd.toISOString(),
-      arriveBy: arriveBy.toISOString(),
-      freeCancellationUntil: freeCancellationUntil.toISOString(),
+      startTime: formatIsoWithOffset(newStart, offset),
+      endTime: formatIsoWithOffset(newEnd, offset),
+      arriveBy: formatIsoWithOffset(arriveBy, offset),
+      freeCancellationUntil: formatIsoWithOffset(freeCancellationUntil, offset),
       status: updated?.status || reservation.status,
       checkInAt: null,
       checkOutAt: null,
-      createdAt: new Date(reservation.createdAt).toISOString(),
+      createdAt: formatIsoWithOffset(new Date(reservation.createdAt), offset),
     };
   }
 
@@ -734,9 +725,11 @@ export class ParkingService {
 
     await this.parkingRepo.updateParkingSpaceStatus(reservation.parkingSpaceId, ParkingSpaceStatus.AVAILABLE);
 
+    const offset = reservation.timezoneOffset || '+07:00';
+
     return {
       bookingCode: reservation.bookingCode,
-      checkOutAt: now.toISOString(),
+      checkOutAt: formatIsoWithOffset(now, offset),
       message: 'Parking ended successfully. Please proceed to exit.',
     };
   }
@@ -772,7 +765,7 @@ export class ParkingService {
     return {
       sweptCount: expiredBookingCodes.length,
       expiredBookingCodes,
-      timestamp: now.toISOString(),
+      timestamp: formatIsoWithOffset(now, '+07:00'),
     };
   }
 
@@ -792,17 +785,29 @@ export class ParkingService {
     const resolutions: ReallocatedReservationItemDto[] = [];
 
     const eligibleSlots = await this.parkingRepo.findEligibleParkingSpacesByHubId(slot.hubId);
-    const candidateSlots = eligibleSlots.filter((s) => s.id !== slot.id && s.status !== ParkingSpaceStatus.MAINTENANCE);
+    const candidateSlots = eligibleSlots.filter((s) => {
+      if (s.id === slot.id) return false;
+      if (s.status === ParkingSpaceStatus.MAINTENANCE) return false;
+      if (s.status === ParkingSpaceStatus.OCCUPIED) return false;
+      return true;
+    });
 
     for (const res of affected) {
       let assignedAltSlot: ParkingSpace | null = null;
+      const resStart = new Date(res.startTime);
+      const resEnd = new Date(res.endTime);
+      const isCurrentWindow = resStart <= now && resEnd > now;
 
       // Note: Bypasses the 50% advance quota check for emergency reallocation
       for (const candidate of candidateSlots) {
+        if (isCurrentWindow && candidate.status !== ParkingSpaceStatus.AVAILABLE) {
+          continue;
+        }
+
         const conflicts = await this.parkingRepo.findConflictingReservations(
           candidate.id,
-          new Date(res.startTime),
-          new Date(res.endTime),
+          resStart,
+          resEnd,
           res.bookingCode
         );
         if (conflicts.length === 0) {
@@ -815,6 +820,13 @@ export class ParkingService {
         await this.parkingRepo.updateReservation(res.id, {
           parkingSpaceId: assignedAltSlot.id,
         });
+
+        if (isCurrentWindow) {
+          await this.parkingRepo.updateParkingSpaceStatus(
+            assignedAltSlot.id,
+            res.checkInAt ? ParkingSpaceStatus.OCCUPIED : ParkingSpaceStatus.RESERVED
+          );
+        }
         resolutions.push({
           bookingCode: res.bookingCode,
           oldSlotId: slot.id,

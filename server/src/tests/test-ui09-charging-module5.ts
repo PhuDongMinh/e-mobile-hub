@@ -4,7 +4,7 @@ import { chargingService } from '../modules/charging/charging.service.js';
 import { chargingWorker } from '../modules/charging/charging.worker.js';
 import { ChargingController } from '../modules/charging/charging.controller.js';
 import { ChargingErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
-import { ChargingPointStatus, ChargingSessionStatus } from '@e-mobile-hub/shared/domain/enum';
+import { ChargingPointStatus, ChargingSessionStatus, ParkingSpaceStatus } from '@e-mobile-hub/shared/domain/enum';
 import { AppError } from '../core/errors/app.error.js';
 
 async function runChargingModule5Tests() {
@@ -41,7 +41,15 @@ async function runChargingModule5Tests() {
     assert.equal(detail.noteCard.title, 'Plug in within 10 min');
     assert.ok(detail.noteCard.description.includes('Port 1 is held for you until'));
     assert.ok(detail.schedule.holdUntil);
-    console.log('✅ Test 1 passed: getSessionDetail for CONFIRMED returns countdown and details');
+
+    // Verify dual resource lock: both charger and underlying parking space are OCCUPIED
+    const live = (globalThis as any).__EMH_STATE__;
+    const charger = live.chargingPoints.find((c: any) => c.id === 'charging-1');
+    assert.equal(charger.status, ChargingPointStatus.OCCUPIED);
+    const space = live.parkingSpaces.find((s: any) => s.id === charger.parkingSpaceId);
+    assert.equal(space.status, ParkingSpaceStatus.OCCUPIED);
+
+    console.log('✅ Test 1 passed: getSessionDetail for CONFIRMED returns countdown and details (dual lock verified)');
   }
 
   // Test 2: plugInSession within 10-minute hold window
@@ -121,14 +129,17 @@ async function runChargingModule5Tests() {
     assert.equal(stopRes.finalBattery, 45); // 25 + 20%
     assert.ok(stopRes.chargedDurationMinutes > 0);
     assert.ok(stopRes.totalEnergyKwh > 0);
-    assert.equal(stopRes.endedAt, stopTime.toISOString());
+    assert.equal(new Date(stopRes.endedAt).getTime(), stopTime.getTime());
+    assert.ok(stopRes.endedAt.endsWith('+07:00'), 'endedAt must reflect +07:00 timezone');
 
-    // Verify charger unlocked to AVAILABLE
+    // Verify charger and underlying parking space unlocked to AVAILABLE
     const live = (globalThis as any).__EMH_STATE__;
     const charger = live.chargingPoints.find((c: any) => c.id === 'charging-1');
     assert.equal(charger.status, ChargingPointStatus.AVAILABLE);
+    const space = live.parkingSpaces.find((s: any) => s.id === charger.parkingSpaceId);
+    assert.equal(space.status, ParkingSpaceStatus.AVAILABLE);
 
-    console.log('✅ Test 5 passed: stopCharging completed session, recorded kWh, and released charger', {
+    console.log('✅ Test 5 passed: stopCharging completed session, recorded kWh, and released dual resources (charger & slot)', {
       finalBattery: stopRes.finalBattery,
       totalEnergyKwh: stopRes.totalEnergyKwh,
     });
@@ -152,12 +163,14 @@ async function runChargingModule5Tests() {
     assert.equal(cancelRes.status, 'CANCELLED');
     assert.ok(cancelRes.cancelledAt);
 
-    // Verify charger unlocked to AVAILABLE
+    // Verify charger and underlying parking space unlocked to AVAILABLE
     const live = (globalThis as any).__EMH_STATE__;
     const charger = live.chargingPoints.find((c: any) => c.id === cancelReq.chargerId);
     assert.equal(charger.status, ChargingPointStatus.AVAILABLE);
+    const space = live.parkingSpaces.find((s: any) => s.id === charger.parkingSpaceId);
+    assert.equal(space.status, ParkingSpaceStatus.AVAILABLE);
 
-    console.log('✅ Test 6 passed: cancelSession cancelled CONFIRMED session and released charger');
+    console.log('✅ Test 6 passed: cancelSession cancelled CONFIRMED session and released dual resources (charger & slot)');
   }
 
   // Test 7: Invalid state transitions rejected
@@ -208,7 +221,7 @@ async function runChargingModule5Tests() {
     console.log('✅ Test 8 passed: sweepChargingSessions cancelled expired ghost hold (> 10m)');
   }
 
-  // Test 9: sweepChargingSessions — Auto-Complete at 80% Target SOC
+  // Test 9: Physical charge stops at 80% Target SOC without auto-releasing (Overstay protection)
   {
     // Create and plug in a session at 75% battery, 60 seconds ago (+10% -> 85% >= 80%)
     const autoStartTime = new Date(baseNow.getTime() - 60 * 1000);
@@ -218,7 +231,7 @@ async function runChargingModule5Tests() {
         vehicleSource: 'MY_EV',
         battery: 75,
         leaveBy: '15:00',
-        vehicleLabel: 'Auto Complete EV',
+        vehicleLabel: 'Overstay EV Demo',
       },
       'user-student-auto',
       autoStartTime
@@ -226,15 +239,29 @@ async function runChargingModule5Tests() {
 
     await chargingService.plugInSession(autoReq.sessionId, autoStartTime);
 
-    // Sweep at baseNow
-    const sweepRes = await chargingService.sweepChargingSessions(baseNow);
-    assert.ok(sweepRes.autoCompletedCount >= 1);
+    // Sweep at baseNow — updates battery but DOES NOT auto-complete session (anti-hogging overstay protection)
+    await chargingService.sweepChargingSessions(baseNow);
 
     const autoDetail = await chargingService.getSessionDetail(autoReq.sessionId, baseNow);
-    assert.equal(autoDetail.status, ChargingSessionStatus.COMPLETED);
+    assert.equal(autoDetail.status, ChargingSessionStatus.CHARGING);
     assert.equal(autoDetail.battery.current, 80);
-    assert.equal(autoDetail.noteCard.title, 'Charging complete');
-    console.log('✅ Test 9 passed: sweepChargingSessions auto-completed session reaching 80% Target SOC');
+    assert.equal(autoDetail.noteCard.title, 'Target battery reached');
+    assert.equal(autoDetail.schedule.remainingMinutes, 0);
+
+    // Verify spot and charger REMAIN OCCUPIED (physical car is still plugged in)
+    const live = (globalThis as any).__EMH_STATE__;
+    const charger = live.chargingPoints.find((c: any) => c.id === autoReq.chargerId);
+    assert.equal(charger.status, ChargingPointStatus.OCCUPIED);
+    const space = live.parkingSpaces.find((s: any) => s.id === charger.parkingSpaceId);
+    assert.equal(space.status, ParkingSpaceStatus.OCCUPIED);
+
+    // When student explicitly stops charging -> session completes and BOTH resources become AVAILABLE
+    const stopRes = await chargingService.stopCharging(autoReq.sessionId, baseNow);
+    assert.equal(stopRes.status, 'COMPLETED');
+    assert.equal(charger.status, ChargingPointStatus.AVAILABLE);
+    assert.equal(space.status, ParkingSpaceStatus.AVAILABLE);
+
+    console.log('✅ Test 9 passed: Physical charge stopped at 80% with overstay hold; explicit stop released both charger & bay');
   }
 
   // Test 10: ChargingWorker lifecycle

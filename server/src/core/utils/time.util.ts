@@ -50,3 +50,59 @@ export function isBefore(dateA: Date, dateB: Date): boolean {
 export function isAfter(dateA: Date, dateB: Date): boolean {
   return dateA.getTime() > dateB.getTime();
 }
+
+/**
+ * Trích xuất timezone offset từ chuỗi ISO 8601 (ví dụ: '+07:00', '-05:00', 'Z').
+ * Mặc định trả về fallbackOffset ('+07:00' cho Vietnam) nếu chuỗi không chứa offset rõ ràng.
+ */
+export function extractTimezoneOffset(isoString?: string | null, fallbackOffset: string = '+07:00'): string {
+  if (!isoString || typeof isoString !== 'string') {
+    return fallbackOffset;
+  }
+  const trimmed = isoString.trim();
+  if (trimmed.endsWith('Z') || trimmed.endsWith('z')) {
+    return 'Z';
+  }
+  const match = trimmed.match(/([+-])(\d{2}):?(\d{2})?$/);
+  if (match) {
+    const sign = match[1];
+    const hours = match[2];
+    const minutes = match[3] ?? '00';
+    return `${sign}${hours}:${minutes}`;
+  }
+  return fallbackOffset;
+}
+
+/**
+ * Format Date object thành chuỗi ISO 8601 kèm timezone offset chỉ định (ví dụ: '+07:00', 'Z').
+ * Nếu offset là 'Z', trả về date.toISOString().
+ * Nếu offset dạng +HH:MM hoặc -HH:MM, dịch chuyển epoch sang local time và ghép offset.
+ */
+export function formatIsoWithOffset(date?: Date | null, offsetStr: string = '+07:00'): string {
+  if (!date || !(date instanceof Date) || isNaN(date.getTime())) {
+    return '';
+  }
+  if (offsetStr === 'Z' || offsetStr === 'z') {
+    return date.toISOString();
+  }
+  const match = offsetStr.match(/^([+-])(\d{2}):?(\d{2})$/);
+  if (!match) {
+    return date.toISOString();
+  }
+  const sign = match[1] === '+' ? 1 : -1;
+  const hours = parseInt(match[2] ?? '0', 10);
+  const minutes = parseInt(match[3] ?? '0', 10);
+  const totalOffsetMinutes = sign * (hours * 60 + minutes);
+
+  const shiftedDate = new Date(date.getTime() + totalOffsetMinutes * MS_PER_MINUTE);
+  const YYYY = shiftedDate.getUTCFullYear();
+  const MM = String(shiftedDate.getUTCMonth() + 1).padStart(2, '0');
+  const DD = String(shiftedDate.getUTCDate()).padStart(2, '0');
+  const HH = String(shiftedDate.getUTCHours()).padStart(2, '0');
+  const mm = String(shiftedDate.getUTCMinutes()).padStart(2, '0');
+  const ss = String(shiftedDate.getUTCSeconds()).padStart(2, '0');
+  const SSS = String(shiftedDate.getUTCMilliseconds()).padStart(3, '0');
+
+  const normalizedOffset = `${match[1]}${match[2]}:${match[3]}`;
+  return `${YYYY}-${MM}-${DD}T${HH}:${mm}:${ss}.${SSS}${normalizedOffset}`;
+}

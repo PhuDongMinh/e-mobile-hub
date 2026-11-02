@@ -61,6 +61,7 @@ export class ChargingController {
         bookingCode,
         vehicleLabel,
         preferredChargerId,
+        timezoneOffset: body.timezoneOffset ? String(body.timezoneOffset).trim() : undefined,
       };
 
       const result = await this.service.createChargingRequest(dto, userId);

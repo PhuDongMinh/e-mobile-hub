@@ -11,7 +11,7 @@ export const config = {
     minDurationMinutes: 30,
     maxDurationHours: 4,
     arriveGraceMinutes: 15,
-    earlyCheckInMinutes: 15,
+    earlyCheckInMinutes: 0,
     freeCancellationHours: 1,
     clockToleranceSeconds: 60,
     maxExtensionHours: 2,

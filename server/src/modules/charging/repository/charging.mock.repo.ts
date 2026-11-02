@@ -1,7 +1,8 @@
-import { ChargingPointStatus } from '@e-mobile-hub/shared/domain/enum';
+import { ChargingPointStatus, ParkingSpaceStatus } from '@e-mobile-hub/shared/domain/enum';
 import state, { AppState } from '../../../state/memory/state.js';
 import { Hub } from '../../hubs/hub.model.js';
 import { ChargingPoint, ChargingSession } from '../charging.model.js';
+import { ParkingSpace } from '../../parking/parking.model.js';
 import { IChargingRepository } from './charging.repo.js';
 
 function getLiveState(): AppState {
@@ -57,6 +58,23 @@ export class ChargingMockRepository implements IChargingRepository {
     charger.status = status;
     charger.updatedAt = new Date();
     return charger;
+  }
+
+  async findParkingSpaceById(spaceId: string): Promise<ParkingSpace | null> {
+    const live = getLiveState();
+    return (live.parkingSpaces || []).find((s) => s.id === spaceId) || null;
+  }
+
+  async updateParkingSpaceStatus(
+    spaceId: string,
+    status: ParkingSpaceStatus
+  ): Promise<ParkingSpace | null> {
+    const live = getLiveState();
+    const space = (live.parkingSpaces || []).find((s) => s.id === spaceId);
+    if (!space) return null;
+    space.status = status;
+    space.updatedAt = new Date();
+    return space;
   }
 
   async findHubById(hubId: string): Promise<Hub | null> {

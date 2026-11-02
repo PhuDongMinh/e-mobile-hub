@@ -211,35 +211,35 @@ async function runParkingServiceTests() {
 
   // ================= MODULE 2 TESTS =================
 
-  // 10. getReservationDetail - Initial state (BOOKED, > 15m early)
+  // 10. getReservationDetail - Initial state (BOOKED, before start)
   {
     const detail = await parkingService.getReservationDetail(bookingCode);
     assert.equal(detail.bookingCode, bookingCode);
     assert.equal(detail.displayStatus, 'BOOKED');
-    assert.equal(detail.canCheckIn, false, 'Should not allow check-in more than 15 minutes before start');
+    assert.equal(detail.canCheckIn, false, 'Should not allow check-in before start time');
     assert.equal(detail.canCancel, true);
     assert.equal(detail.canExtend, true);
-    assert.ok(detail.extendOptions.length === 3, 'Should have 3 extend options (30m, 60m, 120m)');
-    console.log('✅ Step 10: getReservationDetail returned valid details, dynamic status BOOKED, and 3 extend options');
+    console.log('✅ Step 10: getReservationDetail returned valid details and dynamic status BOOKED');
   }
 
-  // 11. checkIn - Rejected if too early (> 15 minutes before startTime)
+  // 11. checkIn - Rejected if before startTime
   {
+    const startTimeDate = new Date(startIso);
     try {
-      await parkingService.checkIn(bookingCode, new Date(now)); // now is 2 hours before start
-      assert.fail('Should fail check-in when too early');
+      await parkingService.checkIn(bookingCode, new Date(startTimeDate.getTime() - 5 * 60 * 1000)); // 5 mins before start
+      assert.fail('Should fail check-in when before start time');
     } catch (err: any) {
       assert.ok(err instanceof AppError);
       assert.equal(err.statusCode, 400);
       assert.equal(err.errorCode, ParkingErrorCode.PARKING_CANNOT_CHECKIN);
-      console.log('✅ Step 11: checkIn rejected when too early (> 15 mins before start)');
+      console.log('✅ Step 11: checkIn rejected when before start time');
     }
   }
 
-  // 12. checkIn - Successful within early window (e.g. 5 minutes before start)
+  // 12. checkIn - Successful within grace window (e.g. 5 minutes after start)
   {
     const startTimeDate = new Date(startIso);
-    const validCheckInTime = new Date(startTimeDate.getTime() - 5 * 60 * 1000); // 5 mins before start
+    const validCheckInTime = new Date(startTimeDate.getTime() + 5 * 60 * 1000); // 5 mins after start (within 15m grace)
 
     const checkInResult = await parkingService.checkIn(bookingCode, validCheckInTime);
     assert.equal(checkInResult.status, 'CHECKED_IN');

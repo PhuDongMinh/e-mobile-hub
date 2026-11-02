@@ -111,6 +111,10 @@ chargingRoutes.get('/preview', controller.getPreview);
  *               preferredChargerId:
  *                 type: string
  *                 example: charging-1
+ *               timezoneOffset:
+ *                 type: string
+ *                 example: "+07:00"
+ *                 description: Preferred timezone offset for timestamps in responses (defaults to +07:00)
  *     responses:
  *       201:
  *         description: Charging request confirmed. Charger is held for 10 minutes.

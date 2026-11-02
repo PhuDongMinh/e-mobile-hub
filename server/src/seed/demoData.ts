@@ -59,27 +59,35 @@ export const demoVehicleReservations: VehicleReservation[] = [
 ];
 
 export const demoParking: ParkingSpace[] = [
-  // Hub 1 (3 available, 2 occupied)
-  { id: 'parking-1', hubId: 'hub-1', slotNumber: 'P-01', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_BIKE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'parking-2', hubId: 'hub-1', slotNumber: 'P-02', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.FLEXIBLE, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'parking-3', hubId: 'hub-1', slotNumber: 'P-03', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.SHARED_ONLY, allowedVehicleType: VehicleCategory.E_BIKE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'parking-4', hubId: 'hub-1', slotNumber: 'P-04', status: ParkingSpaceStatus.OCCUPIED, allocationType: SpaceAllocationType.SHARED_ONLY, allowedVehicleType: VehicleCategory.E_BIKE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'parking-5', hubId: 'hub-1', slotNumber: 'P-05', status: ParkingSpaceStatus.OCCUPIED, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, createdAt: new Date(), updatedAt: new Date() },
-  // Hub 2 (2 available, 1 occupied)
-  { id: 'parking-6', hubId: 'hub-2', slotNumber: 'P-B01', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_BIKE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'parking-7', hubId: 'hub-2', slotNumber: 'P-B02', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.FLEXIBLE, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'parking-8', hubId: 'hub-2', slotNumber: 'P-B03', status: ParkingSpaceStatus.OCCUPIED, allocationType: SpaceAllocationType.SHARED_ONLY, allowedVehicleType: VehicleCategory.E_BIKE, createdAt: new Date(), updatedAt: new Date() },
-  // Hub 3 (2 available)
-  { id: 'parking-9', hubId: 'hub-3', slotNumber: 'P-C01', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.FLEXIBLE, allowedVehicleType: VehicleCategory.E_BIKE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'parking-10', hubId: 'hub-3', slotNumber: 'P-C02', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, createdAt: new Date(), updatedAt: new Date() },
+  // Hub 1 (Standard bays)
+  { id: 'parking-1', hubId: 'hub-1', slotNumber: 'P-01', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_BIKE, hasCharging: false, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'parking-2', hubId: 'hub-1', slotNumber: 'P-02', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.FLEXIBLE, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, hasCharging: false, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'parking-3', hubId: 'hub-1', slotNumber: 'P-03', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.SHARED_ONLY, allowedVehicleType: VehicleCategory.E_BIKE, hasCharging: false, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'parking-4', hubId: 'hub-1', slotNumber: 'P-04', status: ParkingSpaceStatus.OCCUPIED, allocationType: SpaceAllocationType.SHARED_ONLY, allowedVehicleType: VehicleCategory.E_BIKE, hasCharging: false, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'parking-5', hubId: 'hub-1', slotNumber: 'P-05', status: ParkingSpaceStatus.OCCUPIED, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, hasCharging: false, createdAt: new Date(), updatedAt: new Date() },
+  // Hub 1 (EV bays with chargers CP-01, CP-02)
+  { id: 'parking-cp-1', hubId: 'hub-1', slotNumber: 'P-E01', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, hasCharging: true, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'parking-cp-2', hubId: 'hub-1', slotNumber: 'P-E02', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, hasCharging: true, createdAt: new Date(), updatedAt: new Date() },
+  // Hub 2 (Standard bays)
+  { id: 'parking-6', hubId: 'hub-2', slotNumber: 'P-B01', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_BIKE, hasCharging: false, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'parking-7', hubId: 'hub-2', slotNumber: 'P-B02', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.FLEXIBLE, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, hasCharging: false, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'parking-8', hubId: 'hub-2', slotNumber: 'P-B03', status: ParkingSpaceStatus.OCCUPIED, allocationType: SpaceAllocationType.SHARED_ONLY, allowedVehicleType: VehicleCategory.E_BIKE, hasCharging: false, createdAt: new Date(), updatedAt: new Date() },
+  // Hub 2 (EV bays with chargers CP-B01, CP-B02)
+  { id: 'parking-cp-3', hubId: 'hub-2', slotNumber: 'P-BE01', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, hasCharging: true, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'parking-cp-4', hubId: 'hub-2', slotNumber: 'P-BE02', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, hasCharging: true, createdAt: new Date(), updatedAt: new Date() },
+  // Hub 3 (Standard bays)
+  { id: 'parking-9', hubId: 'hub-3', slotNumber: 'P-C01', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.FLEXIBLE, allowedVehicleType: VehicleCategory.E_BIKE, hasCharging: false, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'parking-10', hubId: 'hub-3', slotNumber: 'P-C02', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, hasCharging: false, createdAt: new Date(), updatedAt: new Date() },
+  // Hub 3 (EV bay with charger CP-C01)
+  { id: 'parking-cp-5', hubId: 'hub-3', slotNumber: 'P-CE01', status: ParkingSpaceStatus.AVAILABLE, allocationType: SpaceAllocationType.PRIVATE_ONLY, allowedVehicleType: VehicleCategory.E_MOTORCYCLE, hasCharging: true, createdAt: new Date(), updatedAt: new Date() },
 ];
 
 export const demoCharging: ChargingPoint[] = [
-  { id: 'charging-1', hubId: 'hub-1', code: 'CP-01', model: 'AC Wallbox 7kW', maxPowerKw: 7, status: ChargingPointStatus.OPERATIONAL, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'charging-2', hubId: 'hub-1', code: 'CP-02', model: 'AC Wallbox 7kW', maxPowerKw: 7, status: ChargingPointStatus.OPERATIONAL, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'charging-3', hubId: 'hub-2', code: 'CP-B01', model: 'DC Fast Charger 22kW', maxPowerKw: 22, status: ChargingPointStatus.OPERATIONAL, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'charging-4', hubId: 'hub-2', code: 'CP-B02', model: 'DC Fast Charger 22kW', maxPowerKw: 22, status: ChargingPointStatus.MAINTENANCE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'charging-5', hubId: 'hub-3', code: 'CP-C01', model: 'AC Standard 11kW', maxPowerKw: 11, status: ChargingPointStatus.OPERATIONAL, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'charging-1', hubId: 'hub-1', code: 'CP-01', model: 'AC Wallbox 7kW', maxPowerKw: 7, status: ChargingPointStatus.OPERATIONAL, parkingSpaceId: 'parking-cp-1', createdAt: new Date(), updatedAt: new Date() },
+  { id: 'charging-2', hubId: 'hub-1', code: 'CP-02', model: 'AC Wallbox 7kW', maxPowerKw: 7, status: ChargingPointStatus.OPERATIONAL, parkingSpaceId: 'parking-cp-2', createdAt: new Date(), updatedAt: new Date() },
+  { id: 'charging-3', hubId: 'hub-2', code: 'CP-B01', model: 'DC Fast Charger 22kW', maxPowerKw: 22, status: ChargingPointStatus.OPERATIONAL, parkingSpaceId: 'parking-cp-3', createdAt: new Date(), updatedAt: new Date() },
+  { id: 'charging-4', hubId: 'hub-2', code: 'CP-B02', model: 'DC Fast Charger 22kW', maxPowerKw: 22, status: ChargingPointStatus.MAINTENANCE, parkingSpaceId: 'parking-cp-4', createdAt: new Date(), updatedAt: new Date() },
+  { id: 'charging-5', hubId: 'hub-3', code: 'CP-C01', model: 'AC Standard 11kW', maxPowerKw: 11, status: ChargingPointStatus.OPERATIONAL, parkingSpaceId: 'parking-cp-5', createdAt: new Date(), updatedAt: new Date() },
 ];
 
 export const demoParkingReservations: ParkingReservation[] = [];

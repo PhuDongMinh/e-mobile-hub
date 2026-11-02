@@ -7,6 +7,7 @@ export interface ChargingPoint {
   model?: string | null;
   maxPowerKw: number;
   status: ChargingPointStatus;
+  parkingSpaceId: string; // Mandatory foreign key: each charger is mounted at a physical parking space
   createdAt: Date;
   updatedAt: Date;
 }
@@ -36,6 +37,7 @@ export interface ChargingSession {
   totalEnergyKwh?: number | null;
   rejectReason?: string | null;
   cancelledAt?: Date | null;
+  timezoneOffset?: string; // e.g. '+07:00', 'Z'
   createdAt: Date;
   updatedAt: Date;
 }

@@ -38,6 +38,7 @@ export interface SubmitChargingRequestDto {
   bookingCode?: string | null | undefined;
   vehicleLabel?: string | undefined;
   preferredChargerId?: string | null | undefined;
+  timezoneOffset?: string | undefined;
 }
 
 export interface SubmitChargingResponseDto {

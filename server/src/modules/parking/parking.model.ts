@@ -12,6 +12,7 @@ export interface ParkingSpace {
   allocationType: SpaceAllocationType; // 'PRIVATE_ONLY' | 'SHARED_ONLY' | 'FLEXIBLE'
   allowedVehicleType: VehicleCategory;
   status: ParkingSpaceStatus; // 'AVAILABLE' | 'OCCUPIED' | 'RESERVED' | 'MAINTENANCE'
+  hasCharging?: boolean; // True if an EV charging point is mounted at this space
   createdAt: Date;
   updatedAt: Date;
 }
@@ -29,6 +30,7 @@ export interface ParkingReservation {
   checkInAt?: Date | null; // Thời điểm xe vào ô đỗ thực tế (check-in)
   checkOutAt?: Date | null; // Thời điểm xe rời ô đỗ thực tế (check-out)
   cancelledAt?: Date | null;
+  timezoneOffset?: string; // Captured timezone offset (e.g. '+07:00', 'Z')
   createdAt: Date;
   updatedAt: Date;
 }

@@ -1,8 +1,8 @@
-import { ChargingPointStatus, ChargingSessionStatus } from '@e-mobile-hub/shared/domain/enum';
+import { ChargingPointStatus, ChargingSessionStatus, ParkingSpaceStatus } from '@e-mobile-hub/shared/domain/enum';
 import { ChargingErrorCode, HubErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { chargingPolicy } from '../../core/configs/config.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../core/errors/app.error.js';
-import { addMinutes, isAfter } from '../../core/utils/time.util.js';
+import { addMinutes, isAfter, extractTimezoneOffset, formatIsoWithOffset } from '../../core/utils/time.util.js';
 import { Hub } from '../hubs/hub.model.js';
 import {
   ChargingPreviewQueryDto,
@@ -363,6 +363,7 @@ export class ChargingService {
     const portNumber = portIndex > 0 ? portIndex : 1;
 
     const holdUntil = addMinutes(now, chargingPolicy.portHoldMinutes);
+    const timezoneOffset = dto.timezoneOffset ? extractTimezoneOffset(dto.timezoneOffset, '+07:00') : '+07:00';
 
     const sessionId = `CHG-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -391,6 +392,7 @@ export class ChargingService {
       totalEnergyKwh: null,
       rejectReason: null,
       cancelledAt: null,
+      timezoneOffset,
       createdAt: now,
       updatedAt: now,
     };
@@ -399,6 +401,13 @@ export class ChargingService {
       chosenCharger.id,
       ChargingPointStatus.OCCUPIED
     );
+
+    if (chosenCharger.parkingSpaceId) {
+      await this.chargingRepo.updateParkingSpaceStatus(
+        chosenCharger.parkingSpaceId,
+        ParkingSpaceStatus.OCCUPIED
+      );
+    }
 
     await this.chargingRepo.createSession(session);
 
@@ -412,8 +421,8 @@ export class ChargingService {
       port: portNumber,
       batteryStart: session.batteryStart,
       targetBattery: session.targetBattery,
-      assignedAt: now.toISOString(),
-      holdUntil: holdUntil.toISOString(),
+      assignedAt: formatIsoWithOffset(now, timezoneOffset),
+      holdUntil: formatIsoWithOffset(holdUntil, timezoneOffset),
     };
   }
 
@@ -432,7 +441,8 @@ export class ChargingService {
     let currentStatus = session.status;
     let currentBattery = session.currentBattery ?? session.batteryStart;
     let finalBattery = session.finalBattery ?? null;
-    let endedAtIso = session.endedAt ? session.endedAt.toISOString() : undefined;
+    const offset = session.timezoneOffset || '+07:00';
+    let endedAtIso = session.endedAt ? formatIsoWithOffset(session.endedAt, offset) : undefined;
     let remainingMinutes: number | undefined = undefined;
 
     // 1. If CONFIRMED, check if 10-minute hold window has expired
@@ -456,23 +466,9 @@ export class ChargingService {
       );
       currentBattery = Math.min(session.targetBattery, session.batteryStart + percentGained);
 
-      // Check auto-completion at target SOC (80%)
+      // Physical charge stops at target SOC (80%), but session stays active until user stops
       if (currentBattery >= session.targetBattery) {
-        currentStatus = ChargingSessionStatus.COMPLETED;
-        finalBattery = session.targetBattery;
-        session.status = ChargingSessionStatus.COMPLETED;
-        session.endedAt = now;
-        session.stoppedAt = now;
-        session.finalBattery = finalBattery;
-        session.totalEnergyKwh = Number(
-          ((session.targetBattery - session.batteryStart) * 0.05).toFixed(2)
-        );
-        endedAtIso = now.toISOString();
-
-        if (session.chargerId) {
-          await this.chargingRepo.updateChargerStatus(session.chargerId, ChargingPointStatus.AVAILABLE);
-        }
-        await this.chargingRepo.updateSession(session);
+        remainingMinutes = 0;
       } else {
         remainingMinutes = Math.max(
           1,
@@ -501,10 +497,17 @@ export class ChargingService {
         statusText = `Estimated target: ${session.targetBattery}%`;
         break;
       case ChargingSessionStatus.CHARGING:
-        noteTone = 'neutral';
-        noteTitle = 'Charging in progress';
-        noteDesc = 'Keep the vehicle connected until the session is complete.';
-        statusText = `Updating in real time · Target ${session.targetBattery}%`;
+        if (currentBattery >= session.targetBattery) {
+          noteTone = 'success';
+          noteTitle = 'Target battery reached';
+          noteDesc = 'Charging complete at 80%. Unplug and stop charging so the space is free for the next student.';
+          statusText = `Target ${session.targetBattery}% reached · Ready to unplug`;
+        } else {
+          noteTone = 'neutral';
+          noteTitle = 'Charging in progress';
+          noteDesc = 'Keep the vehicle connected until the session is complete.';
+          statusText = `Updating in real time · Target ${session.targetBattery}%`;
+        }
         break;
       case ChargingSessionStatus.COMPLETED:
         noteTone = 'success';
@@ -543,9 +546,9 @@ export class ChargingService {
         statusText,
       },
       schedule: {
-        assignedAt: session.assignedAt ? session.assignedAt.toISOString() : undefined,
-        holdUntil: session.holdUntil ? session.holdUntil.toISOString() : undefined,
-        startedAt: session.startedAt ? session.startedAt.toISOString() : undefined,
+        assignedAt: session.assignedAt ? formatIsoWithOffset(session.assignedAt, offset) : undefined,
+        holdUntil: session.holdUntil ? formatIsoWithOffset(session.holdUntil, offset) : undefined,
+        startedAt: session.startedAt ? formatIsoWithOffset(session.startedAt, offset) : undefined,
         endedAt: endedAtIso,
         remainingMinutes,
         leaveBy: session.leaveBy,
@@ -582,7 +585,11 @@ export class ChargingService {
       session.status = ChargingSessionStatus.CANCELLED;
       session.cancelledAt = now;
       if (session.chargerId) {
+        const charger = await this.chargingRepo.findChargerById(session.chargerId);
         await this.chargingRepo.updateChargerStatus(session.chargerId, ChargingPointStatus.AVAILABLE);
+        if (charger?.parkingSpaceId) {
+          await this.chargingRepo.updateParkingSpaceStatus(charger.parkingSpaceId, ParkingSpaceStatus.AVAILABLE);
+        }
       }
       await this.chargingRepo.updateSession(session);
 
@@ -638,8 +645,14 @@ export class ChargingService {
     await this.chargingRepo.updateSession(session);
 
     if (session.chargerId) {
+      const charger = await this.chargingRepo.findChargerById(session.chargerId);
       await this.chargingRepo.updateChargerStatus(session.chargerId, ChargingPointStatus.AVAILABLE);
+      if (charger?.parkingSpaceId) {
+        await this.chargingRepo.updateParkingSpaceStatus(charger.parkingSpaceId, ParkingSpaceStatus.AVAILABLE);
+      }
     }
+
+    const offset = session.timezoneOffset || '+07:00';
 
     return {
       sessionId: session.id,
@@ -647,7 +660,7 @@ export class ChargingService {
       finalBattery,
       chargedDurationMinutes,
       totalEnergyKwh,
-      endedAt: now.toISOString(),
+      endedAt: formatIsoWithOffset(now, offset),
     };
   }
 
@@ -675,13 +688,19 @@ export class ChargingService {
     await this.chargingRepo.updateSession(session);
 
     if (session.chargerId) {
+      const charger = await this.chargingRepo.findChargerById(session.chargerId);
       await this.chargingRepo.updateChargerStatus(session.chargerId, ChargingPointStatus.AVAILABLE);
+      if (charger?.parkingSpaceId) {
+        await this.chargingRepo.updateParkingSpaceStatus(charger.parkingSpaceId, ParkingSpaceStatus.AVAILABLE);
+      }
     }
+
+    const offset = session.timezoneOffset || '+07:00';
 
     return {
       sessionId: session.id,
       status: 'CANCELLED',
-      cancelledAt: now.toISOString(),
+      cancelledAt: formatIsoWithOffset(now, offset),
       message: 'Charging request cancelled successfully.',
     };
   }
@@ -701,7 +720,11 @@ export class ChargingService {
           session.status = ChargingSessionStatus.CANCELLED;
           session.cancelledAt = now;
           if (session.chargerId) {
+            const charger = await this.chargingRepo.findChargerById(session.chargerId);
             await this.chargingRepo.updateChargerStatus(session.chargerId, ChargingPointStatus.AVAILABLE);
+            if (charger?.parkingSpaceId) {
+              await this.chargingRepo.updateParkingSpaceStatus(charger.parkingSpaceId, ParkingSpaceStatus.AVAILABLE);
+            }
             releasedChargerIds.push(session.chargerId);
           }
           await this.chargingRepo.updateSession(session);
@@ -709,7 +732,7 @@ export class ChargingService {
         }
       }
 
-      // 2. Sweep auto-completing charging sessions that reached 80% SOC
+      // 2. Track charging progress up to 80% SOC (Overstay protection: do NOT release until user stops)
       if (session.status === ChargingSessionStatus.CHARGING && session.startedAt) {
         const elapsedMs = Math.max(0, now.getTime() - session.startedAt.getTime());
         const percentGained = Math.floor(
@@ -717,21 +740,9 @@ export class ChargingService {
         );
         const currentBattery = Math.min(session.targetBattery, session.batteryStart + percentGained);
 
-        if (currentBattery >= session.targetBattery) {
-          session.status = ChargingSessionStatus.COMPLETED;
-          session.endedAt = now;
-          session.stoppedAt = now;
-          session.finalBattery = session.targetBattery;
-          session.totalEnergyKwh = Number(
-            ((session.targetBattery - session.batteryStart) * 0.05).toFixed(2)
-          );
-
-          if (session.chargerId) {
-            await this.chargingRepo.updateChargerStatus(session.chargerId, ChargingPointStatus.AVAILABLE);
-            releasedChargerIds.push(session.chargerId);
-          }
+        if (session.currentBattery !== currentBattery) {
+          session.currentBattery = currentBattery;
           await this.chargingRepo.updateSession(session);
-          autoCompletedCount++;
         }
       }
     }

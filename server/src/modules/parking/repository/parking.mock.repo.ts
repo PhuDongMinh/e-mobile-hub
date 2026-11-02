@@ -53,6 +53,7 @@ export class ParkingMockRepository implements IParkingRepository {
       (s) =>
         (s.hubId === resolvedId || s.hubId === hubId) &&
         s.status !== ParkingSpaceStatus.MAINTENANCE &&
+        s.hasCharging !== true &&
         (s.allocationType === SpaceAllocationType.PRIVATE_ONLY || s.allocationType === SpaceAllocationType.FLEXIBLE)
     );
   }

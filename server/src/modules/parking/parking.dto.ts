@@ -112,7 +112,6 @@ export interface ParkingReservationDetailDto {
   canCancel: boolean;
   isFreeCancellation: boolean;
   canExtend: boolean;
-  extendOptions: ExtendOptionItemDto[];
   createdAt: string;
 }
 

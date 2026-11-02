@@ -1,11 +1,14 @@
 import { ChargingPoint, ChargingSession } from '../charging.model.js';
-import { ChargingPointStatus, ChargingSessionStatus } from '@e-mobile-hub/shared/domain/enum';
+import { ChargingPointStatus, ChargingSessionStatus, ParkingSpaceStatus } from '@e-mobile-hub/shared/domain/enum';
 import { Hub } from '../../hubs/hub.model.js';
+import { ParkingSpace } from '../../parking/parking.model.js';
 
 export interface IChargingRepository {
   listChargersByHub(hubId: string): Promise<ChargingPoint[]>;
   findChargerById(chargerId: string): Promise<ChargingPoint | null>;
   updateChargerStatus(chargerId: string, status: ChargingPointStatus): Promise<ChargingPoint | null>;
+  findParkingSpaceById(spaceId: string): Promise<ParkingSpace | null>;
+  updateParkingSpaceStatus(spaceId: string, status: ParkingSpaceStatus): Promise<ParkingSpace | null>;
   findHubById(hubId: string): Promise<Hub | null>;
   listHubs(): Promise<Hub[]>;
   findActiveSessionByVehicle(vehicleLabel: string, bookingCode?: string | null): Promise<ChargingSession | null>;
