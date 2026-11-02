@@ -12,6 +12,7 @@ import adminRoutes from './modules/admin/admin.routes.js';
 import userRoutes from './modules/users/user.routes.js';
 import hubsRoutes from './modules/hubs/hubs.routes.js';
 import parkingRoutes from './modules/parking/parking.routes.js';
+import chargingRoutes from './modules/charging/charging.routes.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -60,6 +61,7 @@ export function createApp() {
   v1Router.use('/hubs', hubsRoutes);
   v1Router.use('/search-hubs', hubsRoutes);
   v1Router.use('/parking', parkingRoutes);
+  v1Router.use('/charging', chargingRoutes);
 
   v1Router.get('/vehicles', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.vehicles ?? [] });
@@ -71,10 +73,6 @@ export function createApp() {
 
   v1Router.get('/trips', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.trips ?? [] });
-  });
-
-  v1Router.get('/charging', (_req, res) => {
-    res.json({ success: true, data: globalThis.__EMH_STATE__.chargingPoints ?? [] });
   });
 
   v1Router.get('/incidents', (_req, res) => {

@@ -84,9 +84,11 @@ export enum TripStatus {
 }
 
 export enum ChargingSessionStatus {
-  CONFIRM = 'CONFIRM',               // UPDATE
-  CHARGING = 'CHARGING',             // UPDATE
-  REJECT = 'REJECT'                  // UPDATE
+  CONFIRMED = 'CONFIRMED',
+  CHARGING = 'CHARGING',
+  COMPLETED = 'COMPLETED',
+  CANCELLED = 'CANCELLED',
+  REJECTED = 'REJECTED'
 }
 
 export enum DispatchOrderStatus {

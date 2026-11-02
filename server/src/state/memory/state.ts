@@ -3,8 +3,7 @@ import { Vehicle, VehicleType } from '../../modules/vehicles/vehicle.model.js';
 import { User } from '../../modules/users/user.model.js';
 import { VehicleReservation } from '../../modules/bookings/reservations/reservation.model.js';
 import { ParkingReservation, ParkingSpace } from '../../modules/parking/parking.model.js';
-import { ChargingReservation, SmartChargingPolicy } from '../../modules/charging/charging.model.js'; 
-import { ChargingSession } from '../../modules/bookings/sessions/session.model.js';
+import { ChargingPoint, ChargingReservation, ChargingSession, SmartChargingPolicy } from '../../modules/charging/charging.model.js'; 
 import { Trip } from '../../modules/bookings/trips/trip.model.js';
 import { Incident } from '../../modules/incidents/incident.model.js';
 import { DispatchOrder, DispatchOrderItem } from '../../modules/dispatch/dispatch.model.js';
@@ -20,6 +19,7 @@ export interface AppState {
   vehicles: Vehicle[];
   vehicleReservations: VehicleReservation[];
   parkingReservations: ParkingReservation[];
+  chargingPoints: ChargingPoint[];
   chargingReservations: ChargingReservation[];
   smartChargingPolicies: SmartChargingPolicy[];
   trips: Trip[];
@@ -46,6 +46,7 @@ export const state: AppState = {
   vehicles: [...mockSeed.vehicles],
   vehicleReservations: [...mockSeed.vehicleReservations],
   parkingReservations: [...(mockSeed.parkingReservations || [])],
+  chargingPoints: [...(mockSeed.chargingPoints || [])],
   chargingReservations: [...(mockSeed.chargingReservations || [])],
   smartChargingPolicies: [],
   trips: [],

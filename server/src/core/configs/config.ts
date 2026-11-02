@@ -23,10 +23,20 @@ export const config = {
     maxNoShowsAllowed: 3,
     penaltyWindowDays: 15,
     penaltyDurationDays: 7
+  },
+  chargingPolicy: {
+    targetBattery: 80,
+    priorityBattery: 30,
+    portHoldMinutes: 10,
+    leavingSoonThresholdHours: 2,
+    simulatedPlugInSeconds: 30,
+    simulatedSecondsPerPercent: 6,
+    sweeperIntervalMs: 60_000
   }
 };
 
 export const parkingPolicy = config.parkingPolicy;
 export const noShowPolicy = config.noShowPolicy;
+export const chargingPolicy = config.chargingPolicy;
 
 export type AppConfig = typeof config;
