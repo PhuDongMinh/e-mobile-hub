@@ -114,3 +114,79 @@ export interface HubSlotItemDto {
   powerKw?: number;
   status: string;
 }
+
+// ============================================================================
+// UI-12: Hub Resource Detail (System Operator & Hub Operator)
+// ============================================================================
+
+export interface HubResourceParkingSpaceDto {
+  id: string;
+  slotNumber: string;
+  allocationType: string;
+  allowedVehicleType: string;
+  status: string;
+  updatedAt: string;
+}
+
+export interface HubResourceVehicleDto {
+  id: string;
+  code: string;
+  plateNumber: string | null;
+  vehicleTypeId: string;
+  type: string;
+  status: string;
+  currentBatterySoc: number;
+  currentParkingSpaceId: string | null;
+  totalDistanceKm: number;
+  updatedAt: string;
+}
+
+export interface HubResourceConnectorDto {
+  id: string;
+  connectorNumber: number;
+  type: 'AC_STANDARD_PLUG' | 'TYPE_2' | 'DC_FAST';
+  status: 'AVAILABLE' | 'OCCUPIED' | 'CHARGING' | 'RESERVED' | 'FAULTED';
+  maxOutputPowerKw: number;
+}
+
+export interface HubResourceChargingPointDto {
+  id: string;
+  code: string;
+  model: string | null;
+  maxPowerKw: number;
+  status: string;
+  connectors: HubResourceConnectorDto[];
+  updatedAt: string;
+}
+
+export interface GetHubResourcesQueryDto {
+  vehicleStatus?: string;
+  parkingStatus?: string;
+  chargingStatus?: string;
+  search?: string;
+}
+
+export interface HubResourceDetailResponseDto {
+  success: boolean;
+  status: 'success';
+  message: string;
+  data: {
+    hubId: string;
+    name: string;
+    address: string | null;
+    status: string;
+    totalParkingCapacity: number;
+    summary: {
+      vehiclesAvailable: number;
+      vehiclesTotal: number;
+      parkingAvailable: number;
+      parkingUsed: number;
+      parkingTotal: number;
+      chargingOperational: number;
+      chargingTotal: number;
+    };
+    parkingSpaces: HubResourceParkingSpaceDto[];
+    vehicles: HubResourceVehicleDto[];
+    chargingPoints: HubResourceChargingPointDto[];
+  };
+}

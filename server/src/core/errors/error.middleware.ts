@@ -9,18 +9,28 @@ export const errorMiddleware = (
   _next: NextFunction
 ) => {
   if (error instanceof AppError) {
-     res.status(error.statusCode).json({
+    res.status(error.statusCode).json({
       success: false,
-      code: error.errorCode, 
-      message: error.message, 
+      code: error.errorCode,
+      message: error.message,
+      ...(error.details !== undefined ? { details: error.details } : {}),
+      error: {
+        code: error.errorCode,
+        message: error.message,
+        ...(error.details !== undefined ? { details: error.details } : {}),
+      },
     });
     return;
   }
 
-  console.error('SYSTEM ERROR:', error); 
+  console.error('SYSTEM ERROR:', error);
   res.status(500).json({
     success: false,
     code: SystemErrorCode.INTERNAL_SERVER_ERROR,
     message: 'Something went wrong on the server',
+    error: {
+      code: SystemErrorCode.INTERNAL_SERVER_ERROR,
+      message: 'Something went wrong on the server',
+    },
   });
 };

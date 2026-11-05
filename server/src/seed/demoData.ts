@@ -11,6 +11,7 @@ import {
   IncidentStatus,
   IncidentTargetType,
   SpaceAllocationType,
+  DispatchOrderStatus,
   TripStatus
 } from '@e-mobile-hub/shared/domain/enum';
 import { User } from '../modules/users/user.model';
@@ -20,6 +21,7 @@ import { VehicleReservation, ParkingReservation, ChargingReservation, SmartCharg
 import { ParkingSpace } from '../modules/parking/parking.model';
 import { ChargingPoint } from '../modules/charging/charging.model';
 import { Incident } from '../modules/incidents/incident.model';
+import { DispatchOrder, DispatchOrderItem } from '../modules/dispatch/dispatch.model';
 import { Trip } from '../modules/bookings/trips/trip.model';
 
 export const demoUsers: User[] = [
@@ -206,6 +208,33 @@ export const demoTrips: Trip[] = [
   }
 ];
 
+export const demoDispatchOrders: DispatchOrder[] = [
+  {
+    id: 'dispatch-1',
+    code: 'DO-20261028-001',
+    fromHubId: 'hub-1',
+    toHubId: 'hub-3',
+    createdBy: 'user-system-operator-1',
+    assignedTo: 'user-maintenance-1',
+    status: DispatchOrderStatus.COMPLETED,
+    scheduledDeparture: new Date(Date.now() - 2 * 60 * 60 * 1000),
+    actualDeparture: new Date(Date.now() - 110 * 60 * 1000),
+    completedAt: new Date(Date.now() - 80 * 60 * 1000),
+    notes: 'Điều phối bổ sung xe giờ cao điểm sáng sang Ga Metro ĐHQG',
+    createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+    updatedAt: new Date(Date.now() - 80 * 60 * 1000),
+  },
+];
+
+export const demoDispatchOrderItems: DispatchOrderItem[] = [
+  {
+    id: 'dispatch-item-1',
+    dispatchOrderId: 'dispatch-1',
+    vehicleId: 'vehicle-10',
+    createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+  },
+];
+
 export const demoIncidents: Incident[] = [
   { id: 'incident-1', code: 'INC-001', title: 'Charging station fault', description: 'Fault', hubId: 'hub-2', reporterId: 'user-student-1', targetType: IncidentTargetType.CHARGING_POINT, status: IncidentStatus.REPORTED, severity: IncidentSeverity.MEDIUM, reportedAt: new Date(), createdAt: new Date(), updatedAt: new Date() },
 ];
@@ -226,6 +255,8 @@ export const mockSeed = {
   parkingSpaces: demoParking,
   chargingPoints: demoCharging,
   trips: demoTrips,
+  dispatchOrders: demoDispatchOrders,
+  dispatchOrderItems: demoDispatchOrderItems,
   incidents: demoIncidents,
   smartChargingPolicies: demoChargingPolicies,
 };

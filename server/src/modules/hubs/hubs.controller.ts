@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { HubsService, hubsService as defaultHubsService } from './hubs.service.js';
-import { SearchHubsRequestDto } from './hub.dto.js';
+import { GetHubResourcesQueryDto, SearchHubsRequestDto } from './hub.dto.js';
 
 export class HubsController {
   constructor(private readonly hubsService: HubsService = defaultHubsService) {}
@@ -33,6 +33,101 @@ export class HubsController {
       res.status(200).json({
         success: true,
         data: hub,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
+   * UI-12: GET /api/v1/hubs/:hubId/resources
+   */
+  getHubResources = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const hubId = req.params.hubId as string;
+      const filters: GetHubResourcesQueryDto = {
+        vehicleStatus: req.query.vehicleStatus as string | undefined,
+        parkingStatus: req.query.parkingStatus as string | undefined,
+        chargingStatus: req.query.chargingStatus as string | undefined,
+        search: req.query.search as string | undefined,
+      };
+
+      const result = await this.hubsService.getHubResources(hubId, req.user, filters);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
+   * UI-12: PATCH /api/v1/hubs/:hubId/resources/vehicles/:vehicleId
+   */
+  updateHubVehicle = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const hubId = req.params.hubId as string;
+      const vehicleId = req.params.vehicleId as string;
+      const updated = await this.hubsService.updateHubVehicle(
+        hubId,
+        vehicleId,
+        req.body ?? {},
+        req.user
+      );
+
+      res.status(200).json({
+        success: true,
+        status: 'success',
+        message: 'Cập nhật thông tin xe tại Hub thành công',
+        data: updated,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
+   * UI-12: PATCH /api/v1/hubs/:hubId/resources/parking-spaces/:spaceId
+   */
+  updateHubParkingSpace = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const hubId = req.params.hubId as string;
+      const spaceId = req.params.spaceId as string;
+      const updated = await this.hubsService.updateHubParkingSpace(
+        hubId,
+        spaceId,
+        req.body ?? {},
+        req.user
+      );
+
+      res.status(200).json({
+        success: true,
+        status: 'success',
+        message: 'Cập nhật ô đỗ xe tại Hub thành công',
+        data: updated,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
+   * UI-12: PATCH /api/v1/hubs/:hubId/resources/charging-points/:pointId
+   */
+  updateHubChargingPoint = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const hubId = req.params.hubId as string;
+      const pointId = req.params.pointId as string;
+      const updated = await this.hubsService.updateHubChargingPoint(
+        hubId,
+        pointId,
+        req.body ?? {},
+        req.user
+      );
+
+      res.status(200).json({
+        success: true,
+        status: 'success',
+        message: 'Cập nhật trụ sạc tại Hub thành công',
+        data: updated,
       });
     } catch (error) {
       next(error);
