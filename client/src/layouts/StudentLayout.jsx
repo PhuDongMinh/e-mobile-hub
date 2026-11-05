@@ -1,5 +1,7 @@
 import { Outlet } from 'react-router-dom';
+import GlobalStatusBar from '../components/student/GlobalStatusBar.jsx';
 import StudentBottomNav from '../components/student/StudentBottomNav.jsx';
+import SystemDialog from '../components/student/SystemDialog.jsx';
 
 export default function StudentLayout() {
   return (
@@ -8,8 +10,10 @@ export default function StudentLayout() {
         <div className="flex min-h-0 flex-1 flex-col">
           <Outlet />
         </div>
+        <GlobalStatusBar />
         <StudentBottomNav />
       </div>
+      <SystemDialog />
     </div>
   );
 }

@@ -6,7 +6,7 @@ const SESSION_KEY = 'emh.session';
 export const HOME_BY_ROLE = {
   STUDENT: '/student/search',
   SYSTEM_OPERATOR: '/system/network',
-  HUB_OPERATOR: '/hub/dispatch',
+  HUB_OPERATOR: '/hub/my-hub',
   MAINTENANCE_STAFF: '/maintenance/tasks',
 };
 
@@ -37,5 +37,13 @@ export function getSession() {
     return JSON.parse(localStorage.getItem(SESSION_KEY));
   } catch {
     return null;
+  }
+}
+
+export function logout() {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // ignore
   }
 }

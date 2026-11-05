@@ -1,0 +1,129 @@
+import { useMemo } from 'react';
+import { nowHM } from './localStore.js';
+import { useNetwork } from './networkService.js';
+import { act, patch, useSoStore } from './soStore.js';
+
+// Hub Operator workspace (HO-01, HO-02): HUB-03's view of the redistribution orders in the shared
+// operations store. Orders created on SO-04 for HUB-03 show up here; every answer here shows up there.
+export const HUB = { id: 'HUB-03', name: 'Dormitory Zone A', detail: 'Block A · ground floor', fleet: 36, parkingTotal: 56, portsTotal: 10 };
+export const MIN_BATTERY = 30;
+export const REJECT_REASONS = ['Service van unavailable', 'Not enough charged e-bikes', 'No staff on shift', 'Other'];
+const OPERATOR = 'Lê Văn Tài';
+
+const hm = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const addMin = (iso, min) => hm(new Date(new Date(iso).getTime() + min * 60000).toISOString());
+const shortName = (name = '') => name.replace(/ (Metro|Campus|Centre|Interchange|Market)$/, '').split(' &')[0];
+
+function toView(o, hubs) {
+  const out = o.fromId === HUB.id;
+  const peerId = out ? o.toId : o.fromId;
+  const peer = hubs[peerId];
+  const done = o.status === 'completed' || o.status === 'partial';
+  const short = o.qty - (o.moved ?? 0);
+  return {
+    ...o,
+    direction: out ? 'out' : 'in',
+    peer: peerId,
+    peerName: shortName(peer?.name ?? peerId),
+    peerFull: peer?.name ?? peerId,
+    requestedAt: hm(o.createdAt),
+    requestedBy: 'Trần Quốc Minh',
+    due: o.due ?? addMin(o.createdAt, 36),
+    distance: o.distance ?? '5.8 km',
+    travel: o.travel ?? '~18 min by service van',
+    delivered: o.moved,
+    vehicles: o.picked ? `${o.picked[0]} … ${o.picked[o.picked.length - 1]}` : '',
+    summary: done && `${o.moved} of ${o.qty} ${out ? 'delivered' : 'checked in'} at ${o.deliveredAt}${short ? ` · ${short} failed on the way` : ''}`,
+    took: done && `${Math.round((new Date(o.updatedAt) - new Date(o.createdAt)) / 60000)} min from request to ${out ? 'delivery' : 'arrival'}`,
+    log: o.history.map((h) => ({ at: hm(h.at), text: h.text, who: h.who ?? 'System' })),
+  };
+}
+
+const NOTE = {
+  awaiting: (o) => [`New order ${o.code}`, `Send ${o.qty} e-bikes to ${o.peer} ${o.peerFull} · by ${o.due}`],
+  accepted: (o) => [`${o.code} accepted`, `Pick ${o.qty} e-bikes and dispatch`],
+  transit: (o) => (o.direction === 'out' ? [`${o.code} left ${HUB.id}`, `${o.qty} e-bikes to ${o.peer} ${o.peerName} · ETA ${o.eta}`] : [`${o.code} on its way`, `${o.qty} e-bikes from ${o.peer} ${o.peerName}`]),
+  completed: (o) => [`${o.code} closed`, o.summary],
+  partial: (o) => [`${o.code} closed as partial`, o.summary],
+  rejected: (o) => [`${o.code} rejected`, o.rejectReason ?? ''],
+  cancelled: (o) => [`${o.code} cancelled`, 'Cancelled by the System Operator'],
+  closed: (o) => [`${o.code} closed`, 'Closed by the System Operator'],
+};
+
+/** HUB-03 stock + its orders + notifications derived from them. */
+export function useHo(select = (s) => s) {
+  const store = useSoStore();
+  const network = useNetwork();
+  const view = useMemo(() => {
+    const hubs = Object.fromEntries((network?.hubs ?? []).map((h) => [h.id, h]));
+    const orders = store.orders.filter((o) => o.fromId === HUB.id || o.toId === HUB.id).map((o) => toView(o, hubs));
+    const notifications = [...orders]
+      .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+      .map((o) => {
+        const [title, body] = (NOTE[o.status] ?? NOTE.closed)(o);
+        return { id: `${o.code}:${o.status}`, order: o.code, title, body, at: hm(o.updatedAt), unread: !store.ho.seen.includes(`${o.code}:${o.status}`) };
+      });
+    return { ...store.ho, orders, notifications };
+  }, [store, network]);
+  return select(view);
+}
+
+function hoAct(code, action, change) {
+  act({ module: 'Redistribution', action, target: code, detail: `${HUB.id} Hub Operator`, actor: OPERATOR, role: `Hub Operator · ${HUB.id}` }, (s) => {
+    const o = s.orders.find((x) => x.code === code);
+    o.updatedAt = new Date().toISOString();
+    change(o, s);
+  });
+}
+const log = (o, text) => o.history.push({ at: new Date().toISOString(), text, who: 'You' });
+
+export function acceptOrder(code) {
+  hoAct(code, 'Order accepted by hub', (o) => {
+    o.status = 'accepted';
+    o.acceptedAt = nowHM();
+    log(o, `Accepted by ${OPERATOR}`);
+  });
+}
+
+export function rejectOrder(code, reason, detail) {
+  hoAct(code, 'Order rejected by hub', (o) => {
+    o.status = 'rejected';
+    o.rejectedAt = nowHM();
+    o.rejectReason = reason;
+    o.rejectDetail = detail;
+    log(o, `Rejected by hub operator — ${reason}${detail ? ` (${detail})` : ''}`);
+  });
+}
+
+export function dispatchOrder(code, ids) {
+  hoAct(code, 'Order dispatched', (o, s) => {
+    o.status = 'transit';
+    o.dispatchedAt = nowHM();
+    o.picked = ids;
+    o.van = 'Van 59-X1 234.56 · Nguyễn Văn Bình';
+    o.eta = addMin(new Date().toISOString(), 18);
+    s.ho.available -= ids.length;
+    s.ho.vehicles = s.ho.vehicles.filter((v) => !ids.includes(v.id));
+    log(o, `${ids.length} e-bikes dispatched · van 59-X1`);
+  });
+}
+
+/** Confirms delivery; fewer than ordered closes the order as partial and brings the missing e-bikes back for repair. */
+export function confirmDelivery(code, delivered, reason, note) {
+  hoAct(code, 'Delivery confirmed', (o, s) => {
+    const short = o.qty - delivered;
+    o.status = short ? 'partial' : 'completed';
+    o.moved = delivered;
+    o.deliveredAt = nowHM();
+    o.shortReason = reason;
+    o.shortNote = note;
+    s.ho.repair += short;
+    log(o, short ? `Only ${delivered} of ${o.qty} arrived — ${reason}${note ? `: ${note}` : ''}` : `All ${o.qty} vehicles arrived`);
+  });
+}
+
+export function markAllRead(notifications) {
+  patch((s) => {
+    s.ho.seen = [...new Set([...s.ho.seen, ...notifications.map((n) => n.id)])];
+  });
+}

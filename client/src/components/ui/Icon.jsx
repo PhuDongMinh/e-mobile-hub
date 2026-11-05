@@ -15,7 +15,6 @@ const ICONS = { activity, bike, charger, explore, filter, help, location, parkin
 
 // The SVGs are drawn in black; masking them lets the icon take the parent's text color (e.g. active nav item).
 export default function Icon({ name, size = 24, className = '', label }) {
-  // Quoted: Vite inlines small SVGs as data URIs that contain single quotes, which an unquoted url() rejects.
   const mask = `url("${ICONS[name]}") center / contain no-repeat`;
 
   return (
