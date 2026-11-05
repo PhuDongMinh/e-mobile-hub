@@ -10,7 +10,8 @@ import {
   IncidentSeverity,
   IncidentStatus,
   IncidentTargetType,
-  SpaceAllocationType
+  SpaceAllocationType,
+  TripStatus
 } from '@e-mobile-hub/shared/domain/enum';
 import { User } from '../modules/users/user.model';
 import { Hub } from '../modules/hubs/hub.model';
@@ -19,6 +20,7 @@ import { VehicleReservation, ParkingReservation, ChargingReservation, SmartCharg
 import { ParkingSpace } from '../modules/parking/parking.model';
 import { ChargingPoint } from '../modules/charging/charging.model';
 import { Incident } from '../modules/incidents/incident.model';
+import { Trip } from '../modules/bookings/trips/trip.model';
 
 export const demoUsers: User[] = [
   { id: 'user-student-1', fullName: 'Student Demo', role: Role.STUDENT, email: 'student@hcmut.edu.vn', passwordHash: '$2b$10$KkD7n5EfnmTC/1udUn6xwONRuK9OPAfQzJ0tX6/y90xPo0q7E72ku', status: UserStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
@@ -41,7 +43,7 @@ export const demoVehicleTypes: VehicleType[] = [
 
 export const demoVehicles: Vehicle[] = [
   { id: 'vehicle-1', vehicleTypeId: 'type-1', code: 'EB-2041', status: VehicleStatus.AVAILABLE, currentHubId: 'hub-1', currentParkingSpaceId: 'parking-1', currentBatterySoc: 92, totalDistanceKm: 120, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'vehicle-2', vehicleTypeId: 'type-2', code: 'EM-1022', status: VehicleStatus.RESERVED, currentHubId: 'hub-1', currentParkingSpaceId: 'parking-2', currentBatterySoc: 77, totalDistanceKm: 340, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'vehicle-2', vehicleTypeId: 'type-2', code: 'EM-1022', status: VehicleStatus.IN_USE, currentHubId: 'hub-1', currentParkingSpaceId: 'parking-2', currentBatterySoc: 77, totalDistanceKm: 340, createdAt: new Date(), updatedAt: new Date() },
   { id: 'vehicle-3', vehicleTypeId: 'type-3', code: 'ES-1138', status: VehicleStatus.CHARGING, currentHubId: 'hub-2', currentParkingSpaceId: 'parking-6', currentBatterySoc: 41, totalDistanceKm: 50, createdAt: new Date(), updatedAt: new Date() },
   { id: 'vehicle-4', vehicleTypeId: 'type-1', code: 'EB-3019', status: VehicleStatus.MAINTENANCE, currentHubId: 'hub-3', currentParkingSpaceId: 'parking-9', currentBatterySoc: 58, totalDistanceKm: 210, createdAt: new Date(), updatedAt: new Date() },
   { id: 'vehicle-5', vehicleTypeId: 'type-1', code: 'EB-2045', status: VehicleStatus.AVAILABLE, currentHubId: 'hub-1', currentParkingSpaceId: null, currentBatterySoc: 68, totalDistanceKm: 85, createdAt: new Date(), updatedAt: new Date() },
@@ -53,7 +55,42 @@ export const demoVehicles: Vehicle[] = [
 ];
 
 export const demoVehicleReservations: VehicleReservation[] = [
-  { id: 'reservation-1', userId: 'user-student-1', vehicleId: 'vehicle-2', pickupHubId: 'hub-1', destinationHubId: 'hub-2', status: ReservationStatus.CHECKED_IN, startTime: new Date(), endTime: new Date(), createdAt: new Date(), updatedAt: new Date() },
+  {
+    id: 'reservation-1',
+    userId: 'user-student-1',
+    vehicleId: 'vehicle-2',
+    pickupHubId: 'hub-1',
+    destinationHubId: 'hub-2',
+    status: ReservationStatus.CHECKED_IN,
+    startTime: new Date(Date.now() - 20 * 60000),
+    endTime: new Date(Date.now() + 60 * 60000),
+    createdAt: new Date(Date.now() - 25 * 60000),
+    updatedAt: new Date(Date.now() - 20 * 60000)
+  },
+  {
+    id: 'reservation-hold-1',
+    userId: 'user-student-1',
+    vehicleId: 'vehicle-1',
+    pickupHubId: 'hub-1',
+    destinationHubId: 'hub-2',
+    status: ReservationStatus.CONFIRMED,
+    startTime: new Date(),
+    endTime: new Date(Date.now() + 15 * 60000), // Active hold
+    createdAt: new Date(),
+    updatedAt: new Date()
+  },
+  {
+    id: 'reservation-comp-1',
+    userId: 'user-student-1',
+    vehicleId: 'vehicle-5',
+    pickupHubId: 'hub-1',
+    destinationHubId: 'hub-2',
+    status: ReservationStatus.COMPLETED,
+    startTime: new Date(Date.now() - 180 * 60000),
+    endTime: new Date(Date.now() - 150 * 60000),
+    createdAt: new Date(Date.now() - 190 * 60000),
+    updatedAt: new Date(Date.now() - 150 * 60000)
+  }
 ];
 
 export const demoParking: ParkingSpace[] = [
@@ -80,8 +117,94 @@ export const demoCharging: ChargingPoint[] = [
   { id: 'charging-5', hubId: 'hub-3', code: 'CP-C01', model: 'AC Standard 11kW', maxPowerKw: 11, status: ChargingPointStatus.OPERATIONAL, createdAt: new Date(), updatedAt: new Date() },
 ];
 
-export const demoParkingReservations: ParkingReservation[] = [];
-export const demoChargingReservations: ChargingReservation[] = [];
+export const demoParkingReservations: ParkingReservation[] = [
+  {
+    id: 'RES-P001',
+    userId: 'user-student-1',
+    hubId: 'hub-1',
+    parkingSpaceId: 'parking-1',
+    vehicleCategory: VehicleCategory.E_BIKE,
+    status: ReservationStatus.CONFIRMED,
+    startTime: new Date(Date.now() + 30 * 60000),
+    endTime: new Date(Date.now() + 150 * 60000),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  },
+  {
+    id: 'RES-P002',
+    userId: 'user-student-1',
+    hubId: 'hub-2',
+    parkingSpaceId: 'parking-7',
+    vehicleCategory: VehicleCategory.E_MOTORCYCLE,
+    status: ReservationStatus.CONFIRMED,
+    startTime: new Date(Date.now() + 24 * 3600000),
+    endTime: new Date(Date.now() + 26 * 3600000),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }
+];
+
+export const demoChargingReservations: ChargingReservation[] = [
+  {
+    id: 'CR-001',
+    userId: 'user-student-1',
+    hubId: 'hub-1',
+    connectorId: 'charging-1',
+    allocatedPowerKw: 7,
+    status: ReservationStatus.PENDING,
+    startTime: new Date(Date.now() + 60 * 60000),
+    endTime: new Date(Date.now() + 120 * 60000),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  },
+  {
+    id: 'CR-002',
+    userId: 'user-student-1',
+    hubId: 'hub-2',
+    connectorId: 'charging-3',
+    allocatedPowerKw: 22,
+    status: ReservationStatus.CONFIRMED,
+    startTime: new Date(Date.now() + 180 * 60000),
+    endTime: new Date(Date.now() + 240 * 60000),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }
+];
+
+export const demoTrips: Trip[] = [
+  {
+    id: 'TRIP-998877',
+    userId: 'user-student-1',
+    vehicleId: 'vehicle-2',
+    reservationId: 'reservation-1',
+    startHubId: 'hub-1',
+    startParkingSpaceId: 'parking-2',
+    startTime: new Date(Date.now() - 18 * 60000),
+    startBatterySoc: 77,
+    distanceKm: 2.1,
+    status: TripStatus.ONGOING,
+    createdAt: new Date(Date.now() - 18 * 60000),
+    updatedAt: new Date(Date.now() - 18 * 60000),
+  },
+  {
+    id: 'TRIP-887766',
+    userId: 'user-student-1',
+    vehicleId: 'vehicle-5',
+    reservationId: 'reservation-comp-1',
+    startHubId: 'hub-1',
+    endHubId: 'hub-2',
+    startParkingSpaceId: 'parking-1',
+    endParkingSpaceId: 'parking-6',
+    startTime: new Date(Date.now() - 3 * 3600000),
+    endTime: new Date(Date.now() - 2.5 * 3600000),
+    startBatterySoc: 90,
+    endBatterySoc: 73,
+    distanceKm: 3.8,
+    status: TripStatus.COMPLETED,
+    createdAt: new Date(Date.now() - 3 * 3600000),
+    updatedAt: new Date(Date.now() - 2.5 * 3600000),
+  }
+];
 
 export const demoIncidents: Incident[] = [
   { id: 'incident-1', code: 'INC-001', title: 'Charging station fault', description: 'Fault', hubId: 'hub-2', reporterId: 'user-student-1', targetType: IncidentTargetType.CHARGING_POINT, status: IncidentStatus.REPORTED, severity: IncidentSeverity.MEDIUM, reportedAt: new Date(), createdAt: new Date(), updatedAt: new Date() },
@@ -102,6 +225,7 @@ export const mockSeed = {
   chargingReservations: demoChargingReservations,
   parkingSpaces: demoParking,
   chargingPoints: demoCharging,
+  trips: demoTrips,
   incidents: demoIncidents,
   smartChargingPolicies: demoChargingPolicies,
 };

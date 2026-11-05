@@ -1,0 +1,83 @@
+export interface ActiveTripResponseDto {
+  tripId: string;
+  vehicle: {
+    id: string;
+    code: string;
+    type: string;
+    label: string;
+    currentBatteryPct: number;
+  };
+  startLocation: string;
+  pickupHub: {
+    id: string;
+    name: string;
+    latitude?: number;
+    longitude?: number;
+  };
+  destinationHub?: {
+    id: string;
+    name: string;
+    latitude?: number;
+    longitude?: number;
+  } | null;
+  startTime: string;
+  startedAt: number;
+  elapsedTimeMinutes: number;
+  currentBattery: number;
+  status: string;
+}
+
+export interface ReturnChecksResponseDto {
+  isWithinReturnZone: boolean;
+  returnHubId: string;
+  returnHubName: string;
+  isParkingSpaceAvailable: boolean;
+  assignedParkingSlot: string | null;
+  assignedParkingSpaceId: string | null;
+  isVehicleLocked: boolean;
+  isReadyToReturn: boolean;
+  hubs?: Array<{ id: string; name: string }>;
+}
+
+export interface ConfirmReturnRequestDto {
+  returnHubId: string;
+  parkingSlot?: string;
+  parkingSpaceId?: string;
+}
+
+export interface TripSummaryResponseDto {
+  tripId: string;
+  status: string;
+  route: {
+    pickUpHub: string;
+    returnHub: string;
+    startTime: string;
+    endTime: string;
+  };
+  summary: {
+    durationMinutes: number;
+    distanceKm: number;
+    batteryUsedPct: number;
+    vehicleId: string;
+  };
+  pickupHub: {
+    id: string;
+    name: string;
+  };
+  returnHub: {
+    id: string;
+    name: string;
+  };
+  vehicle: {
+    id: string;
+    code: string;
+    label: string;
+  };
+  slot?: string | null;
+  durationMinutes: number;
+  distanceKm: number;
+  batteryUsed: number;
+  startedAt: number;
+  endedAt: number;
+}
+

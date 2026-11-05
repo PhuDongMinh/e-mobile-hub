@@ -2,6 +2,8 @@ import { TripStatus } from '@e-mobile-hub/shared/domain/enum';
 
 export interface Trip {
   id: string;
+  userId?: string; // Links trip directly to student user
+  vehicleId?: string; // Specific vehicle ID
   reservationId: string; // Unique, 1-to-1 with vehicle_reservations
   startHubId: string;
   startParkingSpaceId: string;

@@ -8,6 +8,7 @@ import { configureSocket } from './realtime/socket.js';
 import { eventBus } from './core/events/EventBus.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import reservationRoutes from './modules/bookings/reservations/reservations.routes.js';
+import tripsRoutes from './modules/bookings/trips/trips.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import userRoutes from './modules/users/user.routes.js';
 import hubsRoutes from './modules/hubs/hubs.routes.js';
@@ -32,7 +33,7 @@ export function createApp() {
       swaggerOptions: {
         defaultModelsExpandDepth: -1,
         tagsSorter: 'alpha',
-        operationsSorter: 'alpha', // Ẩn phần Schemas ở cuối trang
+        operationsSorter: 'alpha',
       },
     })
   );
@@ -57,22 +58,20 @@ export function createApp() {
   v1Router.use('/admins', adminRoutes);
   v1Router.use('/auth', authRoutes);
   v1Router.use('/users', userRoutes);
+  v1Router.use('/reservations', reservationRoutes);
   v1Router.use('/bookings/reservations', reservationRoutes);
+<<<<<<< HEAD
   v1Router.use('/hubs', dashboardRoutes);
+=======
+  v1Router.use('/trips', tripsRoutes);
+  v1Router.use('/bookings/trips', tripsRoutes);
+>>>>>>> origin/feature/ui05-07-be
   v1Router.use('/hubs', hubsRoutes);
   v1Router.use('/search-hubs', hubsRoutes);
   v1Router.use('/charging', chargingRoutes);
 
   v1Router.get('/vehicles', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.vehicles ?? [] });
-  });
-
-  v1Router.get('/reservations', (_req, res) => {
-    res.json({ success: true, data: globalThis.__EMH_STATE__.vehicleReservations ?? [] });
-  });
-
-  v1Router.get('/trips', (_req, res) => {
-    res.json({ success: true, data: globalThis.__EMH_STATE__.trips ?? [] });
   });
 
   v1Router.get('/parking', (_req, res) => {
@@ -111,7 +110,7 @@ export function createApp() {
       origin: '*',
     },
   });
-  
+
   globalThis.__EMH_STATE__ = initializeState();
   globalThis.__EMH_EVENT_BUS__ = eventBus;
 
