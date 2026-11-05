@@ -52,7 +52,7 @@ export const state: AppState = {
   vehicleReservations: [...mockSeed.vehicleReservations],
   parkingReservations: [...(mockSeed.parkingReservations || [])],
   chargingReservations: [...(mockSeed.chargingReservations || [])],
-  smartChargingPolicies: [],
+  smartChargingPolicies: [...mockSeed.smartChargingPolicies],
   trips: [],
   parkingSessions: [],
   chargingSessions: [],

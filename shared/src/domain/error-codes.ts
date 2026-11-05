@@ -36,9 +36,15 @@ export enum HubErrorCode {
   RESOURCE_SERVICE_UNAVAILABLE = 'RESOURCE_SERVICE_UNAVAILABLE'
 }
 
+export enum ChargingErrorCode {
+  POLICY_NOT_FOUND = 'POLICY_NOT_FOUND',
+  INVALID_POLICY_DATA = 'INVALID_POLICY_DATA'
+}
+
 export type ErrorCode =
   | SystemErrorCode
   | UserErrorCode
   | AuthErrorCode
   | AdminErrorCode
-  | HubErrorCode;
+  | HubErrorCode
+  | ChargingErrorCode;

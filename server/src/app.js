@@ -11,6 +11,8 @@ import reservationRoutes from './modules/bookings/reservations/reservations.rout
 import adminRoutes from './modules/admin/admin.routes.js';
 import userRoutes from './modules/users/user.routes.js';
 import hubsRoutes from './modules/hubs/hubs.routes.js';
+import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
+import chargingRoutes from './modules/charging/charging.routes.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -56,8 +58,10 @@ export function createApp() {
   v1Router.use('/auth', authRoutes);
   v1Router.use('/users', userRoutes);
   v1Router.use('/bookings/reservations', reservationRoutes);
+  v1Router.use('/hubs', dashboardRoutes);
   v1Router.use('/hubs', hubsRoutes);
   v1Router.use('/search-hubs', hubsRoutes);
+  v1Router.use('/charging', chargingRoutes);
 
   v1Router.get('/vehicles', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.vehicles ?? [] });
