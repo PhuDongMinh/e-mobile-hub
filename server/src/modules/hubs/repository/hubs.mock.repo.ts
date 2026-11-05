@@ -139,3 +139,5 @@ export class HubMockRepository implements IHubRepository {
 }
 
 export const hubMockRepository = new HubMockRepository();
+export { HubMockRepository as HubsMockRepository, hubMockRepository as hubsMockRepo };
+export default hubMockRepository;
