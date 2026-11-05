@@ -13,11 +13,15 @@ import adminRoutes from './modules/admin/admin.routes.js';
 import userRoutes from './modules/users/user.routes.js';
 import hubsRoutes from './modules/hubs/hubs.routes.js';
 <<<<<<< HEAD
+<<<<<<< HEAD
 import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
 import chargingRoutes from './modules/charging/charging.routes.js';
 =======
 import dispatchRoutes from './modules/dispatch/dispatch.routes.js';
 >>>>>>> origin/feature/ui12-ui13-be
+=======
+import maintenanceRoutes from './modules/maintenance/maintenance.routes.js';
+>>>>>>> origin/feature/ui17-be
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -71,6 +75,7 @@ export function createApp() {
   v1Router.use('/bookings/trips', tripsRoutes);
 >>>>>>> origin/feature/ui05-07-be
   v1Router.use('/hubs', hubsRoutes);
+  v1Router.use('/maintenance', maintenanceRoutes);
   v1Router.use('/search-hubs', hubsRoutes);
 <<<<<<< HEAD
   v1Router.use('/charging', chargingRoutes);
@@ -95,8 +100,13 @@ export function createApp() {
     res.json({ success: true, data: globalThis.__EMH_STATE__.incidents ?? [] });
   });
 
+<<<<<<< HEAD
   v1Router.get('/maintenance', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.maintenance ?? [] });
+=======
+  v1Router.get('/dispatch', (_req, res) => {
+    res.json({ success: true, data: [] });
+>>>>>>> origin/feature/ui17-be
   });
 
   v1Router.get('/dashboard', (_req, res) => {

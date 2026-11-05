@@ -77,6 +77,9 @@ export enum DispatchErrorCode {
   INVALID_DISPATCH_STATUS_TRANSITION = 'INVALID_DISPATCH_STATUS_TRANSITION',
   ASSIGNEE_NOT_FOUND = 'ASSIGNEE_NOT_FOUND'
 }
+export enum MaintenanceErrorCode {
+  INVALID_TASK_FILTER = 'INVALID_TASK_FILTER'
+}
 
 export type ErrorCode =
   | SystemErrorCode

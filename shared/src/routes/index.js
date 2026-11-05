@@ -55,6 +55,7 @@ export const API_V1_ROUTES = {
   DISPATCH: `${BASE_V1}/dispatch`,
   DISPATCH_ORDERS: `${BASE_V1}/dispatch-orders`,
   MAINTENANCE: `${BASE_V1}/maintenance`,
+  MAINTENANCE_TASKS: `${BASE_V1}/maintenance/tasks`,
   DASHBOARD: `${BASE_V1}/dashboard`,
 };
 

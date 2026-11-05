@@ -132,3 +132,18 @@ export enum SimulationScenarioStatus {
   COMPLETED = 'COMPLETED',
   FAILED = 'FAILED'
 }
+
+export enum MaintenanceTaskStatus {
+  ASSIGNED = 'ASSIGNED',
+  ACCEPTED = 'ACCEPTED',
+  IN_PROGRESS = 'IN_PROGRESS',
+  BLOCKED = 'BLOCKED',
+  COMPLETED = 'COMPLETED'
+}
+
+export enum MaintenanceBlockReason {
+  MISSING_PARTS = 'MISSING_PARTS',
+  NO_ACCESS = 'NO_ACCESS',
+  SAFETY_RISK = 'SAFETY_RISK',
+  OTHER = 'OTHER'
+}

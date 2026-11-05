@@ -9,8 +9,10 @@ import { Trip } from '../../modules/bookings/trips/trip.model.js';
 import { Incident } from '../../modules/incidents/incident.model.js';
 import { DispatchOrder, DispatchOrderItem } from '../../modules/dispatch/dispatch.model.js';
 import { SimulationScenario } from '../../modules/simulation/simulation.model.js';
+import { MaintenanceTask, MaintenanceTeam } from '../../modules/maintenance/maintenance.model.js';
 import { VehicleTelemetryLog, HubStateLog } from '../../realtime/model.js';
 import { mockSeed } from '../../seed/demoData.js';
+import { maintenanceIncidents, maintenanceTasks, maintenanceTeams } from '../../seed/maintenance.seed.js';
 
 export interface AppState {
   users: User[];
@@ -29,6 +31,8 @@ export interface AppState {
   dispatchOrders: DispatchOrder[];
   dispatchOrderItems: DispatchOrderItem[];
   incidents: Incident[];
+  maintenanceTasks: MaintenanceTask[];
+  maintenanceTeams: MaintenanceTeam[];
   simulationScenarios: SimulationScenario[];
   vehicleTelemetryLogs: VehicleTelemetryLog[];
   hubStateLogs: HubStateLog[];
@@ -58,6 +62,9 @@ export const state: AppState = {
   dispatchOrders: [...(mockSeed.dispatchOrders || [])],
   dispatchOrderItems: [...(mockSeed.dispatchOrderItems || [])],
   incidents: [...mockSeed.incidents],
+
+  maintenanceTasks: [...maintenanceTasks],
+  maintenanceTeams: [...maintenanceTeams],
   simulationScenarios: [],
   vehicleTelemetryLogs: [],
   hubStateLogs: [],
