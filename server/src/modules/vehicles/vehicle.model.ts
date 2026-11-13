@@ -1,4 +1,4 @@
-import { VehicleCategory, ConnectorType, VehicleStatus } from '@e-mobile-hub/shared/domain/enum';
+import { VehicleCategory, /* ConnectorType, */ VehicleStatus } from '@e-mobile-hub/shared/domain/enum';
 
 export interface VehicleType {
   id: string;
@@ -6,7 +6,8 @@ export interface VehicleType {
   category: VehicleCategory; // default: 'E_BIKE'
   batteryCapacityKwh: number; // Nominal battery capacity (kWh)
   maxRangeKm: number; // Maximum travel range (km)
-  compatibleConnectorType: ConnectorType; // default: 'AC_STANDARD_PLUG' (Matches connector_type of charging_connectors)
+  // [DEPRECATED / REMOVED FROM ENUM]: ConnectorType merged/removed in shared/src/domain/enum.ts
+  // compatibleConnectorType: ConnectorType; // default: 'AC_STANDARD_PLUG' (Matches connector_type of charging_connectors)
   maxChargingPowerKw: number; // Maximum charging power intake (kW)
   createdAt: Date;
   updatedAt: Date;

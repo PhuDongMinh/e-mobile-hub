@@ -1,4 +1,4 @@
-import { ChargingPointStatus, ConnectorType, ConnectorStatus } from '@e-mobile-hub/shared/domain/enum';
+import { ChargingPointStatus /*, ConnectorType, ConnectorStatus */ } from '@e-mobile-hub/shared/domain/enum';
 
 export interface ChargingPoint {
   id: string;
@@ -11,14 +11,15 @@ export interface ChargingPoint {
   updatedAt: Date;
 }
 
-export interface ChargingConnector {
-  id: string;
-  chargingPointId: string;
-  parkingSpaceId?: string | null;
-  connectorNumber: number;
-  connectorType: ConnectorType; // default: 'AC_STANDARD_PLUG'
-  maxOutputPowerKw: number;
-  status: ConnectorStatus; // default: 'AVAILABLE'
-  createdAt: Date;
-  updatedAt: Date;
-}
+// [DEPRECATED / REMOVED]: ConnectorType & ConnectorStatus were merged/removed in shared/src/domain/enum.ts
+// export interface ChargingConnector {
+//   id: string;
+//   chargingPointId: string;
+//   parkingSpaceId?: string | null;
+//   connectorNumber: number;
+//   connectorType: ConnectorType; // default: 'AC_STANDARD_PLUG'
+//   maxOutputPowerKw: number;
+//   status: ConnectorStatus; // default: 'AVAILABLE'
+//   createdAt: Date;
+//   updatedAt: Date;
+// }

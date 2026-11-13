@@ -6,8 +6,6 @@ import {
   HubStatus,
   VehicleCategory,
   VehicleStatus,
-  ConnectorType,
-  ConnectorStatus,
   SpaceAllocationType,
   ParkingSpaceStatus,
   ChargingPointStatus,
@@ -18,6 +16,7 @@ import {
   IncidentSeverity,
   IncidentStatus,
   MaintenanceTaskStatus,
+  MaintenanceBlockReason,
 } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
@@ -111,7 +110,6 @@ export const VEHICLE_TYPES: Prisma.VehicleTypeCreateInput[] = [
     category: VehicleCategory.E_BIKE,
     batteryCapacityKwh: 0.5,
     maxRangeKm: 50.0,
-    compatibleConnectorType: ConnectorType.AC_STANDARD_PLUG,
     maxChargingPowerKw: 0.5,
     createdAt: BASELINE_TIME,
     updatedAt: BASELINE_TIME,
@@ -122,7 +120,6 @@ export const VEHICLE_TYPES: Prisma.VehicleTypeCreateInput[] = [
     category: VehicleCategory.E_MOTORCYCLE,
     batteryCapacityKwh: 3.9,
     maxRangeKm: 120.0,
-    compatibleConnectorType: ConnectorType.TYPE_2,
     maxChargingPowerKw: 3.5,
     createdAt: BASELINE_TIME,
     updatedAt: BASELINE_TIME,
@@ -133,7 +130,6 @@ export const VEHICLE_TYPES: Prisma.VehicleTypeCreateInput[] = [
     category: VehicleCategory.E_MOPED,
     batteryCapacityKwh: 2.0,
     maxRangeKm: 80.0,
-    compatibleConnectorType: ConnectorType.AC_STANDARD_PLUG,
     maxChargingPowerKw: 1.5,
     createdAt: BASELINE_TIME,
     updatedAt: BASELINE_TIME,
@@ -214,19 +210,6 @@ export const CHARGING_POINTS: Array<Prisma.ChargingPointUncheckedCreateInput> = 
   { id: 'charging-3', hubId: 'hub-2', code: 'CP-B01', model: 'DC Fast Charger 22kW', maxPowerKw: 22.0, status: ChargingPointStatus.OPERATIONAL, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
   { id: 'charging-4', hubId: 'hub-2', code: 'CP-B02', model: 'DC Fast Charger 22kW', maxPowerKw: 22.0, status: ChargingPointStatus.MAINTENANCE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
   { id: 'charging-5', hubId: 'hub-3', code: 'CP-C01', model: 'AC Standard 11kW', maxPowerKw: 11.0, status: ChargingPointStatus.OPERATIONAL, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
-];
-
-export const CHARGING_CONNECTORS: Array<Prisma.ChargingConnectorUncheckedCreateInput> = [
-  { id: 'charging-1', chargingPointId: 'charging-1', parkingSpaceId: null, connectorNumber: 1, connectorType: ConnectorType.AC_STANDARD_PLUG, maxOutputPowerKw: 7.0, status: ConnectorStatus.AVAILABLE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
-  { id: 'charging-1-conn-2', chargingPointId: 'charging-1', parkingSpaceId: null, connectorNumber: 2, connectorType: ConnectorType.AC_STANDARD_PLUG, maxOutputPowerKw: 7.0, status: ConnectorStatus.AVAILABLE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
-  { id: 'charging-2', chargingPointId: 'charging-2', parkingSpaceId: null, connectorNumber: 1, connectorType: ConnectorType.AC_STANDARD_PLUG, maxOutputPowerKw: 7.0, status: ConnectorStatus.AVAILABLE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
-  { id: 'charging-2-conn-2', chargingPointId: 'charging-2', parkingSpaceId: null, connectorNumber: 2, connectorType: ConnectorType.AC_STANDARD_PLUG, maxOutputPowerKw: 7.0, status: ConnectorStatus.AVAILABLE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
-  { id: 'charging-3', chargingPointId: 'charging-3', parkingSpaceId: null, connectorNumber: 1, connectorType: ConnectorType.DC_FAST, maxOutputPowerKw: 22.0, status: ConnectorStatus.AVAILABLE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
-  { id: 'charging-3-conn-2', chargingPointId: 'charging-3', parkingSpaceId: null, connectorNumber: 2, connectorType: ConnectorType.DC_FAST, maxOutputPowerKw: 22.0, status: ConnectorStatus.AVAILABLE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
-  { id: 'charging-4', chargingPointId: 'charging-4', parkingSpaceId: null, connectorNumber: 1, connectorType: ConnectorType.DC_FAST, maxOutputPowerKw: 22.0, status: ConnectorStatus.AVAILABLE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
-  { id: 'charging-4-conn-2', chargingPointId: 'charging-4', parkingSpaceId: null, connectorNumber: 2, connectorType: ConnectorType.DC_FAST, maxOutputPowerKw: 22.0, status: ConnectorStatus.AVAILABLE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
-  { id: 'charging-5', chargingPointId: 'charging-5', parkingSpaceId: null, connectorNumber: 1, connectorType: ConnectorType.AC_STANDARD_PLUG, maxOutputPowerKw: 11.0, status: ConnectorStatus.AVAILABLE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
-  { id: 'charging-5-conn-2', chargingPointId: 'charging-5', parkingSpaceId: null, connectorNumber: 2, connectorType: ConnectorType.AC_STANDARD_PLUG, maxOutputPowerKw: 11.0, status: ConnectorStatus.AVAILABLE, createdAt: BASELINE_TIME, updatedAt: BASELINE_TIME },
 ];
 
 export const VEHICLES: Array<Prisma.VehicleUncheckedCreateInput> = [
@@ -349,7 +332,7 @@ export const CHARGING_RESERVATIONS: Array<Prisma.ChargingReservationUncheckedCre
     userId: 'user-student-1',
     vehicleId: null,
     hubId: 'hub-1',
-    connectorId: 'charging-1',
+    chargingPointId: 'charging-1',
     appliedPolicyId: null,
     allocatedPowerKw: 7.0,
     status: ReservationStatus.PENDING,
@@ -363,7 +346,7 @@ export const CHARGING_RESERVATIONS: Array<Prisma.ChargingReservationUncheckedCre
     userId: 'user-student-1',
     vehicleId: null,
     hubId: 'hub-2',
-    connectorId: 'charging-3',
+    chargingPointId: 'charging-3',
     appliedPolicyId: null,
     allocatedPowerKw: 22.0,
     status: ReservationStatus.CONFIRMED,
@@ -450,7 +433,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.CHARGING_POINT,
     vehicleId: null,
     chargingPointId: 'charging-3',
-    connectorId: null,
     parkingSpaceId: null,
     title: 'Charging station fault',
     description: 'Fault detected at CP-B01',
@@ -474,7 +456,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.CHARGING_POINT,
     vehicleId: null,
     chargingPointId: 'charging-1',
-    connectorId: null,
     parkingSpaceId: null,
     title: 'Inspect charger CP-01',
     description: 'Charging cable is damaged — the charger does not detect the e-bike.',
@@ -498,7 +479,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.CHARGING_POINT,
     vehicleId: null,
     chargingPointId: 'charging-2',
-    connectorId: null,
     parkingSpaceId: null,
     title: 'Replace charging cable CP-02',
     description: 'Cable insulation is cracked near the connector.',
@@ -522,7 +502,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.PARKING_SPACE,
     vehicleId: null,
     chargingPointId: null,
-    connectorId: null,
     parkingSpaceId: 'parking-6',
     title: 'Reset parking barrier at entrance',
     description: 'Entrance barrier stays down after a valid scan.',
@@ -546,7 +525,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.CHARGING_POINT,
     vehicleId: null,
     chargingPointId: 'charging-3',
-    connectorId: null,
     parkingSpaceId: null,
     title: 'Charger CP-B01 overheating',
     description: 'Charger housing is hot to the touch after 10 minutes of use.',
@@ -570,7 +548,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.VEHICLE,
     vehicleId: 'vehicle-3',
     chargingPointId: null,
-    connectorId: null,
     parkingSpaceId: null,
     title: 'Replace tyre on e-moped ES-1138',
     description: 'Front tyre is flat and the rim is scratched.',
@@ -594,7 +571,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.PARKING_SPACE,
     vehicleId: null,
     chargingPointId: null,
-    connectorId: null,
     parkingSpaceId: 'parking-9',
     title: 'Parking sensor P-C01 not reporting',
     description: 'Sensor at slot P-C01 stopped sending occupancy updates.',
@@ -618,7 +594,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.VEHICLE,
     vehicleId: 'vehicle-10',
     chargingPointId: null,
-    connectorId: null,
     parkingSpaceId: null,
     title: 'Check brake lever on e-bike EB-3050',
     description: 'Student reports the rear brake lever feels loose.',
@@ -642,7 +617,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.VEHICLE,
     vehicleId: 'vehicle-8',
     chargingPointId: null,
-    connectorId: null,
     parkingSpaceId: null,
     title: 'Tighten handlebar on e-bike EB-2099',
     description: 'Handlebar wobbles at speed.',
@@ -666,7 +640,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.HUB_FACILITY,
     vehicleId: null,
     chargingPointId: null,
-    connectorId: null,
     parkingSpaceId: null,
     title: 'Replace light at parking row B',
     description: 'Two ceiling lights are out above row B.',
@@ -690,7 +663,6 @@ export const INCIDENTS: Array<Prisma.IncidentUncheckedCreateInput> = [
     targetType: IncidentTargetType.PARKING_SPACE,
     vehicleId: null,
     chargingPointId: null,
-    connectorId: null,
     parkingSpaceId: 'parking-3',
     title: 'Realign dock lock P-03',
     description: 'Dock lock does not engage on slot P-03.',
@@ -816,7 +788,7 @@ export const MAINTENANCE_TASKS: Array<Prisma.MaintenanceTaskUncheckedCreateInput
     acceptedAt: timeOffset(-5.8),
     startedAt: timeOffset(-5.2),
     completedAt: null,
-    block: { reason: 'MISSING_PARTS', note: 'Replacement tyre not in the van — waiting for the warehouse.', blockedAt: timeOffset(-4.0) },
+    block: { reason: MaintenanceBlockReason.MISSING_PARTS, note: 'Replacement tyre not in the van — waiting for the warehouse.', blockedAt: timeOffset(-4.0) },
     result: Prisma.DbNull,
     activity: [
       { status: MaintenanceTaskStatus.ASSIGNED, actorId: 'user-system-operator-1', actorName: 'System Operator Demo', actorRole: Role.SYSTEM_OPERATOR, note: 'From incident IR-2005 (MEDIUM).', at: timeOffset(-6.0) },
@@ -954,8 +926,6 @@ export const MAINTENANCE_TEAMS: Array<Prisma.MaintenanceTeamUncheckedCreateInput
     name: 'Field Maintenance B',
     hubIds: ['hub-1', 'hub-2', 'hub-3'],
     memberIds: ['user-maintenance-1'],
-    createdAt: BASELINE_TIME,
-    updatedAt: BASELINE_TIME,
   },
 ];
 
@@ -963,105 +933,106 @@ export const MAINTENANCE_TEAMS: Array<Prisma.MaintenanceTeamUncheckedCreateInput
 // 3. EXECUTION PIPELINE (DAG SEQUENCE)
 // ==========================================
 
+function requireSeedId(id: string | undefined, entity: string): string {
+  if (!id) {
+    throw new Error(`Seed record for ${entity} is missing required id.`);
+  }
+  return id;
+}
+
 async function main() {
   console.log('🚀 Running Clean Standalone Prisma Database Seeder...');
   const start = Date.now();
 
   try {
     // Step 1: Hubs
-    console.log('📦 1/15 Seeding Hubs...');
+    console.log('📦 1/14 Seeding Hubs...');
     for (const data of HUBS) {
-      await prisma.hub.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.hub.upsert({ where: { id: requireSeedId(data.id, 'Hub') }, update: data, create: data });
     }
 
     // Step 2: Vehicle Types
-    console.log('📦 2/15 Seeding Vehicle Types...');
+    console.log('📦 2/14 Seeding Vehicle Types...');
     for (const data of VEHICLE_TYPES) {
-      await prisma.vehicleType.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.vehicleType.upsert({ where: { id: requireSeedId(data.id, 'VehicleType') }, update: data, create: data });
     }
 
     // Step 3: Users
-    console.log('📦 3/15 Seeding Users...');
+    console.log('📦 3/14 Seeding Users...');
     for (const data of USERS) {
-      await prisma.user.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.user.upsert({ where: { id: requireSeedId(data.id, 'User') }, update: data, create: data });
     }
 
     // Step 4: Parking Spaces
-    console.log('📦 4/15 Seeding Parking Spaces...');
+    console.log('📦 4/14 Seeding Parking Spaces...');
     for (const data of PARKING_SPACES) {
-      await prisma.parkingSpace.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.parkingSpace.upsert({ where: { id: requireSeedId(data.id, 'ParkingSpace') }, update: data, create: data });
     }
 
     // Step 5: Charging Points
-    console.log('📦 5/15 Seeding Charging Points...');
+    console.log('📦 5/14 Seeding Charging Points...');
     for (const data of CHARGING_POINTS) {
-      await prisma.chargingPoint.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.chargingPoint.upsert({ where: { id: requireSeedId(data.id, 'ChargingPoint') }, update: data, create: data });
     }
 
-    // Step 6: Charging Connectors
-    console.log('📦 6/15 Seeding Charging Connectors...');
-    for (const data of CHARGING_CONNECTORS) {
-      await prisma.chargingConnector.upsert({ where: { id: data.id }, update: data, create: data });
-    }
-
-    // Step 7: Vehicles
-    console.log('📦 7/15 Seeding Vehicles...');
+    // Step 6: Vehicles
+    console.log('📦 6/14 Seeding Vehicles...');
     for (const data of VEHICLES) {
-      await prisma.vehicle.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.vehicle.upsert({ where: { id: requireSeedId(data.id, 'Vehicle') }, update: data, create: data });
     }
 
-    // Step 8: Smart Charging Policies
-    console.log('📦 8/15 Seeding Smart Charging Policies...');
+    // Step 7: Smart Charging Policies
+    console.log('📦 7/14 Seeding Smart Charging Policies...');
     for (const data of SMART_CHARGING_POLICIES) {
-      await prisma.smartChargingPolicy.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.smartChargingPolicy.upsert({ where: { id: requireSeedId(data.id, 'SmartChargingPolicy') }, update: data, create: data });
     }
 
-    // Step 9: Vehicle Reservations
-    console.log('📦 9/15 Seeding Vehicle Reservations...');
+    // Step 8: Vehicle Reservations
+    console.log('📦 8/14 Seeding Vehicle Reservations...');
     for (const data of VEHICLE_RESERVATIONS) {
-      await prisma.vehicleReservation.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.vehicleReservation.upsert({ where: { id: requireSeedId(data.id, 'VehicleReservation') }, update: data, create: data });
     }
 
-    // Step 10: Parking Reservations
-    console.log('📦 10/15 Seeding Parking Reservations...');
+    // Step 9: Parking Reservations
+    console.log('📦 9/14 Seeding Parking Reservations...');
     for (const data of PARKING_RESERVATIONS) {
-      await prisma.parkingReservation.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.parkingReservation.upsert({ where: { id: requireSeedId(data.id, 'ParkingReservation') }, update: data, create: data });
     }
 
-    // Step 11: Charging Reservations
-    console.log('📦 11/15 Seeding Charging Reservations...');
+    // Step 10: Charging Reservations
+    console.log('📦 10/14 Seeding Charging Reservations...');
     for (const data of CHARGING_RESERVATIONS) {
-      await prisma.chargingReservation.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.chargingReservation.upsert({ where: { id: requireSeedId(data.id, 'ChargingReservation') }, update: data, create: data });
     }
 
-    // Step 12: Trips
-    console.log('📦 12/15 Seeding Trips...');
+    // Step 11: Trips
+    console.log('📦 11/14 Seeding Trips...');
     for (const data of TRIPS) {
-      await prisma.trip.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.trip.upsert({ where: { id: requireSeedId(data.id, 'Trip') }, update: data, create: data });
     }
 
-    // Step 13: Dispatch Orders & Order Items
-    console.log('📦 13/15 Seeding Dispatch Orders & Items...');
+    // Step 12: Dispatch Orders & Order Items
+    console.log('📦 12/14 Seeding Dispatch Orders & Items...');
     for (const data of DISPATCH_ORDERS) {
-      await prisma.dispatchOrder.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.dispatchOrder.upsert({ where: { id: requireSeedId(data.id, 'DispatchOrder') }, update: data, create: data });
     }
     for (const data of DISPATCH_ORDER_ITEMS) {
-      await prisma.dispatchOrderItem.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.dispatchOrderItem.upsert({ where: { id: requireSeedId(data.id, 'DispatchOrderItem') }, update: data, create: data });
     }
 
-    // Step 14: Incidents
-    console.log('📦 14/15 Seeding Incidents...');
+    // Step 13: Incidents
+    console.log('📦 13/14 Seeding Incidents...');
     for (const data of INCIDENTS) {
-      await prisma.incident.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.incident.upsert({ where: { id: requireSeedId(data.id, 'Incident') }, update: data, create: data });
     }
 
-    // Step 15: Maintenance Tasks & Teams
-    console.log('📦 15/15 Seeding Maintenance Tasks & Teams...');
+    // Step 14: Maintenance Tasks & Teams
+    console.log('📦 14/14 Seeding Maintenance Tasks & Teams...');
     for (const data of MAINTENANCE_TASKS) {
-      await prisma.maintenanceTask.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.maintenanceTask.upsert({ where: { id: requireSeedId(data.id, 'MaintenanceTask') }, update: data, create: data });
     }
     for (const data of MAINTENANCE_TEAMS) {
-      await prisma.maintenanceTeam.upsert({ where: { id: data.id }, update: data, create: data });
+      await prisma.maintenanceTeam.upsert({ where: { id: requireSeedId(data.id, 'MaintenanceTeam') }, update: data, create: data });
     }
 
     const elapsed = ((Date.now() - start) / 1000).toFixed(2);

@@ -31,7 +31,9 @@ export interface ChargingReservation {
   userId?: string | null; // Personal vehicle charging
   vehicleId?: string | null; // System vehicle charging
   hubId: string;
-  connectorId: string; // Specific connector reserved
+  // [UPDATED - Option A]: Replaced ChargingConnector FK with ChargingPoint FK
+  // connectorId: string; // Specific connector reserved
+  chargingPointId: string; // Specific charging point reserved
   appliedPolicyId?: string | null; // Smart Charging policy assigned
   startTime: Date; // Expected start time
   endTime: Date; // Expected end time
