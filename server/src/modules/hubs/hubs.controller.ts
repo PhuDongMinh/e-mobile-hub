@@ -46,10 +46,10 @@ export class HubsController {
     try {
       const hubId = req.params.hubId as string;
       const filters: GetHubResourcesQueryDto = {
-        vehicleStatus: req.query.vehicleStatus as string | undefined,
-        parkingStatus: req.query.parkingStatus as string | undefined,
-        chargingStatus: req.query.chargingStatus as string | undefined,
-        search: req.query.search as string | undefined,
+        ...(req.query.vehicleStatus !== undefined ? { vehicleStatus: String(req.query.vehicleStatus) } : {}),
+        ...(req.query.parkingStatus !== undefined ? { parkingStatus: String(req.query.parkingStatus) } : {}),
+        ...(req.query.chargingStatus !== undefined ? { chargingStatus: String(req.query.chargingStatus) } : {}),
+        ...(req.query.search !== undefined ? { search: String(req.query.search) } : {}),
       };
 
       const result = await this.hubsService.getHubResources(hubId, req.user, filters);

@@ -16,8 +16,7 @@ import {
 } from '../../core/errors/app.error.js';
 import { AuthUserPayload } from '../../core/auth/auth.middleware.js';
 import { eventBus } from '../../core/events/EventBus.js';
-import { IHubRepository } from './repository/hubs.repo.js';
-import { hubMockRepository, normalizeHubId } from './repository/hubs.mock.repo.js';
+import { IHubRepository, hubRepository } from './repository/index.js';
 import {
   HubServiceMode,
   SearchHubsRequestDto,
@@ -30,8 +29,11 @@ import {
   HubResourceParkingSpaceDto,
   HubResourceVehicleDto,
   HubResourceChargingPointDto,
+  HubResourceConnectorDto,
 } from './hub.dto.js';
-import { VehicleType } from '../vehicles/vehicle.model.js';
+import { Vehicle, VehicleType } from '../vehicles/vehicle.model.js';
+import { ParkingSpace } from '../parking/parking.model.js';
+import { ChargingPoint, ChargingConnector } from '../charging/charging.model.js';
 
 // Geographic bounds for VNU-HCM University Village (Làng Đại học Quốc gia - Thủ Đức, Dĩ An)
 export const UNIVERSITY_VILLAGE_BOUNDS = {
@@ -108,25 +110,99 @@ function mapVehicleCategoryLabel(
   vehicleTypeId: string,
   vehicleTypes: VehicleType[]
 ): 'E-BIKE' | 'E-MOTORCYCLE' | 'E_MOPED' {
-  if (vehicleTypeId === 'type-3') return 'E_MOPED';
   const found = vehicleTypes.find((t) => t.id === vehicleTypeId);
   if (!found) {
-    return vehicleTypeId === 'type-2' ? 'E-MOTORCYCLE' : 'E-BIKE';
+    return 'E-BIKE';
   }
   if (found.category === VehicleCategory.E_MOTORCYCLE) return 'E-MOTORCYCLE';
   if (found.category === VehicleCategory.E_MOPED || (found.category as string) === 'E_CAR') return 'E_MOPED';
   return 'E-BIKE';
 }
 
-export class HubsService {
-  constructor(private readonly hubRepo: IHubRepository = hubMockRepository) {}
+function toHubResourceParkingSpaceDto(space: ParkingSpace): HubResourceParkingSpaceDto {
+  return {
+    id: space.id,
+    slotNumber: space.slotNumber,
+    allocationType: space.allocationType,
+    allowedVehicleType: space.allowedVehicleType,
+    status: space.status,
+    updatedAt: new Date(space.updatedAt).toISOString(),
+  };
+}
 
-  private assertHubScopeAccess(targetHubId: string, actor?: AuthUserPayload): void {
+function toHubResourceVehicleDto(
+  vehicle: Vehicle,
+  vehicleTypes: VehicleType[]
+): HubResourceVehicleDto {
+  const vType = vehicleTypes.find((t) => t.id === vehicle.vehicleTypeId);
+  return {
+    id: vehicle.id,
+    code: vehicle.code,
+    plateNumber: vehicle.plateNumber ?? null,
+    vehicleTypeId: vehicle.vehicleTypeId,
+    type: vType?.category ?? mapVehicleCategoryLabel(vehicle.vehicleTypeId, vehicleTypes),
+    status: vehicle.status,
+    currentBatterySoc: vehicle.currentBatterySoc,
+    currentParkingSpaceId: vehicle.currentParkingSpaceId ?? null,
+    totalDistanceKm: vehicle.totalDistanceKm,
+    updatedAt: new Date(vehicle.updatedAt).toISOString(),
+  };
+}
+
+function toHubResourceConnectorDto(connector: ChargingConnector): HubResourceConnectorDto {
+  return {
+    id: connector.id,
+    connectorNumber: connector.connectorNumber,
+    type: connector.connectorType,
+    status: connector.status,
+    maxOutputPowerKw: connector.maxOutputPowerKw,
+    parkingSpaceId: connector.parkingSpaceId ?? null,
+    updatedAt: new Date(connector.updatedAt).toISOString(),
+  };
+}
+
+function toHubResourceChargingPointDto(
+  point: ChargingPoint,
+  connectors: ChargingConnector[]
+): HubResourceChargingPointDto {
+  const sortedConnectors = [...connectors].sort(
+    (a, b) => a.connectorNumber - b.connectorNumber
+  );
+
+  return {
+    id: point.id,
+    code: point.code,
+    model: point.model ?? null,
+    maxPowerKw: point.maxPowerKw,
+    status: point.status,
+    connectors: sortedConnectors.map(toHubResourceConnectorDto),
+    updatedAt: new Date(point.updatedAt).toISOString(),
+  };
+}
+
+export class HubsService {
+  constructor(private readonly hubRepo: IHubRepository = hubRepository) {}
+
+  private async assertHubScopeAccess(
+    targetHubId: string,
+    actor?: AuthUserPayload
+  ): Promise<void> {
     if (!actor) return;
     if (actor.role === Role.HUB_OPERATOR) {
-      const managedId = actor.managedHubId ? normalizeHubId(actor.managedHubId) : null;
-      const resolvedTargetId = normalizeHubId(targetHubId);
-      if (!managedId || managedId !== resolvedTargetId) {
+      if (!actor.managedHubId) {
+        throw new ForbiddenError(
+          'Hub Operator chỉ có quyền truy cập và thao tác trên Hub mình được phân công quản lý.',
+          HubErrorCode.HUB_ACCESS_FORBIDDEN
+        );
+      }
+
+      let managedId = actor.managedHubId;
+      if (managedId !== targetHubId) {
+        const managedHub = await this.hubRepo.findById(managedId);
+        managedId = managedHub?.id ?? managedId;
+      }
+
+      if (managedId !== targetHubId) {
         throw new ForbiddenError(
           'Hub Operator chỉ có quyền truy cập và thao tác trên Hub mình được phân công quản lý.',
           HubErrorCode.HUB_ACCESS_FORBIDDEN
@@ -244,7 +320,9 @@ export class HubsService {
 
       // Calculate charging availability
       const operationalPoints = chargingPoints.filter(
-        (c) => c.status === ChargingPointStatus.OPERATIONAL
+        (c) =>
+          c.status === ChargingPointStatus.OPERATIONAL ||
+          c.status === ChargingPointStatus.AVAILABLE
       );
       let overlappingChargingCount = 0;
       if (queryStart && queryEnd) {
@@ -375,8 +453,8 @@ export class HubsService {
 
     const searchResult = await this.searchHubs({
       service: 'ride',
-      lat,
-      lng,
+      ...(lat !== undefined ? { lat } : {}),
+      ...(lng !== undefined ? { lng } : {}),
       radius: Number.MAX_SAFE_INTEGER,
     });
 
@@ -390,7 +468,7 @@ export class HubsService {
 
   /**
    * UI-12: GET /api/v1/hubs/:hubId/resources
-   * Full resource inventory (parkingSpaces, vehicles, chargingPoints + connectors)
+   * Full resource inventory (parkingSpaces, vehicles, chargingPoints + real connectors)
    * for System Operator (any hub) or Hub Operator (only assigned managedHubId).
    */
   async getHubResources(
@@ -406,19 +484,31 @@ export class HubsService {
       );
     }
 
-    this.assertHubScopeAccess(hub.id, actor);
+    await this.assertHubScopeAccess(hub.id, actor);
 
-    const [vehicles, vehicleTypes, parkingSpaces, chargingPoints] = await Promise.all([
-      this.hubRepo.getVehiclesByHubId(hub.id),
-      this.hubRepo.getVehicleTypes(),
-      this.hubRepo.getParkingSpacesByHubId(hub.id),
-      this.hubRepo.getChargingPointsByHubId(hub.id),
-    ]);
+    const [vehicles, vehicleTypes, parkingSpaces, chargingPoints, chargingConnectors] =
+      await Promise.all([
+        this.hubRepo.getVehiclesByHubId(hub.id),
+        this.hubRepo.getVehicleTypes(),
+        this.hubRepo.getParkingSpacesByHubId(hub.id),
+        this.hubRepo.getChargingPointsByHubId(hub.id),
+        this.hubRepo.getChargingConnectorsByHubId(hub.id),
+      ]);
 
     const searchKeyword = (filters.search ?? '').trim().toLowerCase();
     const vehicleStatusFilter = (filters.vehicleStatus ?? '').trim().toUpperCase();
     const parkingStatusFilter = (filters.parkingStatus ?? '').trim().toUpperCase();
     const chargingStatusFilter = (filters.chargingStatus ?? '').trim().toUpperCase();
+
+    const connectorsByPointId = new Map<string, ChargingConnector[]>();
+    for (const conn of chargingConnectors) {
+      const existingList = connectorsByPointId.get(conn.chargingPointId);
+      if (existingList) {
+        existingList.push(conn);
+      } else {
+        connectorsByPointId.set(conn.chargingPointId, [conn]);
+      }
+    }
 
     const mappedParkingSpaces: HubResourceParkingSpaceDto[] = parkingSpaces
       .filter((p) => {
@@ -426,14 +516,7 @@ export class HubsService {
         if (searchKeyword && !p.slotNumber.toLowerCase().includes(searchKeyword)) return false;
         return true;
       })
-      .map((p) => ({
-        id: p.id,
-        slotNumber: p.slotNumber,
-        allocationType: p.allocationType,
-        allowedVehicleType: p.allowedVehicleType,
-        status: p.status,
-        updatedAt: new Date(p.updatedAt).toISOString(),
-      }));
+      .map(toHubResourceParkingSpaceDto);
 
     const mappedVehicles: HubResourceVehicleDto[] = vehicles
       .filter((v) => {
@@ -447,21 +530,7 @@ export class HubsService {
         }
         return true;
       })
-      .map((v) => {
-        const vType = vehicleTypes.find((t) => t.id === v.vehicleTypeId);
-        return {
-          id: v.id,
-          code: v.code,
-          plateNumber: v.plateNumber ?? null,
-          vehicleTypeId: v.vehicleTypeId,
-          type: vType?.category ?? mapVehicleCategoryLabel(v.vehicleTypeId, vehicleTypes),
-          status: v.status,
-          currentBatterySoc: v.currentBatterySoc,
-          currentParkingSpaceId: v.currentParkingSpaceId ?? null,
-          totalDistanceKm: v.totalDistanceKm,
-          updatedAt: new Date(v.updatedAt).toISOString(),
-        };
-      });
+      .map((v) => toHubResourceVehicleDto(v, vehicleTypes));
 
     const mappedChargingPoints: HubResourceChargingPointDto[] = chargingPoints
       .filter((c) => {
@@ -475,38 +544,9 @@ export class HubsService {
         }
         return true;
       })
-      .map((c) => {
-        const connectorType: 'AC_STANDARD_PLUG' | 'TYPE_2' | 'DC_FAST' =
-          c.maxPowerKw >= 20 ? 'DC_FAST' : c.maxPowerKw >= 7 ? 'TYPE_2' : 'AC_STANDARD_PLUG';
-        const connectorStatus: 'AVAILABLE' | 'OCCUPIED' | 'CHARGING' | 'RESERVED' | 'FAULTED' =
-          c.status === ChargingPointStatus.OPERATIONAL || c.status === ChargingPointStatus.AVAILABLE
-            ? 'AVAILABLE'
-            : c.status === ChargingPointStatus.CHARGING
-              ? 'CHARGING'
-              : c.status === ChargingPointStatus.OCCUPIED
-                ? 'OCCUPIED'
-                : c.status === ChargingPointStatus.RESERVED
-                  ? 'RESERVED'
-                  : 'FAULTED';
-
-        return {
-          id: c.id,
-          code: c.code,
-          model: c.model ?? null,
-          maxPowerKw: c.maxPowerKw,
-          status: c.status,
-          connectors: [
-            {
-              id: `${c.id}-conn-1`,
-              connectorNumber: 1,
-              type: connectorType,
-              status: connectorStatus,
-              maxOutputPowerKw: c.maxPowerKw,
-            },
-          ],
-          updatedAt: new Date(c.updatedAt).toISOString(),
-        };
-      });
+      .map((c) =>
+        toHubResourceChargingPointDto(c, connectorsByPointId.get(c.id) ?? [])
+      );
 
     const vehiclesAvailable = vehicles.filter((v) => v.status === VehicleStatus.AVAILABLE).length;
     const parkingAvailable = parkingSpaces.filter(
@@ -563,11 +603,11 @@ export class HubsService {
       throw new NotFoundError('Không tìm thấy thông tin Hub có ID tương ứng.', HubErrorCode.HUB_NOT_FOUND);
     }
 
-    this.assertHubScopeAccess(hub.id, actor);
+    await this.assertHubScopeAccess(hub.id, actor);
 
-    const updates: Record<string, any> = {};
+    const updates: Partial<Vehicle> = {};
     if (payload.status !== undefined) {
-      const normalizedStatus = String(payload.status).toUpperCase() as VehicleStatus;
+      const normalizedStatus = String(payload.status).trim().toUpperCase() as VehicleStatus;
       if (!Object.values(VehicleStatus).includes(normalizedStatus)) {
         throw new BadRequestError(
           `Trạng thái xe '${payload.status}' không hợp lệ.`,
@@ -588,6 +628,13 @@ export class HubsService {
       updates.currentBatterySoc = soc;
     }
 
+    if (Object.keys(updates).length === 0) {
+      throw new BadRequestError(
+        'Vui lòng cung cấp ít nhất status hoặc currentBatterySoc để cập nhật xe.',
+        HubErrorCode.INVALID_RESOURCE_STATUS
+      );
+    }
+
     const updated = await this.hubRepo.updateVehicleAtHub(hub.id, vehicleId, updates);
     if (!updated) {
       throw new NotFoundError(
@@ -597,7 +644,6 @@ export class HubsService {
     }
 
     const vehicleTypes = await this.hubRepo.getVehicleTypes();
-    const vType = vehicleTypes.find((t) => t.id === updated.vehicleTypeId);
 
     eventBus?.emit?.('vehicle.statusChanged', {
       hubId: hub.id,
@@ -607,18 +653,7 @@ export class HubsService {
     });
     eventBus?.emit?.('hub.resourcesUpdated', { hubId: hub.id });
 
-    return {
-      id: updated.id,
-      code: updated.code,
-      plateNumber: updated.plateNumber ?? null,
-      vehicleTypeId: updated.vehicleTypeId,
-      type: vType?.category ?? mapVehicleCategoryLabel(updated.vehicleTypeId, vehicleTypes),
-      status: updated.status,
-      currentBatterySoc: updated.currentBatterySoc,
-      currentParkingSpaceId: updated.currentParkingSpaceId ?? null,
-      totalDistanceKm: updated.totalDistanceKm,
-      updatedAt: new Date(updated.updatedAt).toISOString(),
-    };
+    return toHubResourceVehicleDto(updated, vehicleTypes);
   }
 
   /**
@@ -636,11 +671,11 @@ export class HubsService {
       throw new NotFoundError('Không tìm thấy thông tin Hub có ID tương ứng.', HubErrorCode.HUB_NOT_FOUND);
     }
 
-    this.assertHubScopeAccess(hub.id, actor);
+    await this.assertHubScopeAccess(hub.id, actor);
 
-    const updates: Record<string, any> = {};
+    const updates: Partial<ParkingSpace> = {};
     if (payload.status !== undefined) {
-      const normalizedStatus = String(payload.status).toUpperCase() as ParkingSpaceStatus;
+      const normalizedStatus = String(payload.status).trim().toUpperCase() as ParkingSpaceStatus;
       if (!Object.values(ParkingSpaceStatus).includes(normalizedStatus)) {
         throw new BadRequestError(
           `Trạng thái ô đỗ xe '${payload.status}' không hợp lệ.`,
@@ -651,7 +686,7 @@ export class HubsService {
     }
 
     if (payload.allocationType !== undefined) {
-      const normalizedAlloc = String(payload.allocationType).toUpperCase() as SpaceAllocationType;
+      const normalizedAlloc = String(payload.allocationType).trim().toUpperCase() as SpaceAllocationType;
       if (!Object.values(SpaceAllocationType).includes(normalizedAlloc)) {
         throw new BadRequestError(
           `Loại phân bổ ô đỗ '${payload.allocationType}' không hợp lệ.`,
@@ -659,6 +694,13 @@ export class HubsService {
         );
       }
       updates.allocationType = normalizedAlloc;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      throw new BadRequestError(
+        'Vui lòng cung cấp ít nhất status hoặc allocationType để cập nhật ô đỗ.',
+        HubErrorCode.INVALID_RESOURCE_STATUS
+      );
     }
 
     const updated = await this.hubRepo.updateParkingSpaceAtHub(hub.id, spaceId, updates);
@@ -671,14 +713,7 @@ export class HubsService {
 
     eventBus?.emit?.('hub.resourcesUpdated', { hubId: hub.id });
 
-    return {
-      id: updated.id,
-      slotNumber: updated.slotNumber,
-      allocationType: updated.allocationType,
-      allowedVehicleType: updated.allowedVehicleType,
-      status: updated.status,
-      updatedAt: new Date(updated.updatedAt).toISOString(),
-    };
+    return toHubResourceParkingSpaceDto(updated);
   }
 
   /**
@@ -696,7 +731,7 @@ export class HubsService {
       throw new NotFoundError('Không tìm thấy thông tin Hub có ID tương ứng.', HubErrorCode.HUB_NOT_FOUND);
     }
 
-    this.assertHubScopeAccess(hub.id, actor);
+    await this.assertHubScopeAccess(hub.id, actor);
 
     if (!payload.status) {
       throw new BadRequestError(
@@ -705,7 +740,7 @@ export class HubsService {
       );
     }
 
-    const normalizedStatus = String(payload.status).toUpperCase() as ChargingPointStatus;
+    const normalizedStatus = String(payload.status).trim().toUpperCase() as ChargingPointStatus;
     if (!Object.values(ChargingPointStatus).includes(normalizedStatus)) {
       throw new BadRequestError(
         `Trạng thái trụ sạc '${payload.status}' không hợp lệ.`,
@@ -723,6 +758,8 @@ export class HubsService {
       );
     }
 
+    const connectors = await this.hubRepo.getChargingConnectorsByPointId(updated.id);
+
     eventBus?.emit?.('chargingStation.statusChanged', {
       hubId: hub.id,
       chargingPointId: updated.id,
@@ -730,37 +767,7 @@ export class HubsService {
     });
     eventBus?.emit?.('hub.resourcesUpdated', { hubId: hub.id });
 
-    const connectorType: 'AC_STANDARD_PLUG' | 'TYPE_2' | 'DC_FAST' =
-      updated.maxPowerKw >= 20 ? 'DC_FAST' : updated.maxPowerKw >= 7 ? 'TYPE_2' : 'AC_STANDARD_PLUG';
-    const connectorStatus: 'AVAILABLE' | 'OCCUPIED' | 'CHARGING' | 'RESERVED' | 'FAULTED' =
-      updated.status === ChargingPointStatus.OPERATIONAL ||
-      updated.status === ChargingPointStatus.AVAILABLE
-        ? 'AVAILABLE'
-        : updated.status === ChargingPointStatus.CHARGING
-          ? 'CHARGING'
-          : updated.status === ChargingPointStatus.OCCUPIED
-            ? 'OCCUPIED'
-            : updated.status === ChargingPointStatus.RESERVED
-              ? 'RESERVED'
-              : 'FAULTED';
-
-    return {
-      id: updated.id,
-      code: updated.code,
-      model: updated.model ?? null,
-      maxPowerKw: updated.maxPowerKw,
-      status: updated.status,
-      connectors: [
-        {
-          id: `${updated.id}-conn-1`,
-          connectorNumber: 1,
-          type: connectorType,
-          status: connectorStatus,
-          maxOutputPowerKw: updated.maxPowerKw,
-        },
-      ],
-      updatedAt: new Date(updated.updatedAt).toISOString(),
-    };
+    return toHubResourceChargingPointDto(updated, connectors);
   }
 
   async getHubVehicles(hubId: string, limit?: number): Promise<{ vehicles: HubVehicleItemDto[] }> {
@@ -852,7 +859,10 @@ export class HubsService {
       code: c.code,
       description: `${c.model || 'Charger'} (${c.maxPowerKw} kW)`,
       powerKw: c.maxPowerKw,
-      status: c.status === ChargingPointStatus.OPERATIONAL ? 'available' : c.status.toLowerCase(),
+      status:
+        c.status === ChargingPointStatus.OPERATIONAL || c.status === ChargingPointStatus.AVAILABLE
+          ? 'available'
+          : c.status.toLowerCase(),
     }));
 
     return { updatedAt, slots };

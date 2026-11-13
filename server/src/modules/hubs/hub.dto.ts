@@ -1,3 +1,8 @@
+import {
+  ConnectorStatus,
+  ConnectorType,
+} from '@e-mobile-hub/shared/domain/enum';
+
 export type HubServiceMode = 'ride' | 'parking' | 'charging';
 
 export interface SearchHubsRequestDto {
@@ -144,9 +149,11 @@ export interface HubResourceVehicleDto {
 export interface HubResourceConnectorDto {
   id: string;
   connectorNumber: number;
-  type: 'AC_STANDARD_PLUG' | 'TYPE_2' | 'DC_FAST';
-  status: 'AVAILABLE' | 'OCCUPIED' | 'CHARGING' | 'RESERVED' | 'FAULTED';
+  type: ConnectorType;
+  status: ConnectorStatus;
   maxOutputPowerKw: number;
+  parkingSpaceId: string | null;
+  updatedAt: string;
 }
 
 export interface HubResourceChargingPointDto {

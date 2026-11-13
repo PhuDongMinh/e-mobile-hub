@@ -2,7 +2,7 @@ import { Hub } from '../../modules/hubs/hub.model.js';
 import { Vehicle, VehicleType } from '../../modules/vehicles/vehicle.model.js';
 import { User } from '../../modules/users/user.model.js';
 import { ParkingSpace } from '../../modules/parking/parking.model.js';
-import { ChargingPoint } from '../../modules/charging/charging.model.js';
+import { ChargingPoint, ChargingConnector } from '../../modules/charging/charging.model.js';
 import { VehicleReservation, ParkingReservation, ChargingReservation, SmartChargingPolicy } from '../../modules/bookings/reservations/reservation.model.js';
 import { ParkingSession, ChargingSession } from '../../modules/bookings/sessions/session.model.js';
 import { Trip } from '../../modules/bookings/trips/trip.model.js';
@@ -12,13 +12,14 @@ import { SimulationScenario } from '../../modules/simulation/simulation.model.js
 import { MaintenanceTask, MaintenanceTeam } from '../../modules/maintenance/maintenance.model.js';
 import { VehicleTelemetryLog, HubStateLog } from '../../realtime/model.js';
 import { mockSeed } from '../../seed/demoData.js';
-import { maintenanceIncidents, maintenanceTasks, maintenanceTeams } from '../../seed/maintenance.seed.js';
+import { maintenanceTasks, maintenanceTeams } from '../../seed/maintenance.seed.js';
 
 export interface AppState {
   users: User[];
   hubs: Hub[];
   parkingSpaces: ParkingSpace[];
   chargingPoints: ChargingPoint[];
+  chargingConnectors: ChargingConnector[];
   vehicleTypes: VehicleType[];
   vehicles: Vehicle[];
   vehicleReservations: VehicleReservation[];
@@ -49,6 +50,7 @@ export const state: AppState = {
   hubs: [...mockSeed.hubs],
   parkingSpaces: [...(mockSeed.parkingSpaces || [])],
   chargingPoints: [...(mockSeed.chargingPoints || [])],
+  chargingConnectors: [...(mockSeed.chargingConnectors || [])],
   vehicleTypes: [...(mockSeed.vehicleTypes || [])],
   vehicles: [...mockSeed.vehicles],
   vehicleReservations: [...mockSeed.vehicleReservations],

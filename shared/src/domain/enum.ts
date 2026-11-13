@@ -6,7 +6,7 @@ export enum HubStatus {
 
 export enum VehicleCategory {
   E_BIKE = 'E_BIKE',                 // Electric bike
-  E_MOPED = 'E_MOPED',               // UPDATE
+  E_MOPED = 'E_MOPED',               // Electric moped
   E_MOTORCYCLE = 'E_MOTORCYCLE'      // Electric motorcycle
 }
 
@@ -23,9 +23,8 @@ export enum ParkingSpaceStatus {
   MAINTENANCE = 'MAINTENANCE'        // Under maintenance / faulty
 }
 
-// UPDATE: Merge enum ConnectorType with ChargingPointStatus
 export enum ChargingPointStatus {
-  OPERATIONAL = 'OPERATIONAL',       // Sống n
+  OPERATIONAL = 'OPERATIONAL',       // Sống
   FAULTED = 'FAULTED',               // Hư hỏng phần cứng
   OFFLINE = 'OFFLINE',               // Mất mạng
   MAINTENANCE = 'MAINTENANCE',       // Đang bảo trì
@@ -36,7 +35,19 @@ export enum ChargingPointStatus {
   RESERVED = 'RESERVED'              // Đang bị giữ chỗ
 }
 
-// UPDATE: Remove enum ConnectorStatus 
+export enum ConnectorType {
+  AC_STANDARD_PLUG = 'AC_STANDARD_PLUG',
+  TYPE_2 = 'TYPE_2',
+  DC_FAST = 'DC_FAST'
+}
+
+export enum ConnectorStatus {
+  AVAILABLE = 'AVAILABLE',
+  OCCUPIED = 'OCCUPIED',
+  CHARGING = 'CHARGING',
+  RESERVED = 'RESERVED',
+  FAULTED = 'FAULTED'
+}
 
 export enum VehicleStatus {
   AVAILABLE = 'AVAILABLE',           // Ready for rental
@@ -45,7 +56,8 @@ export enum VehicleStatus {
   CHARGING = 'CHARGING',             // Plugged in at a hub
   MAINTENANCE = 'MAINTENANCE',       // Faulty or awaiting repair
   RELOCATING = 'RELOCATING',         // Being dispatched between hubs
-  UNAVAILABLE = 'UNAVAILABLE'              // Decommissioned or private vehicle not checked in
+  UNAVAILABLE = 'UNAVAILABLE',       // Decommissioned or private vehicle not checked in
+  DECOMMISSIONED = 'DECOMMISSIONED'  // Permanently retired from fleet
 }
 
 export enum UserStatus {
@@ -59,7 +71,8 @@ export enum Role {
   STUDENT = 'STUDENT',
   SYSTEM_OPERATOR = 'SYSTEM_OPERATOR',
   HUB_OPERATOR = 'HUB_OPERATOR',
-  MAINTENANCE_STAFF = 'MAINTENANCE_STAFF'
+  MAINTENANCE_STAFF = 'MAINTENANCE_STAFF',
+  ADMIN = 'ADMIN'
 }
 
 export enum ReservationType {
@@ -80,24 +93,25 @@ export enum ReservationStatus {
 export enum TripStatus {
   ONGOING = 'ONGOING',               // Currently traveling
   COMPLETED = 'COMPLETED',           // Successfully returned to a hub
-  CANCELLED = 'CANCELLED'            // Cancelled immediately after unlocking
+  CANCELLED = 'CANCELLED',           // Cancelled immediately after unlocking
+  INCIDENT = 'INCIDENT'              // Ended with incident report
 }
 
 export enum ParkingSessionStatus {
-  BOOKED = 'BOOKED',                 // UPDATE
-  HELD = 'HELD',                     // UPDATE
-  PARKED = 'PARKED',                 // UPDATE
-  REJECT = 'REJECT'                  // UPDATE
+  ACTIVE = 'ACTIVE',                 // Currently parked
+  COMPLETED = 'COMPLETED',           // Checked out normally
+  OVERSTAY = 'OVERSTAY'              // Exceeded reservation duration
 }
 
 export enum ChargingSessionStatus {
-  CONFIRM = 'CONFIRM',               // UPDATE
-  CHARGING = 'CHARGING',             // UPDATE
-  REJECT = 'REJECT'                  // UPDATE
+  CHARGING = 'CHARGING',             // Actively charging
+  COMPLETED = 'COMPLETED',           // Finished charging session
+  INTERRUPTED = 'INTERRUPTED'        // Stopped abnormally / faulted
 }
 
 export enum DispatchOrderStatus {
   PENDING = 'PENDING',               // Order created, waiting for pickup
+  ASSIGNED = 'ASSIGNED',             // Assigned to driver/staff
   IN_TRANSIT = 'IN_TRANSIT',         // Vehicles are being transported
   COMPLETED = 'COMPLETED',           // Delivered to destination hub
   CANCELLED = 'CANCELLED'            // Order cancelled
@@ -106,6 +120,7 @@ export enum DispatchOrderStatus {
 export enum IncidentTargetType {
   VEHICLE = 'VEHICLE',               // Vehicle issue (flat tire, battery fault)
   CHARGING_POINT = 'CHARGING_POINT', // Entire charging point issue (power loss, mainboard)
+  CONNECTOR = 'CONNECTOR',           // Specific charging connector issue
   PARKING_SPACE = 'PARKING_SPACE',   // Dock lock or sensor issue
   HUB_FACILITY = 'HUB_FACILITY'      // General hub infrastructure issue (power outage, flood)
 }
@@ -119,11 +134,13 @@ export enum IncidentSeverity {
 
 export enum IncidentStatus {
   REPORTED = 'REPORTED',             // Reported by user/operator
+  INVESTIGATING = 'INVESTIGATING',   // Under review by operator
   ASSIGNED = 'ASSIGNED',             // Assigned to a technician
   IN_PROGRESS = 'IN_PROGRESS',       // Technician is working on it
   RESOLVED = 'RESOLVED',             // Fixed, awaiting operator verification
   CLOSED = 'CLOSED',                 // Ticket closed by operator
-  REJECTED = 'REJECTED'              // False report or spam
+  REJECTED = 'REJECTED',             // False report or spam
+  DISMISSED = 'DISMISSED'            // Dismissed without action
 }
 
 export enum SimulationScenarioStatus {
@@ -138,12 +155,16 @@ export enum MaintenanceTaskStatus {
   ACCEPTED = 'ACCEPTED',
   IN_PROGRESS = 'IN_PROGRESS',
   BLOCKED = 'BLOCKED',
-  COMPLETED = 'COMPLETED'
+  COMPLETED = 'COMPLETED',
+  CANCELLED = 'CANCELLED'
 }
 
 export enum MaintenanceBlockReason {
   MISSING_PARTS = 'MISSING_PARTS',
   NO_ACCESS = 'NO_ACCESS',
   SAFETY_RISK = 'SAFETY_RISK',
+  WAITING_PARTS = 'WAITING_PARTS',
+  WAITING_SPECIALIST = 'WAITING_SPECIALIST',
+  WEATHER = 'WEATHER',
   OTHER = 'OTHER'
 }

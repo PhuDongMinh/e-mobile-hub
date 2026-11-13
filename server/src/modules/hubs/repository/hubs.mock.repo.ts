@@ -4,7 +4,7 @@ import state from '../../../state/memory/state.js';
 import { Hub } from '../hub.model.js';
 import { Vehicle, VehicleType } from '../../vehicles/vehicle.model.js';
 import { ParkingSpace } from '../../parking/parking.model.js';
-import { ChargingPoint } from '../../charging/charging.model.js';
+import { ChargingPoint, ChargingConnector } from '../../charging/charging.model.js';
 import { ParkingReservation, ChargingReservation } from '../../bookings/reservations/reservation.model.js';
 import { IHubRepository } from './hubs.repo.js';
 
@@ -45,8 +45,10 @@ export class HubMockRepository implements IHubRepository {
   }
 
   async findById(id: string): Promise<Hub | null> {
+    const direct = state.hubs.find((h) => h.id === id);
+    if (direct) return direct;
     const resolvedId = normalizeHubId(id);
-    return state.hubs.find((h) => h.id === resolvedId || h.id === id) || null;
+    return state.hubs.find((h) => h.id === resolvedId) || null;
   }
 
   async findByNameSearch(keyword: string): Promise<Hub[]> {
@@ -97,6 +99,24 @@ export class HubMockRepository implements IHubRepository {
   async getChargingPointsByHubId(hubId: string): Promise<ChargingPoint[]> {
     const resolvedId = normalizeHubId(hubId);
     return (state.chargingPoints || []).filter((c) => c.hubId === resolvedId);
+  }
+
+  async getChargingConnectorsByHubId(hubId: string): Promise<ChargingConnector[]> {
+    const resolvedId = normalizeHubId(hubId);
+    const pointIds = new Set(
+      (state.chargingPoints || [])
+        .filter((c) => c.hubId === resolvedId)
+        .map((c) => c.id)
+    );
+    return (state.chargingConnectors || [])
+      .filter((conn) => pointIds.has(conn.chargingPointId))
+      .sort((a, b) => a.connectorNumber - b.connectorNumber);
+  }
+
+  async getChargingConnectorsByPointId(pointId: string): Promise<ChargingConnector[]> {
+    return (state.chargingConnectors || [])
+      .filter((conn) => conn.chargingPointId === pointId)
+      .sort((a, b) => a.connectorNumber - b.connectorNumber);
   }
 
   async getChargingReservationsByHubId(hubId: string): Promise<ChargingReservation[]> {

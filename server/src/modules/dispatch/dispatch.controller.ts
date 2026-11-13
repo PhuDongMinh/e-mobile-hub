@@ -43,10 +43,10 @@ export class DispatchController {
   ): Promise<void> => {
     try {
       const query: ListDispatchOrdersQueryDto = {
-        status: req.query.status as string | undefined,
-        hubId: req.query.hubId as string | undefined,
-        fromHubId: req.query.fromHubId as string | undefined,
-        toHubId: req.query.toHubId as string | undefined,
+        ...(req.query.status !== undefined ? { status: String(req.query.status) } : {}),
+        ...(req.query.hubId !== undefined ? { hubId: String(req.query.hubId) } : {}),
+        ...(req.query.fromHubId !== undefined ? { fromHubId: String(req.query.fromHubId) } : {}),
+        ...(req.query.toHubId !== undefined ? { toHubId: String(req.query.toHubId) } : {}),
       };
       const result = await this.dispatchService.listDispatchOrders(
         query,
@@ -142,7 +142,9 @@ export class DispatchController {
   ): Promise<void> => {
     try {
       const orderId = req.params.orderId as string;
-      const notes = req.body?.notes ?? req.body?.reason;
+      const rawNotes = req.body?.notes ?? req.body?.reason;
+      const notes =
+        rawNotes !== undefined && rawNotes !== null ? String(rawNotes) : undefined;
       const order = await this.dispatchService.cancelDispatchOrder(
         orderId,
         notes,
