@@ -49,8 +49,8 @@ function validateInput(input: ChargingPolicyInputDto, requireAll: boolean): void
 }
 
 function pickParameters(input: ChargingPolicyInputDto): Partial<ChargingPolicyParameters> {
-  const { name: _name, ...rest } = input;
-  return Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+  const keys = ['startTime', 'endTime', 'days', 'priority', 'minimumVehicleBatteryPercent', 'maximumConcurrentSessions'] as const;
+  return Object.fromEntries(keys.filter((key) => input[key] !== undefined).map((key) => [key, input[key]]));
 }
 
 function toDetail(policy: SmartChargingPolicy): ChargingPolicyDetailDto {
@@ -71,78 +71,55 @@ function toDetail(policy: SmartChargingPolicy): ChargingPolicyDetailDto {
 export class ChargingService {
   constructor(private readonly repo: ChargingRepository = defaultRepo) {}
 
-  private getPolicyOrThrow(id: string): SmartChargingPolicy {
-    const policy = this.repo.findPolicyById(id);
+  private async getPolicyOrThrow(id: string): Promise<SmartChargingPolicy> {
+    const policy = await this.repo.findPolicyById(id);
     if (!policy) throw new NotFoundError(`Charging policy '${id}' not found`, ChargingErrorCode.POLICY_NOT_FOUND);
     return policy;
   }
 
-  private nextPolicyId(): string {
-    const max = this.repo
-      .findAllPolicies()
-      .map((p) => Number(p.id.replace('POL-', '')))
-      .filter(Number.isFinite)
-      .reduce((a, b) => Math.max(a, b), 0);
-    return `POL-${String(max + 1).padStart(3, '0')}`;
-  }
-
   async listPolicies(): Promise<ChargingPolicyListItemDto[]> {
-    return this.repo.findAllPolicies().map((p) => ({
-      id: p.id,
-      name: p.name,
-      isActive: p.isActive,
-      startTime: p.parameters.startTime,
-      endTime: p.parameters.endTime,
-    }));
+    const policies = await this.repo.findAllPolicies();
+    return policies.map((p) => {
+      const parameters = p.parameters as unknown as ChargingPolicyParameters;
+      return {
+        id: p.id,
+        name: p.name,
+        isActive: p.isActive,
+        startTime: parameters.startTime,
+        endTime: parameters.endTime,
+      };
+    });
   }
 
   async getPolicy(id: string): Promise<ChargingPolicyDetailDto> {
-    return toDetail(this.getPolicyOrThrow(id));
+    return toDetail(await this.getPolicyOrThrow(id));
   }
 
   async createPolicy(input: ChargingPolicyInputDto): Promise<ChargingPolicyDetailDto> {
     validateInput(input, true);
-    const now = new Date();
-    const policy = this.repo.createPolicy({
-      id: this.nextPolicyId(),
-      hubId: null,
-      name: input.name!.trim(),
-      parameters: pickParameters(input),
-      isActive: false,
-      createdAt: now,
-      updatedAt: now,
-    });
+    const policy = await this.repo.createPolicy(input.name!.trim(), pickParameters(input) as ChargingPolicyParameters);
     return toDetail(policy);
   }
 
   async updatePolicy(id: string, input: ChargingPolicyInputDto): Promise<ChargingPolicyDetailDto> {
-    const policy = this.getPolicyOrThrow(id);
     validateInput(input, false);
-    const updated = this.repo.updatePolicy(id, {
-      ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-      parameters: { ...policy.parameters, ...pickParameters(input) },
-    });
-    return toDetail(updated!);
+    const updated = await this.repo.updatePolicy(id, input, pickParameters(input));
+    if (!updated) throw new NotFoundError(`Charging policy '${id}' not found`, ChargingErrorCode.POLICY_NOT_FOUND);
+    return toDetail(updated);
   }
 
   /** Only one policy is active at a time: activating one turns the others off. */
   async activatePolicy(id: string): Promise<ChargingPolicyStatusDto> {
-    this.getPolicyOrThrow(id);
-    for (const p of this.repo.findAllPolicies()) {
-      if (p.id !== id && p.isActive) this.repo.updatePolicy(p.id, { isActive: false });
-    }
-    this.repo.updatePolicy(id, { isActive: true });
+    const policy = await this.repo.activatePolicy(id);
+    if (!policy) throw new NotFoundError(`Charging policy '${id}' not found`, ChargingErrorCode.POLICY_NOT_FOUND);
     return { id, isActive: true };
   }
 
   /** When nothing is left active, the Default policy is switched back on. */
   async deactivatePolicy(id: string): Promise<ChargingPolicyStatusDto> {
-    this.getPolicyOrThrow(id);
-    this.repo.updatePolicy(id, { isActive: false });
-    if (!this.repo.findAllPolicies().some((p) => p.isActive)) {
-      this.repo.updatePolicy(DEFAULT_POLICY_ID, { isActive: true });
-    }
-    return { id, isActive: this.repo.findPolicyById(id)!.isActive };
+    const policy = await this.repo.deactivatePolicy(id, DEFAULT_POLICY_ID);
+    if (!policy) throw new NotFoundError(`Charging policy '${id}' not found`, ChargingErrorCode.POLICY_NOT_FOUND);
+    return { id, isActive: policy.isActive };
   }
 }
 

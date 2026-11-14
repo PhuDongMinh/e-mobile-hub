@@ -1,31 +1,27 @@
-import state from '../../state/memory/state.js';
+import { prisma } from '../../core/database/prisma.js';
 
 export class DashboardRepository {
-  getHubs() {
-    return state.hubs;
+  getHubsWithResources() {
+    return prisma.hub.findMany({
+      orderBy: { name: 'asc' },
+      include: {
+        vehicles: { select: { status: true } },
+        parkingSpaces: { select: { status: true } },
+        chargingPoints: { select: { status: true } },
+        incidents: { select: { status: true } },
+        managers: {
+          where: { role: 'HUB_OPERATOR' },
+          select: { fullName: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
   }
 
-  getVehicles() {
-    return state.vehicles;
-  }
-
-  getParkingSpaces() {
-    return state.parkingSpaces;
-  }
-
-  getChargingPoints() {
-    return state.chargingPoints;
-  }
-
-  getIncidents() {
-    return state.incidents;
-  }
-
-  getUsers() {
-    return state.users;
+  countVehicles() {
+    return prisma.vehicle.count();
   }
 }
 
 export const dashboardRepository = new DashboardRepository();
 export default dashboardRepository;
-
