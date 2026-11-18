@@ -5,6 +5,7 @@ import { Server } from 'socket.io';
 import { API_ROUTES } from '@e-mobile-hub/shared/routes';
 import { initializeState } from './state/initializeState.js';
 import { configureSocket } from './realtime/socket.js';
+import { registerRealtimeHandlers } from './realtime/registerHandlers.js';
 import { eventBus } from './core/events/EventBus.js';
 import authRoutes from './modules/auth/auth.routes.js';
 import reservationRoutes from './modules/bookings/reservations/reservations.routes.js';
@@ -13,7 +14,7 @@ import adminRoutes from './modules/admin/admin.routes.js';
 import userRoutes from './modules/users/user.routes.js';
 import hubsRoutes from './modules/hubs/hubs.routes.js';
 import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
-import chargingRoutes from './modules/charging/charging.routes.js';
+import { parkingRoutes, chargingRoutes } from './composition-root.js';
 import dispatchRoutes from './modules/dispatch/dispatch.routes.js';
 import maintenanceRoutes from './modules/maintenance/maintenance.routes.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
@@ -69,20 +70,13 @@ export function createApp() {
   v1Router.use('/hubs', hubsRoutes);
   v1Router.use('/maintenance', maintenanceRoutes);
   v1Router.use('/search-hubs', hubsRoutes);
+  v1Router.use('/parking', parkingRoutes);
   v1Router.use('/charging', chargingRoutes);
   v1Router.use('/dispatch-orders', dispatchRoutes);
   v1Router.use('/dispatch', dispatchRoutes);
 
   v1Router.get('/vehicles', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.vehicles ?? [] });
-  });
-
-  v1Router.get('/parking', (_req, res) => {
-    res.json({ success: true, data: globalThis.__EMH_STATE__.parkingSpaces ?? [] });
-  });
-
-  v1Router.get('/charging', (_req, res) => {
-    res.json({ success: true, data: globalThis.__EMH_STATE__.chargingPoints ?? [] });
   });
 
   v1Router.get('/incidents', (_req, res) => {
@@ -118,6 +112,8 @@ export function createApp() {
   globalThis.__EMH_EVENT_BUS__ = eventBus;
 
   configureSocket(io);
+  const cleanupRealtime = registerRealtimeHandlers(io, eventBus);
+  httpServer.on('close', cleanupRealtime);
 
   return { app, httpServer, io };
 }
