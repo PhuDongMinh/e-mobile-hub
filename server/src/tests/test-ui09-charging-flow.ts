@@ -1,0 +1,862 @@
+import assert from 'node:assert/strict';
+import {
+  ChargingPointStatus,
+  ChargingSessionStatus,
+  ParkingReservationOrigin,
+  ParkingSessionStatus,
+  ParkingSpaceStatus,
+  ReservationStatus,
+  Role,
+  VehicleStatus,
+} from '@e-mobile-hub/shared/domain/enum';
+import {
+  ChargingErrorCode,
+  HubErrorCode,
+  ParkingErrorCode,
+  SystemErrorCode,
+} from '@e-mobile-hub/shared/domain/error-codes';
+import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
+import prisma from '../core/database/prisma.js';
+import {
+  ChargingAvailableSuccessDto,
+} from '../modules/charging/charging.dto.js';
+import {
+  chargingPolicyService,
+  chargingService,
+  parkingService,
+} from '../composition-root.js';
+
+const student1 = {
+  id: 'user-student-1',
+  email: 'student@hcmut.edu.vn',
+  role: Role.STUDENT,
+  fullName: 'Student Demo',
+  managedHubId: null,
+};
+
+const student2 = {
+  id: 'user-student-2',
+  email: 'student2@hcmut.edu.vn',
+  role: Role.STUDENT,
+  fullName: 'Student Demo 2',
+  managedHubId: null,
+};
+
+const hubOp1 = {
+  id: 'user-hub-operator-1',
+  email: 'hub@demo.com',
+  role: Role.HUB_OPERATOR,
+  fullName: 'Hub Operator Demo',
+  managedHubId: 'hub-1',
+};
+
+const sysOp = {
+  id: 'user-system-operator-1',
+  email: 'sys@demo.com',
+  role: Role.SYSTEM_OPERATOR,
+  fullName: 'System Operator Demo',
+  managedHubId: null,
+};
+
+async function runChargingTests() {
+  console.log('⚡ Running UI-09 (MY_EV Bundled Design) & UI-14 Tests (PostgreSQL)...\n');
+
+  const createdChargingIds: string[] = [];
+  const createdParkingIds: string[] = [];
+  const createdPolicyIds: string[] = [];
+
+  try {
+    // Ensure demo students are not blocked from prior test/sweeper no-shows
+    await prisma.user.updateMany({
+      where: { id: { in: ['user-student-1', 'user-student-2'] } },
+      data: { blockedUntil: null },
+    });
+
+    // Offset simulated clock (+72h) so automated tests do not collide with ad-hoc manual Swagger bookings today
+    const baseNow = new Date(Date.now() + 72 * 60 * 60 * 1000);
+    const start1 = new Date(baseNow.getTime() + 10 * 60 * 1000);
+    const end1 = new Date(baseNow.getTime() + 2 * 60 * 60 * 1000);
+
+    // ================= 1. AVAILABILITY CHECKS & VALIDATION RULES =================
+    {
+      const avail = await chargingService.checkAvailability(
+        {
+          hubId: 'hub-1',
+          startTime: start1.toISOString(),
+          endTime: end1.toISOString(),
+        },
+        student1,
+        baseNow
+      );
+      assert.equal(avail.isAvailable, true);
+      const ok = avail as ChargingAvailableSuccessDto;
+      assert.ok(ok.availablePorts >= 2);
+      assert.equal(ok.charger.code, 'CP-01');
+      assert.equal(ok.charger.slotNumber, 'P-E01');
+
+      // Preferred charger
+      const preferred = await chargingService.checkAvailability(
+        {
+          hubId: 'hub-1',
+          startTime: start1.toISOString(),
+          endTime: end1.toISOString(),
+          chargerId: 'charging-2',
+        },
+        student1,
+        baseNow
+      );
+      assert.equal(preferred.isAvailable, true);
+      assert.equal((preferred as ChargingAvailableSuccessDto).charger.id, 'charging-2');
+
+      // Duration < 30m rejected
+      try {
+        await chargingService.checkAvailability(
+          {
+            hubId: 'hub-1',
+            startTime: start1.toISOString(),
+            endTime: new Date(start1.getTime() + 20 * 60 * 1000).toISOString(),
+          },
+          student1,
+          baseNow
+        );
+        assert.fail('Should reject duration < 30m');
+      } catch (err: any) {
+        assert.equal(err.errorCode, ChargingErrorCode.CHARGING_DURATION_TOO_SHORT);
+      }
+
+      // Non-existent bookingCode -> 404 (not silent fallback!)
+      try {
+        await chargingService.createChargingRequest(
+          {
+            hubId: 'hub-1',
+            bookingCode: 'PK-DOES-NOT-EXIST',
+            startTime: start1.toISOString(),
+            endTime: end1.toISOString(),
+          },
+          student1.id,
+          baseNow
+        );
+        assert.fail('Must return 404 when an explicit non-existent bookingCode is passed');
+      } catch (err: any) {
+        assert.equal(err.statusCode, 404);
+        assert.equal(err.errorCode, ParkingErrorCode.PARKING_RESERVATION_NOT_FOUND);
+      }
+
+      // Plain parking booking without a mounted charger -> 400 PARKING_SPACE_HAS_NO_CHARGER
+      // (Avoid relying on stale seeded PK-SEED01 which a background ParkingSweeperWorker marks EXPIRED.)
+      const plainPark = await parkingService.createReservation(
+        {
+          hubId: 'hub-1',
+          slotId: 'parking-1',
+          startTime: new Date(baseNow.getTime() + 45 * 60 * 1000).toISOString(),
+          endTime: new Date(baseNow.getTime() + 90 * 60 * 1000).toISOString(),
+        },
+        student1.id
+      );
+      createdParkingIds.push(plainPark.id);
+
+      try {
+        await chargingService.createChargingRequest(
+          {
+            hubId: 'hub-1',
+            bookingCode: plainPark.bookingCode,
+            startTime: new Date(baseNow.getTime() + 45 * 60 * 1000).toISOString(),
+            endTime: new Date(baseNow.getTime() + 90 * 60 * 1000).toISOString(),
+          },
+          student1.id,
+          baseNow
+        );
+        assert.fail('Must block charging overlay onto a non-charger parking booking');
+      } catch (err: any) {
+        assert.equal(err.statusCode, 400);
+        assert.equal(err.errorCode, ChargingErrorCode.PARKING_SPACE_HAS_NO_CHARGER);
+      } finally {
+        await parkingService.cancelReservation(plainPark.bookingCode, student1, baseNow);
+      }
+
+      // Missing hub -> 404
+      try {
+        await chargingService.checkAvailability(
+          { hubId: 'hub-999', startTime: start1.toISOString(), endTime: end1.toISOString() },
+          student1,
+          baseNow
+        );
+        assert.fail('Should reject missing hub');
+      } catch (err: any) {
+        assert.equal(err.errorCode, HubErrorCode.HUB_NOT_FOUND);
+      }
+
+      console.log('✅ Part 1: Charging availability, 404 typo guard, <30m rule & no-charger guard passed');
+    }
+
+    // ================= 2. USE CASE A: CHARGING_BUNDLE (Direct Charging -> Hidden Parking) =================
+    {
+      const immediateStart = new Date(baseNow.getTime());
+      const immediateEnd = new Date(baseNow.getTime() + 90 * 60 * 1000);
+
+      const req = await chargingService.createChargingRequest(
+        {
+          hubId: 'hub-1',
+          startTime: immediateStart.toISOString(),
+          endTime: immediateEnd.toISOString(),
+          chargerId: 'charging-1',
+        },
+        student1.id,
+        baseNow
+      );
+      createdChargingIds.push(req.reservationId);
+      createdParkingIds.push(req.parkingReservationId);
+
+      assert.equal(req.origin, ParkingReservationOrigin.CHARGING_BUNDLE);
+      assert.match(req.sessionId, /^CHG-\d{4,6}$/);
+      assert.match(req.parkingBookingCode, /^PK-/);
+
+      // Hardware status immediately in HELD window -> BOTH RESERVED!
+      const spaceHeld = await prisma.parkingSpace.findUnique({ where: { id: 'parking-cp-1' } });
+      const chargerHeld = await prisma.chargingPoint.findUnique({ where: { id: 'charging-1' } });
+      assert.equal(spaceHeld?.status, ParkingSpaceStatus.RESERVED);
+      assert.equal(chargerHeld?.status, ChargingPointStatus.RESERVED);
+
+      // Hidden from Student's plain Parking reservation list!
+      const parkingList = await parkingService.listReservations(student1);
+      assert.equal(parkingList.some((p) => p.id === req.parkingReservationId), false);
+
+      // Concurrent conflicting booking on charging-1 rejected
+      try {
+        await chargingService.createChargingRequest(
+          {
+            hubId: 'hub-1',
+            startTime: immediateStart.toISOString(),
+            endTime: immediateEnd.toISOString(),
+            chargerId: 'charging-1',
+          },
+          student2.id,
+          baseNow
+        );
+        assert.fail('Should reject overlapping time window on same charger/space');
+      } catch (err: any) {
+        assert.equal(err.statusCode, 409);
+        assert.equal(err.errorCode, ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT);
+      }
+
+      // Ownership check -> 403
+      try {
+        await chargingService.getSessionDetail(req.sessionId, student2, baseNow);
+        assert.fail('Should enforce 403 ownership check');
+      } catch (err: any) {
+        assert.equal(err.statusCode, 403);
+        assert.equal(err.errorCode, SystemErrorCode.FORBIDDEN);
+      }
+
+      // plugIn auto-checks-in companion ParkingSession (PARKED) + ChargingSession (CHARGING)
+      const plugInTime = new Date(baseNow.getTime() + 2 * 60 * 1000);
+      const plugged = await chargingService.plugInSession(req.sessionId, student1, plugInTime);
+      assert.equal(plugged.status, ChargingSessionStatus.CHARGING);
+      assert.equal(plugged.battery, null);
+
+      const dbParkSess = await prisma.parkingSession.findUnique({
+        where: { parkingReservationId: req.parkingReservationId },
+      });
+      const dbChargerPlug = await prisma.chargingPoint.findUnique({ where: { id: 'charging-1' } });
+      const dbSpacePlug = await prisma.parkingSpace.findUnique({ where: { id: 'parking-cp-1' } });
+      assert.equal(dbParkSess?.status, ParkingSessionStatus.PARKED);
+      assert.equal(dbSpacePlug?.status, ParkingSpaceStatus.OCCUPIED);
+      assert.equal(dbChargerPlug?.status, ChargingPointStatus.CHARGING);
+
+      // stopCharging on CHARGING_BUNDLE closes BOTH & frees BOTH hardware entities immediately!
+      const stopTime = new Date(plugInTime.getTime() + 30 * 60 * 1000);
+      const stopped = await chargingService.stopCharging(req.sessionId, student1, stopTime);
+      assert.equal(stopped.status, 'COMPLETED');
+      assert.equal(stopped.parkingReleased, true);
+      assert.ok(stopped.totalEnergyKwh > 0);
+
+      const dbParkAfter = await prisma.parkingReservation.findUnique({
+        where: { id: req.parkingReservationId },
+      });
+      const dbChargerAfter = await prisma.chargingPoint.findUnique({ where: { id: 'charging-1' } });
+      const dbSpaceAfter = await prisma.parkingSpace.findUnique({ where: { id: 'parking-cp-1' } });
+      assert.equal(dbParkAfter?.status, ReservationStatus.COMPLETED);
+      assert.equal(dbParkAfter?.chargingRequested, false);
+      assert.equal(dbChargerAfter?.status, ChargingPointStatus.AVAILABLE);
+      assert.equal(dbSpaceAfter?.status, ParkingSpaceStatus.AVAILABLE);
+
+      // cancelSession on a CHARGING_BUNDLE cancels BOTH
+      const cancelBundle = await chargingService.createChargingRequest(
+        {
+          hubId: 'hub-1',
+          startTime: immediateStart.toISOString(),
+          endTime: immediateEnd.toISOString(),
+          chargerId: 'charging-1',
+        },
+        student2.id,
+        baseNow
+      );
+      createdChargingIds.push(cancelBundle.reservationId);
+      createdParkingIds.push(cancelBundle.parkingReservationId);
+
+      const cancelled = await chargingService.cancelSession(cancelBundle.sessionId, student2, baseNow);
+      assert.equal(cancelled.parkingCancelled, true);
+      const dbCancelPark = await prisma.parkingReservation.findUnique({
+        where: { id: cancelBundle.parkingReservationId },
+      });
+      assert.equal(dbCancelPark?.status, ReservationStatus.CANCELLED);
+
+      console.log('✅ Part 2: Use Case A (CHARGING_BUNDLE: hidden parking, dual plug-in, dual stop & dual cancel) passed');
+    }
+
+    // ================= 3. USE CASE B: DIRECT_PARKING SUBSET WINDOW, NO-SHOW BY chargingStart & RE-BOOK =================
+    {
+      const pStart = new Date(baseNow.getTime());
+      const pEnd = new Date(baseNow.getTime() + 4 * 60 * 60 * 1000);
+      const cStart = new Date(baseNow.getTime() + 60 * 60 * 1000); // +1h inside +4h parking window
+      const cEnd = new Date(baseNow.getTime() + 3 * 60 * 60 * 1000); // +3h inside +4h parking window
+
+      // Subset outside parking boundary -> rejected 400
+      try {
+        await chargingService.createChargingRequest(
+          {
+            hubId: 'hub-1',
+            fromParkingFlow: true,
+            parkingStartTime: pStart.toISOString(),
+            parkingEndTime: pEnd.toISOString(),
+            startTime: cStart.toISOString(),
+            endTime: new Date(pEnd.getTime() + 30 * 60 * 1000).toISOString(),
+            chargerId: 'charging-2',
+          },
+          student1.id,
+          baseNow
+        );
+        assert.fail('Must reject charging sub-window extending outside parking window');
+      } catch (err: any) {
+        assert.equal(err.errorCode, ChargingErrorCode.CHARGING_WINDOW_OUTSIDE_PARKING);
+      }
+
+      // Valid Use Case B subset window
+      const reqB = await chargingService.createChargingRequest(
+        {
+          hubId: 'hub-1',
+          fromParkingFlow: true,
+          parkingStartTime: pStart.toISOString(),
+          parkingEndTime: pEnd.toISOString(),
+          startTime: cStart.toISOString(),
+          endTime: cEnd.toISOString(),
+          slotId: 'parking-cp-2',
+          chargerId: 'charging-2',
+        },
+        student1.id,
+        baseNow
+      );
+      createdChargingIds.push(reqB.reservationId);
+      createdParkingIds.push(reqB.parkingReservationId);
+
+      assert.equal(reqB.origin, ParkingReservationOrigin.DIRECT_PARKING);
+
+      // Visible in student Parking list!
+      const parkingList = await parkingService.listReservations(student1);
+      const foundPark = parkingList.find((p) => p.id === reqB.parkingReservationId);
+      assert.ok(foundPark);
+      assert.equal(foundPark?.chargingRequested, true);
+
+      // Student checks in Parking at pStart + 5m -> BOTH parking-cp-2 and charging-2 become OCCUPIED
+      await parkingService.checkIn(reqB.parkingBookingCode, student1, new Date(pStart.getTime() + 5 * 60 * 1000));
+
+      // Cancel CHG-1 -> keeps PK-1 intact (chargingRequested=false) AND hardware stays OCCUPIED because car is PARKED
+      const cancelB = await chargingService.cancelSession(
+        reqB.sessionId,
+        student1,
+        new Date(pStart.getTime() + 10 * 60 * 1000)
+      );
+      assert.equal(cancelB.parkingCancelled, false);
+
+      const parkAfterCancel = await prisma.parkingReservation.findUnique({
+        where: { id: reqB.parkingReservationId },
+      });
+      const chargerAfterCancel = await prisma.chargingPoint.findUnique({ where: { id: 'charging-2' } });
+      assert.equal(parkAfterCancel?.status, ReservationStatus.CHECKED_IN);
+      assert.equal(parkAfterCancel?.chargingRequested, false);
+      assert.equal(chargerAfterCancel?.status, ChargingPointStatus.OCCUPIED);
+
+      // Re-book charging CHG-2 onto the SAME existing PK reservation on charger bay! (Partial Unique Index allows it!)
+      const rebookStart = new Date(baseNow.getTime() + 70 * 60 * 1000);
+      const rebookEnd = new Date(baseNow.getTime() + 150 * 60 * 1000);
+      const chg2 = await chargingService.createChargingRequest(
+        {
+          hubId: 'hub-1',
+          bookingCode: reqB.parkingBookingCode,
+          startTime: rebookStart.toISOString(),
+          endTime: rebookEnd.toISOString(),
+        },
+        student1.id,
+        new Date(pStart.getTime() + 12 * 60 * 1000)
+      );
+      createdChargingIds.push(chg2.reservationId);
+
+      // At rebookStart - 40m (already parked): NOT expired as charging no-show yet!
+      const notExpiredDetail = await chargingService.getSessionDetail(
+        chg2.sessionId,
+        student1,
+        new Date(rebookStart.getTime() - 40 * 60 * 1000)
+      );
+      assert.equal(notExpiredDetail.status, 'CONFIRMED');
+
+      // At rebookStart + 20m (> 15m hold after chargingStart): charging expires, Parking stays PARKED!
+      const expiredSweep = await chargingService.sweepChargingSessions(
+        new Date(rebookStart.getTime() + 20 * 60 * 1000)
+      );
+      assert.ok(expiredSweep.expiredHoldCount >= 1);
+
+      const chg2AfterSweep = await prisma.chargingReservation.findUnique({
+        where: { id: chg2.reservationId },
+      });
+      const parkAfterChgExp = await prisma.parkingReservation.findUnique({
+        where: { id: reqB.parkingReservationId },
+      });
+      const chargerAfterChgExp = await prisma.chargingPoint.findUnique({ where: { id: 'charging-2' } });
+      assert.equal(chg2AfterSweep?.status, ReservationStatus.EXPIRED);
+      assert.equal(parkAfterChgExp?.status, ReservationStatus.CHECKED_IN);
+      assert.equal(parkAfterChgExp?.chargingRequested, false);
+      assert.equal(chargerAfterChgExp?.status, ChargingPointStatus.OCCUPIED);
+
+      // Clean exit parking -> releases BOTH parking-cp-2 and charging-2 to AVAILABLE
+      await parkingService.endParking(
+        reqB.parkingBookingCode,
+        student1,
+        new Date(rebookStart.getTime() + 25 * 60 * 1000)
+      );
+      const chargerFinal = await prisma.chargingPoint.findUnique({ where: { id: 'charging-2' } });
+      assert.equal(chargerFinal?.status, ChargingPointStatus.AVAILABLE);
+
+      // Clear any synthetic no-show penalty triggered by the Part 3 sweep test before running Part 6
+      await prisma.user.updateMany({
+        where: { id: { in: ['user-student-1', 'user-student-2'] } },
+        data: { blockedUntil: null },
+      });
+
+      console.log('✅ Part 3: Use Case B subset window, cancel->keep parking, re-book CHG-2 (Partial Unique Index), & chargingStart no-show passed');
+    }
+
+    // ================= 4. UI-14 SMART CHARGING POLICIES ON POSTGRESQL =================
+    {
+      const listBefore = await chargingPolicyService.listPolicies();
+      assert.ok(listBefore.some((p) => p.id === 'POL-001'));
+
+      const created = await chargingPolicyService.createPolicy({
+        name: 'Test Night Policy',
+        startTime: '22:00',
+        endTime: '23:30',
+        days: ['Mon', 'Wed', 'Fri'],
+        priority: 'departure_first',
+        minimumVehicleBatteryPercent: 25,
+        maximumConcurrentSessions: 8,
+      });
+      createdPolicyIds.push(created.id);
+      assert.equal(created.isActive, false);
+
+      const updated = await chargingPolicyService.updatePolicy(created.id, {
+        maximumConcurrentSessions: 12,
+      });
+      assert.equal(updated.maximumConcurrentSessions, 12);
+
+      const act = await chargingPolicyService.activatePolicy(created.id);
+      assert.equal(act.isActive, true);
+      const pol1While = await chargingPolicyService.getPolicy('POL-001');
+      assert.equal(pol1While.isActive, false);
+
+      const deact = await chargingPolicyService.deactivatePolicy(created.id);
+      assert.equal(deact.isActive, false);
+      const pol1After = await chargingPolicyService.getPolicy('POL-001');
+      assert.equal(pol1After.isActive, true);
+
+      console.log('✅ Part 4: UI-14 SmartChargingPolicy Prisma CRUD & atomic activation passed');
+    }
+
+    // ================= 5. HUB_VEHICLE FLEET QUEUE + SMART CHARGING POLICY =================
+    {
+      await assert.rejects(
+        () => chargingService.listFleetQueue('hub-2', hubOp1),
+        (err: any) => err.errorCode === HubErrorCode.HUB_ACCESS_FORBIDDEN
+      );
+
+      await assert.rejects(
+        () =>
+          chargingService.createFleetChargingRequest(
+            { vehicleId: 'vehicle-5', hubId: 'hub-1', batterySoc: 45 },
+            hubOp1,
+            baseNow
+          ),
+        (err: any) => err.errorCode === ChargingErrorCode.VEHICLE_BATTERY_NOT_ELIGIBLE
+      );
+
+      const tReq1 = new Date(baseNow.getTime());
+      const q5 = await chargingService.createFleetChargingRequest(
+        { vehicleId: 'vehicle-5', hubId: 'hub-1', batterySoc: 28, targetBattery: 80 },
+        hubOp1,
+        tReq1
+      );
+      createdChargingIds.push(q5.reservationId);
+      assert.equal(q5.status, 'PENDING');
+      assert.ok(q5.sessionId.startsWith('FLT-'));
+
+      const tReq2 = new Date(baseNow.getTime() + 5000);
+      const q7 = await chargingService.createFleetChargingRequest(
+        { vehicleId: 'vehicle-7', hubId: 'hub-1', batterySoc: 12, targetBattery: 85 },
+        hubOp1,
+        tReq2
+      );
+      createdChargingIds.push(q7.reservationId);
+
+      // Duplicate active fleet request for vehicle-5 rejected
+      await assert.rejects(
+        () =>
+          chargingService.createFleetChargingRequest(
+            { vehicleId: 'vehicle-5', hubId: 'hub-1', batterySoc: 25 },
+            hubOp1,
+            tReq2
+          ),
+        (err: any) => err.errorCode === ChargingErrorCode.ACTIVE_SESSION_EXISTS
+      );
+
+      // Student cannot inspect HUB_VEHICLE reservation even though userId is null
+      await assert.rejects(
+        () => chargingService.getSessionDetail(q5.sessionId, student1, baseNow),
+        (err: any) => err.errorCode === SystemErrorCode.FORBIDDEN
+      );
+
+      // Under POL-001 (fifo), vehicle-5 comes before vehicle-7
+      const fifoQueue = await chargingService.listFleetQueue('hub-1', hubOp1, tReq2);
+      assert.equal(fifoQueue.appliedPolicy.id, 'POL-001');
+      assert.equal(fifoQueue.appliedPolicy.priority, 'fifo');
+      const fifoIds = fifoQueue.items
+        .filter((i) => i.vehicleId === 'vehicle-5' || i.vehicleId === 'vehicle-7')
+        .map((i) => i.vehicleId);
+      assert.deepEqual(fifoIds, ['vehicle-5', 'vehicle-7']);
+
+      // Activate POL-004 (Mon-Fri 16:00-20:00 +07:00, battery_first, minBat: 30)
+      await chargingPolicyService.activatePolicy('POL-004');
+      const mondayPeakNow = new Date('2026-11-16T17:30:00+07:00');
+      const peakQueue = await chargingService.listFleetQueue('hub-1', hubOp1, mondayPeakNow);
+      assert.equal(peakQueue.appliedPolicy.id, 'POL-004');
+      assert.equal(peakQueue.appliedPolicy.priority, 'battery_first');
+      const peakIds = peakQueue.items
+        .filter((i) => i.vehicleId === 'vehicle-5' || i.vehicleId === 'vehicle-7')
+        .map((i) => i.vehicleId);
+      assert.deepEqual(peakIds, ['vehicle-7', 'vehicle-5']);
+
+      // Outside POL-004 window (Sunday 10:00 +07:00) falls back to POL-001 (fifo)
+      const sundayMorningNow = new Date('2026-11-15T10:00:00+07:00');
+      const fallbackQueue = await chargingService.listFleetQueue('hub-1', hubOp1, sundayMorningNow);
+      assert.equal(fallbackQueue.appliedPolicy.id, 'POL-001');
+
+      // Test maxConcurrentSessions enforcement with a strict cap policy
+      const strictCapPolicy = await chargingPolicyService.createPolicy({
+        name: 'Test Strict Concurrency Cap 1',
+        startTime: '00:00',
+        endTime: '23:59',
+        days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+        priority: 'battery_first',
+        minimumVehicleBatteryPercent: 30,
+        maximumConcurrentSessions: 1,
+      });
+      createdPolicyIds.push(strictCapPolicy.id);
+      await chargingPolicyService.activatePolicy(strictCapPolicy.id);
+
+      // Plug in vehicle-7 (auto-selects FLEXIBLE bay P-E02 / charging-2, skips PRIVATE_ONLY charging-1)
+      const plugNow = new Date(baseNow.getTime() + 10_000);
+      const plugged7 = await chargingService.plugInFleetSession(
+        q7.sessionId,
+        undefined,
+        hubOp1,
+        plugNow
+      );
+      assert.equal(plugged7.status, ChargingSessionStatus.CHARGING);
+      assert.equal(plugged7.chargerId, 'charging-2');
+      assert.equal(plugged7.slotId, 'parking-cp-2');
+
+      const [veh7Busy, ch2Busy, sp2Busy] = await Promise.all([
+        prisma.vehicle.findUniqueOrThrow({ where: { id: 'vehicle-7' } }),
+        prisma.chargingPoint.findUniqueOrThrow({ where: { id: 'charging-2' } }),
+        prisma.parkingSpace.findUniqueOrThrow({ where: { id: 'parking-cp-2' } }),
+      ]);
+      assert.equal(veh7Busy.status, VehicleStatus.CHARGING);
+      assert.equal(ch2Busy.status, ChargingPointStatus.CHARGING);
+      assert.equal(sp2Busy.status, ParkingSpaceStatus.OCCUPIED);
+
+      // Concurrent session cap = 1 blocks vehicle-5 plug-in
+      await assert.rejects(
+        () => chargingService.plugInFleetSession(q5.sessionId, undefined, hubOp1, plugNow),
+        (err: any) => err.errorCode === ChargingErrorCode.CHARGING_PORTS_FULL
+      );
+
+      // Explicit chargerId pointing to PRIVATE_ONLY bay (charging-1) is also rejected
+      await chargingPolicyService.activatePolicy('POL-001');
+      await assert.rejects(
+        () =>
+          chargingService.plugInFleetSession(
+            q5.sessionId,
+            { chargerId: 'charging-1' },
+            hubOp1,
+            plugNow
+          ),
+        (err: any) => err.errorCode === ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
+      );
+
+      // Stop vehicle-7 below 30% -> UNAVAILABLE + resources released
+      const stopNow7 = new Date(plugNow.getTime() + 10 * 60_000);
+      const stopped7 = await chargingService.stopFleetSession(
+        q7.sessionId,
+        { finalBattery: 25 },
+        hubOp1,
+        stopNow7
+      );
+      assert.equal(stopped7.status, 'COMPLETED');
+      assert.equal(stopped7.finalBattery, 25);
+
+      const [veh7After, ch2Free, sp2Free] = await Promise.all([
+        prisma.vehicle.findUniqueOrThrow({ where: { id: 'vehicle-7' } }),
+        prisma.chargingPoint.findUniqueOrThrow({ where: { id: 'charging-2' } }),
+        prisma.parkingSpace.findUniqueOrThrow({ where: { id: 'parking-cp-2' } }),
+      ]);
+      assert.equal(veh7After.status, VehicleStatus.UNAVAILABLE);
+      assert.equal(veh7After.currentBatterySoc, 25);
+      assert.equal(ch2Free.status, ChargingPointStatus.AVAILABLE);
+      assert.equal(sp2Free.status, ParkingSpaceStatus.AVAILABLE);
+
+      // Plug in vehicle-5 via SYSTEM_OPERATOR & stop at 85% -> AVAILABLE
+      await chargingService.plugInFleetSession(q5.sessionId, { chargerId: 'charging-2' }, sysOp, stopNow7);
+      const stopNow5 = new Date(stopNow7.getTime() + 15 * 60_000);
+      const stopped5 = await chargingService.stopFleetSession(
+        q5.sessionId,
+        { finalBattery: 85 },
+        sysOp,
+        stopNow5
+      );
+      assert.equal(stopped5.status, 'COMPLETED');
+      assert.equal(stopped5.finalBattery, 85);
+
+      const veh5After = await prisma.vehicle.findUniqueOrThrow({ where: { id: 'vehicle-5' } });
+      assert.equal(veh5After.status, VehicleStatus.AVAILABLE);
+      assert.equal(veh5After.currentBatterySoc, 85);
+
+      console.log('✅ Part 5: HUB_VEHICLE fleet queue, SmartChargingPolicy priority/concurrency & plug-in/stop passed');
+    }
+
+    // ================= 6. 1.A.2 RESCHEDULE & 1.A.5 HANDLE CHARGER FAULT =================
+    {
+      const rBase = new Date(baseNow.getTime() + 12 * 60 * 60 * 1000);
+      const rStart1 = new Date(rBase.getTime());
+      const rEnd1 = new Date(rBase.getTime() + 60 * 60_000);
+
+      const bundle = await chargingService.createChargingRequest(
+        {
+          hubId: 'hub-1',
+          startTime: rStart1.toISOString(),
+          endTime: rEnd1.toISOString(),
+          chargerId: 'charging-1',
+        },
+        student1.id,
+        baseNow
+      );
+      createdChargingIds.push(bundle.reservationId);
+      createdParkingIds.push(bundle.parkingReservationId);
+
+      // Reschedule while charging-1 is free -> stays charging-1 & updates both Charging + Parking
+      const rStart2 = new Date(rBase.getTime() + 2 * 60 * 60_000);
+      const rEnd2 = new Date(rBase.getTime() + 3.5 * 60 * 60_000);
+      const sameChargerMoved = await chargingService.rescheduleSession(
+        bundle.sessionId,
+        { startTime: rStart2.toISOString(), endTime: rEnd2.toISOString() },
+        student1,
+        baseNow
+      );
+      assert.equal(sameChargerMoved.chargerId, 'charging-1');
+      const parkMoved = await prisma.parkingReservation.findUniqueOrThrow({
+        where: { id: bundle.parkingReservationId },
+      });
+      assert.equal(new Date(parkMoved.startTime).getTime(), rStart2.getTime());
+
+      // Report charger fault on charging-1 -> sets charging-1 FAULTED, parking-cp-1 MAINTENANCE, moves bundle -> charging-2!
+      const faultRes = await chargingService.handleChargerFault('charging-1', 'Contactor error', baseNow);
+      assert.equal(faultRes.status, ParkingSpaceStatus.MAINTENANCE);
+      assert.equal(faultRes.affectedReservationsCount, 1);
+      assert.equal(faultRes.resolutions[0]?.reallocated, true);
+      assert.equal(faultRes.resolutions[0]?.newChargerId, 'charging-2');
+      assert.equal(faultRes.resolutions[0]?.newSlotId, 'parking-cp-2');
+
+      await chargingService.cancelSession(bundle.sessionId, student1, baseNow);
+      await prisma.chargingPoint.update({
+        where: { id: 'charging-1' },
+        data: { status: ChargingPointStatus.OPERATIONAL },
+      });
+      await prisma.parkingSpace.update({
+        where: { id: 'parking-cp-1' },
+        data: { status: ParkingSpaceStatus.AVAILABLE },
+      });
+
+      // Use Case B: DIRECT_PARKING checked-in -> reschedule sub-window allowed on same charger, cannot switch charger
+      const dpStart = new Date(baseNow.getTime() + 2 * 60_000);
+      const dpEnd = new Date(baseNow.getTime() + 4 * 60 * 60_000);
+      const dcStart = new Date(baseNow.getTime() + 60 * 60_000);
+      const dcEnd = new Date(baseNow.getTime() + 2 * 60 * 60_000);
+      const directB = await chargingService.createChargingRequest(
+        {
+          hubId: 'hub-1',
+          fromParkingFlow: true,
+          parkingStartTime: dpStart.toISOString(),
+          parkingEndTime: dpEnd.toISOString(),
+          startTime: dcStart.toISOString(),
+          endTime: dcEnd.toISOString(),
+          chargerId: 'charging-2',
+        },
+        student2.id,
+        baseNow
+      );
+      createdChargingIds.push(directB.reservationId);
+      createdParkingIds.push(directB.parkingReservationId);
+
+      await parkingService.checkIn(directB.parkingBookingCode, student2, new Date(dpStart.getTime() + 60_000));
+
+      await assert.rejects(
+        () =>
+          chargingService.rescheduleSession(
+            directB.sessionId,
+            {
+              startTime: new Date(dpStart.getTime() + 90 * 60_000).toISOString(),
+              endTime: new Date(dpStart.getTime() + 150 * 60_000).toISOString(),
+              chargerId: 'charging-1',
+            },
+            student2,
+            dpStart
+          ),
+        (err: any) => err.errorCode === ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
+      );
+
+      const newSubStart = new Date(dpStart.getTime() + 90 * 60_000);
+      const newSubEnd = new Date(dpStart.getTime() + 150 * 60_000);
+      const reschedB = await chargingService.rescheduleSession(
+        directB.sessionId,
+        { startTime: newSubStart.toISOString(), endTime: newSubEnd.toISOString() },
+        student2,
+        dpStart
+      );
+      assert.equal(reschedB.chargerId, 'charging-2');
+      await chargingService.cancelSession(directB.sessionId, student2, dpStart);
+      await parkingService.endParking(directB.parkingBookingCode, student2, new Date(dpStart.getTime() + 120_000));
+
+      console.log('✅ Part 6: 1.A.2 rescheduleSession (Use Case A & B) & 1.A.5 handleChargerFault passed');
+    }
+
+    // ================= 7. 1.B.2 AUTO-COMPLETE AT TARGET BATTERY KEEPING OCCUPIED + EVENT =================
+    {
+      const emittedEvents: Array<{ event: string; payload: any }> = [];
+      const prevBus = (globalThis as any).__EMH_EVENT_BUS__;
+      (globalThis as any).__EMH_EVENT_BUS__ = {
+        emit(event: string, data: any) {
+          emittedEvents.push({ event, payload: data });
+        },
+      };
+
+      try {
+        const autoReq = await chargingService.createFleetChargingRequest(
+          { vehicleId: 'vehicle-7', hubId: 'hub-1', batterySoc: 78, targetBattery: 80, force: true },
+          hubOp1,
+          baseNow
+        );
+        createdChargingIds.push(autoReq.reservationId);
+
+        const plugTime = new Date(baseNow.getTime() + 1000);
+        await chargingService.plugInFleetSession(autoReq.sessionId, { chargerId: 'charging-2' }, hubOp1, plugTime);
+
+        // Advance +60s (at 10s/percent -> +6%, capped at target 80%)
+        const sweepTime = new Date(plugTime.getTime() + 60_000);
+        const sweepRes = await chargingService.sweepChargingSessions(sweepTime);
+        assert.equal(sweepRes.autoCompletedCount, 1);
+
+        const [dbVeh, dbCharger, dbSpace, dbSess] = await Promise.all([
+          prisma.vehicle.findUniqueOrThrow({ where: { id: 'vehicle-7' } }),
+          prisma.chargingPoint.findUniqueOrThrow({ where: { id: 'charging-2' } }),
+          prisma.parkingSpace.findUniqueOrThrow({ where: { id: 'parking-cp-2' } }),
+          prisma.chargingSession.findUniqueOrThrow({ where: { chargingReservationId: autoReq.reservationId } }),
+        ]);
+
+        assert.equal(dbSess.status, ChargingSessionStatus.COMPLETED);
+        assert.equal(dbSess.finalBattery, 80);
+        assert.equal(dbVeh.status, VehicleStatus.AVAILABLE);
+        assert.equal(dbVeh.currentBatterySoc, 80);
+        assert.equal(dbVeh.currentParkingSpaceId, 'parking-cp-2');
+        assert.equal(dbSpace.status, ParkingSpaceStatus.OCCUPIED);
+        assert.equal(dbCharger.status, ChargingPointStatus.OCCUPIED);
+
+        assert.ok(
+          emittedEvents.some((e) => e.event === SOCKET_EVENTS.CHARGING_FLEET_COMPLETED),
+          'Expected CHARGING_FLEET_COMPLETED event emitted for Hub Operator'
+        );
+        assert.ok(
+          emittedEvents.some((e) => e.event === SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED),
+          'Expected CHARGING_FLEET_QUEUE_UPDATED event emitted'
+        );
+
+        console.log('✅ Part 7: 1.B.2 Auto-complete at targetBattery keeping OCCUPIED + Hub Operator notification passed');
+      } finally {
+        (globalThis as any).__EMH_EVENT_BUS__ = prevBus;
+      }
+    }
+  } finally {
+    await prisma.smartChargingPolicy.updateMany({
+      where: { id: 'POL-001' },
+      data: { isActive: true },
+    });
+    await prisma.smartChargingPolicy.updateMany({
+      where: { id: { not: 'POL-001' } },
+      data: { isActive: false },
+    });
+    await prisma.vehicle.update({
+      where: { id: 'vehicle-5' },
+      data: { status: VehicleStatus.AVAILABLE, currentBatterySoc: 68.0, currentParkingSpaceId: null },
+    });
+    await prisma.vehicle.update({
+      where: { id: 'vehicle-7' },
+      data: { status: VehicleStatus.AVAILABLE, currentBatterySoc: 60.0, currentParkingSpaceId: null },
+    });
+    if (createdChargingIds.length > 0) {
+      await prisma.chargingSession.deleteMany({
+        where: { chargingReservationId: { in: createdChargingIds } },
+      });
+      await prisma.chargingReservation.deleteMany({
+        where: { id: { in: createdChargingIds } },
+      });
+    }
+    if (createdParkingIds.length > 0) {
+      await prisma.parkingSession.deleteMany({
+        where: { parkingReservationId: { in: createdParkingIds } },
+      });
+      await prisma.parkingReservation.deleteMany({
+        where: { id: { in: createdParkingIds } },
+      });
+    }
+    if (createdPolicyIds.length > 0) {
+      await prisma.smartChargingPolicy.deleteMany({
+        where: { id: { in: createdPolicyIds } },
+      });
+    }
+    await prisma.chargingPoint.updateMany({
+      where: { id: { in: ['charging-1', 'charging-2', 'charging-3', 'charging-5'] } },
+      data: { status: ChargingPointStatus.OPERATIONAL },
+    });
+    await prisma.parkingSpace.updateMany({
+      where: { id: { in: ['parking-cp-1', 'parking-cp-2', 'parking-cp-3', 'parking-cp-5'] } },
+      data: { status: ParkingSpaceStatus.AVAILABLE },
+    });
+    await prisma.user.updateMany({
+      where: { id: { in: ['user-student-1', 'user-student-2'] } },
+      data: { blockedUntil: null },
+    });
+    await prisma.$disconnect();
+  }
+
+  console.log('\n🎉 All UI-09 & UI-14 Charging Tests on PostgreSQL passed!');
+}
+
+runChargingTests().catch((err) => {
+  console.error('❌ Charging tests failed:', err);
+  process.exit(1);
+});
