@@ -81,6 +81,16 @@ export enum MaintenanceErrorCode {
   INVALID_TASK_FILTER = 'INVALID_TASK_FILTER'
 }
 
+export enum IncidentErrorCode {
+  INVALID_INCIDENT_INPUT = 'INVALID_INCIDENT_INPUT',
+  EQUIPMENT_NOT_FOUND = 'EQUIPMENT_NOT_FOUND',
+  DUPLICATE_INCIDENT = 'DUPLICATE_INCIDENT',
+  INCIDENT_NOT_FOUND = 'INCIDENT_NOT_FOUND',
+  INVALID_INCIDENT_STATE = 'INVALID_INCIDENT_STATE',
+  TEAM_NOT_FOUND = 'TEAM_NOT_FOUND',
+  CREW_UNAVAILABLE = 'CREW_UNAVAILABLE'
+}
+
 export type ErrorCode =
   | SystemErrorCode
   | UserErrorCode
@@ -90,4 +100,6 @@ export type ErrorCode =
   | ChargingErrorCode
   | ReservationErrorCode
   | TripErrorCode
-  | DispatchErrorCode;
+  | DispatchErrorCode
+  | MaintenanceErrorCode
+  | IncidentErrorCode;

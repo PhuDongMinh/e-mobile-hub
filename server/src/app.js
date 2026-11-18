@@ -16,6 +16,7 @@ import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
 import chargingRoutes from './modules/charging/charging.routes.js';
 import dispatchRoutes from './modules/dispatch/dispatch.routes.js';
 import maintenanceRoutes from './modules/maintenance/maintenance.routes.js';
+import incidentsRoutes from './modules/incidents/incidents.routes.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -68,6 +69,7 @@ export function createApp() {
   v1Router.use('/bookings/trips', tripsRoutes);
   v1Router.use('/hubs', hubsRoutes);
   v1Router.use('/maintenance', maintenanceRoutes);
+  v1Router.use('/incidents', incidentsRoutes);
   v1Router.use('/search-hubs', hubsRoutes);
   v1Router.use('/charging', chargingRoutes);
   v1Router.use('/dispatch-orders', dispatchRoutes);
@@ -83,10 +85,6 @@ export function createApp() {
 
   v1Router.get('/charging', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.chargingPoints ?? [] });
-  });
-
-  v1Router.get('/incidents', (_req, res) => {
-    res.json({ success: true, data: globalThis.__EMH_STATE__.incidents ?? [] });
   });
 
   v1Router.get('/maintenance', (_req, res) => {

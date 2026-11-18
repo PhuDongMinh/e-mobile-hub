@@ -106,6 +106,7 @@ export enum DispatchOrderStatus {
 export enum IncidentTargetType {
   VEHICLE = 'VEHICLE',               // Vehicle issue (flat tire, battery fault)
   CHARGING_POINT = 'CHARGING_POINT', // Entire charging point issue (power loss, mainboard)
+  CONNECTOR = 'CONNECTOR',           // A single connector/port of a charging point
   PARKING_SPACE = 'PARKING_SPACE',   // Dock lock or sensor issue
   HUB_FACILITY = 'HUB_FACILITY'      // General hub infrastructure issue (power outage, flood)
 }
@@ -119,11 +120,13 @@ export enum IncidentSeverity {
 
 export enum IncidentStatus {
   REPORTED = 'REPORTED',             // Reported by user/operator
+  INVESTIGATING = 'INVESTIGATING',   // Classified by the System Operator, waiting for dispatch
   ASSIGNED = 'ASSIGNED',             // Assigned to a technician
   IN_PROGRESS = 'IN_PROGRESS',       // Technician is working on it
   RESOLVED = 'RESOLVED',             // Fixed, awaiting operator verification
   CLOSED = 'CLOSED',                 // Ticket closed by operator
-  REJECTED = 'REJECTED'              // False report or spam
+  REJECTED = 'REJECTED',             // False report or spam
+  DISMISSED = 'DISMISSED'            // Closed without repair
 }
 
 export enum SimulationScenarioStatus {
