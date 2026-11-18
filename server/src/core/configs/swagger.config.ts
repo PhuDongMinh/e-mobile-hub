@@ -1,4 +1,9 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import swaggerJsDoc, { Options } from 'swagger-jsdoc';
+
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const modulesGlobBase = path.resolve(currentDir, '../../modules').replace(/\\/g, '/');
 
 export const swaggerOptions: Options = {
   failOnErrors: false,
@@ -69,9 +74,9 @@ export const swaggerOptions: Options = {
     },
   },
   apis: [
-    './src/modules/**/*.routes.ts',
-    './src/modules/**/*.routes.js',
-    './src/modules/**/*.dto.ts',
+    `${modulesGlobBase}/**/*.routes.ts`,
+    `${modulesGlobBase}/**/*.routes.js`,
+    `${modulesGlobBase}/**/*.dto.ts`,
   ],
 };
 

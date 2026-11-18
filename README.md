@@ -14,11 +14,16 @@ This repository is a monorepo for the E-Mobile Hub university project. The archi
 
 ## 🚀 Quickstart: Cài Đặt & Khởi Chạy Dự Án
 
-### 1. Cài Đặt Dependencies
+### 1. Cài Đặt Dependencies & Sinh Prisma Client
 
 ```bash
 npm install
 ```
+
+> 💡 **Lưu ý cho Teammates (Prisma Client):** Thư mục `server/src/generated/prisma/` là code sinh tự động (được đưa vào `.gitignore`). Lệnh `npm install` sẽ tự động chạy `postinstall` (`npm run db:generate`) để sinh Prisma Client cục bộ trong `server/src/generated/prisma/`. Mỗi khi kéo code mới có thay đổi `server/prisma/schema.prisma`, chỉ cần chạy lại:
+> ```bash
+> npm run db:generate
+> ```
 
 ### 2. Khởi Chạy Database Với Docker
 Hệ thống cơ sở dữ liệu sử dụng **PostgreSQL 18** chạy qua Docker và quản lý cấu trúc bảng bằng **Prisma ORM**. Để khởi chạy database với đầy đủ dữ liệu mẫu sẵn có, bạn chỉ cần thực hiện 4 bước sau:

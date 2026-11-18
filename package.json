@@ -11,7 +11,13 @@
     "dev": "concurrently -n client,server -c cyan,magenta \"npm run dev --workspace client\" \"npm run dev --workspace server\"",
     "dev:client": "npm run dev --workspace client",
     "dev:server": "npm run dev --workspace server",
-    "build": "npm run build --workspace client"
+    "build": "npm run build --workspace client",
+    "db:generate": "npm exec --workspace=server -- prisma generate",
+    "postinstall": "npm run db:generate",
+    "typecheck:shared": "tsc -b shared",
+    "typecheck:client": "tsc --noEmit -p client/tsconfig.json",
+    "typecheck:server": "tsc -b shared && tsc --noEmit -p server/tsconfig.json",
+    "typecheck": "npm run typecheck:shared && npm run typecheck:client && npm run typecheck:server"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",

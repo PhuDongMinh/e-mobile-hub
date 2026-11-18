@@ -68,6 +68,11 @@ export enum ReservationType {
   PRIVATE_CHARGING = 'PRIVATE_CHARGING'  // Booking a charging session for private vehicle
 }
 
+export enum ParkingReservationOrigin {
+  DIRECT_PARKING = 'DIRECT_PARKING',     // Booked from Parking screen (optionally bundled with Charging)
+  CHARGING_BUNDLE = 'CHARGING_BUNDLE'    // Booked directly from Charging screen (hidden companion Parking)
+}
+
 export enum ReservationStatus {
   PENDING = 'PENDING',               // Newly created, waiting for resource confirmation
   CONFIRMED = 'CONFIRMED',           // Successfully reserved
@@ -84,16 +89,13 @@ export enum TripStatus {
 }
 
 export enum ParkingSessionStatus {
-  BOOKED = 'BOOKED',                 // UPDATE
-  HELD = 'HELD',                     // UPDATE
-  PARKED = 'PARKED',                 // UPDATE
-  REJECT = 'REJECT'                  // UPDATE
+  PARKED = 'PARKED',                 // Vehicle physically checked into parking space
+  COMPLETED = 'COMPLETED'            // Vehicle checked out (normal or early exit)
 }
 
 export enum ChargingSessionStatus {
-  CONFIRM = 'CONFIRM',               // UPDATE
-  CHARGING = 'CHARGING',             // UPDATE
-  REJECT = 'REJECT'                  // UPDATE
+  CHARGING = 'CHARGING',             // Actively charging after plug-in
+  COMPLETED = 'COMPLETED'            // Charging stopped / target reached
 }
 
 export enum DispatchOrderStatus {
