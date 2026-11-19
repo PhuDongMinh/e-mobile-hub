@@ -1,118 +1,151 @@
-export type HubServiceMode = 'ride' | 'parking' | 'charging';
+import type { HubServiceMode } from '@e-mobile-hub/shared/domain/enum';
 
-export interface SearchHubsRequestDto {
-  service?: HubServiceMode | string;
-  search?: string;
-  locationName?: string;
-  lat?: number;
-  lng?: number;
-  latitude?: number;
-  longitude?: number;
-  startLat?: number;
-  startLng?: number;
-  destLat?: number;
-  destLng?: number;
-  destinationLat?: number;
-  destinationLng?: number;
-  dropoffLat?: number;
-  dropoffLng?: number;
-  radius?: number;
-  maxDistance?: number;
-  startTime?: string;
-  endTime?: string;
-}
+export type { HubServiceMode };
 
-export interface HubLocationDto {
-  latitude: number;
-  longitude: number;
-}
-
-export interface HubVehicleBreakdownDto {
-  'e-bike': number;
-  'e-motocycle': number;
-  'e-motorcycle': number;
-  'e-moped': number;
-}
-
-export interface HubRideResourcesDto {
-  vehicles: HubVehicleBreakdownDto;
-  parkingSpace: number;
-  charginPoint: number;
-  chargingPoint: number;
-}
-
-export interface HubParkingSummaryDto {
-  availSpace: number;
-  occupiedSpace: number;
-  totalSpace: number;
-}
-
-export interface HubChargingSummaryDto {
-  availablePorts: number;
-  totalPorts: number;
-  queueLength: number;
-  powerKw: number;
-  status: 'available' | 'unavailable';
-}
-
-export interface HubSearchResultItemDto {
+export interface HubSummaryDto {
   id: string;
-  hubId: string;
   name: string;
-  address?: string | null;
+  address: string | null;
   latitude: number;
   longitude: number;
-  location: HubLocationDto;
-  distance?: number;
-  distanceM?: number;
   totalParkingCapacity: number;
-  resources: HubRideResourcesDto;
-  parking: HubParkingSummaryDto;
-  charging: HubChargingSummaryDto;
   status: string;
   updatedAt: string;
 }
 
-export interface SearchHubsResponseDto {
-  success: boolean;
-  data: {
-    hubs: HubSearchResultItemDto[];
-    dropoffHubs?: HubSearchResultItemDto[];
-  };
-  hubs: HubSearchResultItemDto[];
-  dropoffHubs?: HubSearchResultItemDto[];
-  meta: {
-    service: string;
-    radiusM?: number;
-    startTime?: string;
-    endTime?: string;
-    total: number;
-    dropoffTotal?: number;
+export interface SearchVehicleHubsQueryDto {
+  search?: string | undefined;
+  startTime?: string | undefined;
+  endTime?: string | undefined;
+}
+
+export interface SearchParkingChargingHubsQueryDto {
+  service?: HubServiceMode | string | undefined;
+  startTime?: string | undefined;
+  endTime?: string | undefined;
+  search?: string | undefined;
+}
+
+export interface HubVehicleBreakdownDto {
+  eBike: number;
+  eMotorcycle: number;
+  eMoped: number;
+  totalAvailable: number;
+}
+
+export interface HubVehicleSearchItemDto extends HubSummaryDto {
+  vehicles: HubVehicleBreakdownDto;
+}
+
+export interface SearchVehicleHubsResponseDto {
+  hubs: HubVehicleSearchItemDto[];
+}
+
+export interface HubParkingAvailabilitySummaryDto {
+  availableWithoutCharger: number;
+  availableWithCharger: number;
+  totalAvailable: number;
+  occupiedSpaces: number;
+  totalSpaces: number;
+}
+
+export interface HubChargingAvailabilitySummaryDto {
+  availableChargers: number;
+  totalChargers: number;
+  maxPowerKw: number;
+  status: 'available' | 'unavailable';
+}
+
+export interface HubParkingChargingSearchItemDto extends HubSummaryDto {
+  parking: HubParkingAvailabilitySummaryDto;
+  charging: HubChargingAvailabilitySummaryDto;
+}
+
+export interface SearchParkingChargingHubsResponseDto {
+  hubs: HubParkingChargingSearchItemDto[];
+  timeWindow: {
+    startTime: string;
+    endTime: string;
   };
 }
 
 export interface HubVehicleItemDto {
   id: string;
   code: string;
+  plateNumber: string | null;
   vehicleTypeId: string;
-  type: 'E-BIKE' | 'E-MOTORCYCLE' | 'E_MOPED';
+  vehicleTypeName: string;
+  category: 'E_BIKE' | 'E_MOTORCYCLE' | 'E_MOPED';
   status: string;
   battery: number;
   currentBatterySoc: number;
   range: number;
   totalDistanceKm: number;
+  currentParkingSpaceId: string | null;
   updatedAt: string;
 }
 
-export interface HubSlotItemDto {
+export interface HubVehicleDetailResponseDto {
+  hub: HubVehicleSearchItemDto;
+  vehicles: HubVehicleItemDto[];
+}
+
+export interface HubAttachedChargerSummaryDto {
   id: string;
-  code?: string;
-  slotNumber?: string;
-  description: string;
-  allocationType?: string;
-  allowedVehicleType?: string;
-  powerKw?: number;
+  code: string;
+  model: string | null;
+  maxPowerKw: number;
   status: string;
+  isAvailableInWindow: boolean;
+}
+
+export interface HubParkingSpaceOptionDto {
+  id: string;
+  slotNumber: string;
+  allocationType: string;
+  allowedVehicleType: string;
+  status: string;
+  isAvailableInWindow: boolean;
+  hasCharger: boolean;
+  charger: HubAttachedChargerSummaryDto | null;
+  updatedAt: string;
+}
+
+export interface HubChargerOptionDto {
+  id: string;
+  code: string;
+  model: string | null;
+  maxPowerKw: number;
+  status: string;
+  isAvailableInWindow: boolean;
+  parkingSpace: {
+    id: string;
+    slotNumber: string;
+    allocationType: string;
+    allowedVehicleType: string;
+  } | null;
+  updatedAt: string;
+}
+
+export interface HubParkingChargingDetailResponseDto {
+  hub: HubSummaryDto;
+  timeWindow: {
+    startTime: string;
+    endTime: string;
+  };
+  parkingSummary: {
+    totalSpaces: number;
+    availableWithoutCharger: number;
+    availableWithCharger: number;
+    totalAvailable: number;
+  };
+  parkingSpaces: HubParkingSpaceOptionDto[];
+  chargingSummary: {
+    totalChargers: number;
+    availableChargers: number;
+    maxPowerKw: number;
+  };
+  chargers: HubChargerOptionDto[];
 }
 
 // ============================================================================
@@ -141,29 +174,21 @@ export interface HubResourceVehicleDto {
   updatedAt: string;
 }
 
-export interface HubResourceConnectorDto {
-  id: string;
-  connectorNumber: number;
-  type: 'AC_STANDARD_PLUG' | 'TYPE_2' | 'DC_FAST';
-  status: 'AVAILABLE' | 'OCCUPIED' | 'CHARGING' | 'RESERVED' | 'FAULTED';
-  maxOutputPowerKw: number;
-}
-
 export interface HubResourceChargingPointDto {
   id: string;
   code: string;
   model: string | null;
   maxPowerKw: number;
+  parkingSpaceId: string | null;
   status: string;
-  connectors: HubResourceConnectorDto[];
   updatedAt: string;
 }
 
 export interface GetHubResourcesQueryDto {
-  vehicleStatus?: string;
-  parkingStatus?: string;
-  chargingStatus?: string;
-  search?: string;
+  vehicleStatus?: string | undefined;
+  parkingStatus?: string | undefined;
+  chargingStatus?: string | undefined;
+  search?: string | undefined;
 }
 
 export interface HubResourceDetailResponseDto {

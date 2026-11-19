@@ -1,11 +1,10 @@
 import crypto from 'crypto';
 import { HubStatus } from '@e-mobile-hub/shared/domain/enum';
 import state from '../../../state/memory/state.js';
-import { Hub } from '../hub.model.js';
+import { ChargingPoint, ChargingReservation } from '../../charging/charging.model.js';
+import { ParkingReservation, ParkingSpace } from '../../parking/parking.model.js';
 import { Vehicle, VehicleType } from '../../vehicles/vehicle.model.js';
-import { ParkingSpace } from '../../parking/parking.model.js';
-import { ChargingPoint } from '../../charging/charging.model.js';
-import { ParkingReservation, ChargingReservation } from '../../bookings/reservations/reservation.model.js';
+import { Hub } from '../hub.model.js';
 import { IHubRepository } from './hubs.repo.js';
 
 const HUB_ID_ALIASES: Record<string, string> = {
@@ -210,6 +209,58 @@ export class HubMockRepository implements IHubRepository {
       updatedAt: new Date(),
     };
     return state.hubs[index];
+  }
+
+  async findActiveHubs(search?: string): Promise<Hub[]> {
+    const base = state.hubs.filter((h) => h.status === HubStatus.ACTIVE);
+    if (!search) return base;
+    const matched = await this.findByNameSearch(search);
+    return matched.filter((h) => h.status === HubStatus.ACTIVE);
+  }
+
+  async getVehiclesForHubs(hubIds: string[]): Promise<Vehicle[]> {
+    const set = new Set(hubIds);
+    return state.vehicles.filter((v) => v.currentHubId && set.has(v.currentHubId));
+  }
+
+  async getParkingSpacesForHubs(hubIds: string[]): Promise<ParkingSpace[]> {
+    const set = new Set(hubIds);
+    return state.parkingSpaces.filter((p) => set.has(p.hubId));
+  }
+
+  async getChargingPointsForHubs(hubIds: string[]): Promise<ChargingPoint[]> {
+    const set = new Set(hubIds);
+    return state.chargingPoints.filter((c) => set.has(c.hubId));
+  }
+
+  async getOverlappingParkingReservations(
+    hubIds: string[],
+    startTime: Date,
+    endTime: Date
+  ): Promise<ParkingReservation[]> {
+    const set = new Set(hubIds);
+    return state.parkingReservations.filter(
+      (r) =>
+        set.has(r.hubId) &&
+        !r.cancelledAt &&
+        r.startTime < endTime &&
+        r.endTime > startTime
+    );
+  }
+
+  async getOverlappingChargingReservations(
+    hubIds: string[],
+    startTime: Date,
+    endTime: Date
+  ): Promise<ChargingReservation[]> {
+    const set = new Set(hubIds);
+    return state.chargingReservations.filter(
+      (r) =>
+        set.has(r.hubId) &&
+        !r.cancelledAt &&
+        r.startTime < endTime &&
+        r.endTime > startTime
+    );
   }
 
   async delete(id: string): Promise<boolean> {
