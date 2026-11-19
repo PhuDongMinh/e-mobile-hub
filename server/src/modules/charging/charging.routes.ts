@@ -281,7 +281,7 @@ export function createChargingRoutes(
 
   /**
    * @openapi
-   * /charging/requests:
+   * /charging/reservations:
    *   post:
    *     summary: Create a private EV charging reservation bundled atomically with ParkingReservation (UI-09)
    *     tags: [Charging (UI-09 Private Vehicle Charging)]
@@ -354,43 +354,29 @@ export function createChargingRoutes(
    *       409:
    *         description: Schedule conflict or all charging bays occupied
    */
+  chargingRoutes.post('/reservations', verifyToken, chargingController.createRequest);
   chargingRoutes.post('/requests', verifyToken, chargingController.createRequest);
 
   /**
    * @openapi
-   * /charging/sessions:
+   * /charging/reservations:
    *   get:
-   *     summary: List charging reservations/sessions (students see their own) (UI-09)
+   *     summary: List charging reservations/sessions (students see their own) (UI-05 / UI-09)
    *     tags: [Charging (UI-09 Private Vehicle Charging)]
    *     security:
    *       - bearerAuth: []
-   *     parameters:
-   *       - in: query
-   *         name: userId
-   *         schema:
-   *           type: string
-   *       - in: query
-   *         name: hubId
-   *         schema:
-   *           type: string
-   *       - in: query
-   *         name: status
-   *         schema:
-   *           type: string
-   *           enum: [PENDING, CONFIRMED, CHARGING, COMPLETED, CANCELLED, EXPIRED]
    *     responses:
    *       200:
-   *         description: List of charging sessions
-   *       401:
-   *         description: Unauthorized
+   *         description: List of charging reservations
    */
+  chargingRoutes.get('/reservations', verifyToken, chargingController.listSessions);
   chargingRoutes.get('/sessions', verifyToken, chargingController.listSessions);
 
   /**
    * @openapi
-   * /charging/sessions/{id}:
+   * /charging/reservations/{id}:
    *   get:
-   *     summary: Get charging session detail with schedule and paired parking info (UI-09)
+   *     summary: Get charging reservation detail with schedule and paired parking info (UI-09)
    *     tags: [Charging (UI-09 Private Vehicle Charging)]
    *     security:
    *       - bearerAuth: []
@@ -398,25 +384,17 @@ export function createChargingRoutes(
    *       - in: path
    *         name: id
    *         required: true
-   *         schema:
-   *           type: string
-   *           example: CHG-SEED01
-   *         description: Charging booking code (CHG-XXXX), reservation ID, or session ID
+   *         schema: { type: string }
    *     responses:
    *       200:
-   *         description: Charging session details and schedule
-   *       401:
-   *         description: Unauthorized
-   *       403:
-   *         description: Forbidden
-   *       404:
-   *         description: Charging session not found
+   *         description: Charging reservation details
    */
+  chargingRoutes.get('/reservations/:id', verifyToken, chargingController.getSessionDetail);
   chargingRoutes.get('/sessions/:id', verifyToken, chargingController.getSessionDetail);
 
   /**
    * @openapi
-   * /charging/sessions/{id}/plug-in:
+   * /charging/reservations/{id}/plug-in:
    *   post:
    *     summary: Plug in vehicle, start ChargingSession (CHARGING), and auto check-in companion Parking if needed (UI-09)
    *     tags: [Charging (UI-09 Private Vehicle Charging)]
@@ -426,28 +404,19 @@ export function createChargingRoutes(
    *       - in: path
    *         name: id
    *         required: true
-   *         schema:
-   *           type: string
-   *           example: CHG-4011
+   *         schema: { type: string }
    *     responses:
    *       200:
-   *         description: Plug-in confirmed. ChargingPoint -> CHARGING, ParkingSpace -> OCCUPIED.
-   *       400:
-   *         description: Arrival hold expired or before scheduled startTime
-   *       401:
-   *         description: Unauthorized
-   *       403:
-   *         description: Forbidden
-   *       404:
-   *         description: Charging session not found
+   *         description: Plug-in confirmed
    */
+  chargingRoutes.post('/reservations/:id/plug-in', verifyToken, chargingController.plugIn);
   chargingRoutes.post('/sessions/:id/plug-in', verifyToken, chargingController.plugIn);
 
   /**
    * @openapi
-   * /charging/sessions/{id}/stop:
+   * /charging/reservations/{id}/stop:
    *   post:
-   *     summary: Stop charging session
+   *     summary: Stop charging session (UI-09)
    *     tags: [Charging (UI-09 Private Vehicle Charging)]
    *     security:
    *       - bearerAuth: []
@@ -455,28 +424,19 @@ export function createChargingRoutes(
    *       - in: path
    *         name: id
    *         required: true
-   *         schema:
-   *           type: string
-   *           example: CHG-4011
+   *         schema: { type: string }
    *     responses:
    *       200:
-   *         description: Charging completed and energy calculated
-   *       400:
-   *         description: Session is not actively charging
-   *       401:
-   *         description: Unauthorized
-   *       403:
-   *         description: Forbidden
-   *       404:
-   *         description: Charging session not found
+   *         description: Charging completed
    */
+  chargingRoutes.post('/reservations/:id/stop', verifyToken, chargingController.stop);
   chargingRoutes.post('/sessions/:id/stop', verifyToken, chargingController.stop);
 
   /**
    * @openapi
-   * /charging/sessions/{id}/cancel:
+   * /charging/reservations/{id}/cancel:
    *   post:
-   *     summary: Cancel a CONFIRMED charging reservation (cancels bundle if CHARGING_BUNDLE; keeps parking if DIRECT_PARKING) (UI-09)
+   *     summary: Cancel a CONFIRMED charging reservation (UI-09)
    *     tags: [Charging (UI-09 Private Vehicle Charging)]
    *     security:
    *       - bearerAuth: []
@@ -484,26 +444,17 @@ export function createChargingRoutes(
    *       - in: path
    *         name: id
    *         required: true
-   *         schema:
-   *           type: string
-   *           example: CHG-4011
+   *         schema: { type: string }
    *     responses:
    *       200:
    *         description: Charging request cancelled
-   *       400:
-   *         description: Already charging or completed
-   *       401:
-   *         description: Unauthorized
-   *       403:
-   *         description: Forbidden
-   *       404:
-   *         description: Charging session not found
    */
+  chargingRoutes.post('/reservations/:id/cancel', verifyToken, chargingController.cancel);
   chargingRoutes.post('/sessions/:id/cancel', verifyToken, chargingController.cancel);
 
   /**
    * @openapi
-   * /charging/sessions/{id}/schedule:
+   * /charging/reservations/{id}/schedule:
    *   patch:
    *     summary: Reschedule a CONFIRMED MY_EV charging reservation before plug-in (UI-09)
    *     tags: [Charging (UI-09 Private Vehicle Charging)]
@@ -513,40 +464,12 @@ export function createChargingRoutes(
    *       - in: path
    *         name: id
    *         required: true
-   *         schema:
-   *           type: string
-   *           example: CHG-4011
-   *     requestBody:
-   *       required: true
-   *       content:
-   *         application/json:
-   *           schema:
-   *             type: object
-   *             required: [startTime, endTime]
-   *             properties:
-   *               startTime:
-   *                 type: string
-   *                 format: date-time
-   *               endTime:
-   *                 type: string
-   *                 format: date-time
-   *               chargerId:
-   *                 type: string
-   *                 example: charging-2
+   *         schema: { type: string }
    *     responses:
    *       200:
-   *         description: Charging schedule updated (and synchronized across hub/bundle)
-   *       400:
-   *         description: Invalid status or window outside linked parking
-   *       401:
-   *         description: Unauthorized
-   *       403:
-   *         description: Forbidden
-   *       404:
-   *         description: Session or charger not found
-   *       409:
-   *         description: Charging schedule conflict across hub
+   *         description: Charging schedule updated
    */
+  chargingRoutes.patch('/reservations/:id/schedule', verifyToken, chargingController.reschedule);
   chargingRoutes.patch('/sessions/:id/schedule', verifyToken, chargingController.reschedule);
 
   // ---------------------------------------------------------------------------
@@ -770,10 +693,22 @@ export function createChargingRoutes(
     chargingController.reportChargerFault
   );
 
-  chargingRoutes.get('/', (_req, res) => {
-    const live = (globalThis as any).__EMH_STATE__;
-    res.json({ success: true, data: live?.chargingPoints ?? [] });
-  });
+  /**
+   * @openapi
+   * /charging:
+   *   get:
+   *     summary: List charging points from PostgreSQL (optionally filtered by hubId)
+   *     tags: [Charging (UI-09 Private Vehicle Charging)]
+   *     parameters:
+   *       - in: query
+   *         name: hubId
+   *         schema:
+   *           type: string
+   *     responses:
+   *       200:
+   *         description: List of charging points
+   */
+  chargingRoutes.get('/', chargingController.listAllChargers);
 
   return chargingRoutes;
 }

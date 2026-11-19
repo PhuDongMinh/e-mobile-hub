@@ -22,6 +22,7 @@ import {
 } from '@e-mobile-hub/shared/domain/enum';
 import { ChargingErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import prisma from '../../../core/database/prisma.js';
+import { isPrismaRecordNotFound } from '../../../core/database/prisma-errors.js';
 import { ConflictError } from '../../../core/errors/app.error.js';
 import { Hub } from '../../hubs/hub.model.js';
 import { ParkingReservation, ParkingSpace } from '../../parking/parking.model.js';
@@ -33,10 +34,14 @@ import {
 } from '../charging.model.js';
 import {
   ActiveChargingContextQuery,
+  ActiveFleetChargingRecord,
   CancelOrExpireChargingParams,
+  ChargingReservationRecord,
   CreateBundledChargingParams,
+  ExpiredMyEvHoldRecord,
   IChargingRepository,
   ListChargingReservationsFilter,
+  ListChargingReservationsResult,
   PlugInCombinedParams,
   RescheduleCombinedParams,
   StopCombinedParams,
@@ -193,7 +198,56 @@ function buildExcludeParkingFilter(excludeBookingCode?: string): Prisma.ParkingR
   };
 }
 
+function buildFlowStatusWhere(flowStatus: string): Prisma.ChargingReservationWhereInput {
+  const upper = flowStatus.trim().toUpperCase();
+  switch (upper) {
+    case ChargingSessionStatus.CHARGING:
+      return { session: { is: { status: ChargingSessionStatus.CHARGING } } };
+    case ChargingSessionStatus.COMPLETED:
+      return {
+        OR: [
+          { session: { is: { status: ChargingSessionStatus.COMPLETED } } },
+          {
+            AND: [
+              { session: { is: null } },
+              { status: ReservationStatus.COMPLETED },
+            ],
+          },
+        ],
+      };
+    case 'CONFIRMED':
+      return {
+        session: { is: null },
+        status: {
+          notIn: [
+            ReservationStatus.EXPIRED,
+            ReservationStatus.CANCELLED,
+            ReservationStatus.COMPLETED,
+            ReservationStatus.PENDING,
+          ],
+        },
+      };
+    case ReservationStatus.EXPIRED:
+    case ReservationStatus.CANCELLED:
+    case ReservationStatus.PENDING:
+      return {
+        session: { is: null },
+        status: upper as ReservationStatus,
+      };
+    default:
+      return { id: '__never_match__' };
+  }
+}
+
 export class ChargingPrismaRepository implements IChargingRepository {
+  async listAllChargers(hubId?: string): Promise<ChargingPoint[]> {
+    const rows = await prisma.chargingPoint.findMany({
+      ...(hubId ? { where: { hubId } } : {}),
+      orderBy: [{ hubId: 'asc' }, { code: 'asc' }],
+    });
+    return rows.map(toChargingPointModel);
+  }
+
   async listChargersByHub(hubId: string): Promise<ChargingPoint[]> {
     const rows = await prisma.chargingPoint.findMany({
       where: { hubId },
@@ -223,21 +277,26 @@ export class ChargingPrismaRepository implements IChargingRepository {
     chargerId: string,
     status: ChargingPointStatus
   ): Promise<ChargingPoint | null> {
-    const existing = await this.findChargerById(chargerId);
-    if (!existing) return null;
-
-    const updated = await prisma.chargingPoint.update({
-      where: { id: existing.id },
-      data: { status },
-    });
-    return toChargingPointModel(updated);
-  }
-
-  async listAllChargers(): Promise<ChargingPoint[]> {
-    const rows = await prisma.chargingPoint.findMany({
-      orderBy: [{ hubId: 'asc' }, { code: 'asc' }],
-    });
-    return rows.map(toChargingPointModel);
+    const trimmed = chargerId.trim();
+    try {
+      const updated = await prisma.chargingPoint.update({
+        where: { id: trimmed },
+        data: { status },
+      });
+      return toChargingPointModel(updated);
+    } catch (error) {
+      if (!isPrismaRecordNotFound(error)) throw error;
+      const byCode = await prisma.chargingPoint.findFirst({
+        where: { code: trimmed },
+        select: { id: true },
+      });
+      if (!byCode) return null;
+      const updated = await prisma.chargingPoint.update({
+        where: { id: byCode.id },
+        data: { status },
+      });
+      return toChargingPointModel(updated);
+    }
   }
 
   async findParkingSpaceById(spaceId: string): Promise<ParkingSpace | null> {
@@ -249,14 +308,16 @@ export class ChargingPrismaRepository implements IChargingRepository {
     spaceId: string,
     status: ParkingSpaceStatus
   ): Promise<ParkingSpace | null> {
-    const existing = await prisma.parkingSpace.findUnique({ where: { id: spaceId } });
-    if (!existing) return null;
-
-    const updated = await prisma.parkingSpace.update({
-      where: { id: spaceId },
-      data: { status },
-    });
-    return toParkingSpaceModel(updated);
+    try {
+      const updated = await prisma.parkingSpace.update({
+        where: { id: spaceId },
+        data: { status },
+      });
+      return toParkingSpaceModel(updated);
+    } catch (error) {
+      if (isPrismaRecordNotFound(error)) return null;
+      throw error;
+    }
   }
 
   async findHubById(hubId: string): Promise<Hub | null> {
@@ -289,6 +350,29 @@ export class ChargingPrismaRepository implements IChargingRepository {
       orderBy: { startTime: 'asc' },
     });
     return rows.map(toChargingReservationModel);
+  }
+
+  async findConflictingChargerIdsForHub(
+    hubId: string,
+    startTime: Date,
+    endTime: Date,
+    excludeBookingCode?: string
+  ): Promise<Set<string>> {
+    const rows = await prisma.chargingReservation.findMany({
+      where: {
+        hubId,
+        OR: [
+          { status: { in: [ReservationStatus.CONFIRMED, ReservationStatus.CHECKED_IN] } },
+          { status: ReservationStatus.PENDING, source: { not: 'HUB_VEHICLE' } },
+        ],
+        startTime: { lt: endTime },
+        endTime: { gt: startTime },
+        ...buildExcludeChargingFilter(excludeBookingCode),
+      },
+      select: { chargingPointId: true },
+      distinct: ['chargingPointId'],
+    });
+    return new Set(rows.map((r) => r.chargingPointId));
   }
 
   async findOverlappingParkingForSpace(
@@ -345,14 +429,53 @@ export class ChargingPrismaRepository implements IChargingRepository {
     return rows.map(toChargingReservationModel);
   }
 
-  async findActiveReservations(): Promise<ChargingReservation[]> {
+  async findExpiredMyEvHolds(graceCutoff: Date): Promise<ExpiredMyEvHoldRecord[]> {
     const rows = await prisma.chargingReservation.findMany({
       where: {
-        status: { in: ACTIVE_CHARGING_RESERVATION_STATUSES },
+        source: 'MY_EV',
+        status: ReservationStatus.CONFIRMED,
+        cancelledAt: null,
+        startTime: { lte: graceCutoff },
+      },
+      include: { parkingReservation: true },
+      orderBy: { startTime: 'asc' },
+    });
+    return rows.map((row) => ({
+      reservation: toChargingReservationModel(row),
+      linkedParking: row.parkingReservation
+        ? toParkingReservationModel(row.parkingReservation)
+        : null,
+    }));
+  }
+
+  async findActiveFleetChargingWithDetails(
+    hubId?: string
+  ): Promise<ActiveFleetChargingRecord[]> {
+    const rows = await prisma.chargingReservation.findMany({
+      where: {
+        ...(hubId ? { hubId } : {}),
+        source: 'HUB_VEHICLE',
+        status: ReservationStatus.CHECKED_IN,
+      },
+      include: {
+        session: true,
+        vehicle: true,
+        chargingPoint: {
+          include: { parkingSpace: true },
+        },
       },
       orderBy: { createdAt: 'asc' },
     });
-    return rows.map(toChargingReservationModel);
+
+    return rows.map((row) => ({
+      reservation: toChargingReservationModel(row),
+      session: row.session ? toChargingSessionModel(row.session) : null,
+      charger: row.chargingPoint ? toChargingPointModel(row.chargingPoint) : null,
+      space: row.chargingPoint?.parkingSpace
+        ? toParkingSpaceModel(row.chargingPoint.parkingSpace)
+        : null,
+      vehicle: row.vehicle ? toVehicleModel(row.vehicle) : null,
+    }));
   }
 
   async findActiveReservationsByParkingReservationId(
@@ -387,72 +510,108 @@ export class ChargingPrismaRepository implements IChargingRepository {
     return session?.reservation ? toChargingReservationModel(session.reservation) : null;
   }
 
-  async createReservation(
-    reservation: ChargingReservation
-  ): Promise<ChargingReservation> {
-    const created = await prisma.chargingReservation.create({
-      data: {
-        id: reservation.id,
-        bookingCode: reservation.bookingCode ?? null,
-        userId: reservation.userId ?? null,
-        vehicleId: reservation.vehicleId ?? null,
-        parkingReservationId: reservation.parkingReservationId ?? null,
-        hubId: reservation.hubId,
-        chargingPointId: reservation.chargingPointId,
-        appliedPolicyId: reservation.appliedPolicyId ?? null,
-        source: String(reservation.source ?? 'MY_EV'),
-        vehicleLabel: reservation.vehicleLabel ?? null,
-        port: reservation.port ?? null,
-        batteryStart: reservation.batteryStart ?? null,
-        targetBattery: reservation.targetBattery ?? null,
-        leaveBy: reservation.leaveBy ?? null,
-        allocatedPowerKw: reservation.allocatedPowerKw,
-        status: reservation.status,
-        startTime: reservation.startTime,
-        endTime: reservation.endTime,
-        cancelledAt: reservation.cancelledAt ?? null,
-        timezoneOffset: reservation.timezoneOffset ?? null,
-      },
-    });
-    return toChargingReservationModel(created);
-  }
-
   async updateReservation(
     id: string,
     updates: Partial<ChargingReservation>
   ): Promise<ChargingReservation | null> {
-    const existing = await prisma.chargingReservation.findUnique({ where: { id } });
-    if (!existing) return null;
-
-    const updated = await prisma.chargingReservation.update({
-      where: { id },
-      data: {
-        ...(updates.bookingCode !== undefined ? { bookingCode: updates.bookingCode } : {}),
-        ...(updates.chargingPointId !== undefined ? { chargingPointId: updates.chargingPointId } : {}),
-        ...(updates.appliedPolicyId !== undefined ? { appliedPolicyId: updates.appliedPolicyId } : {}),
-        ...(updates.status !== undefined ? { status: updates.status } : {}),
-        ...(updates.startTime !== undefined ? { startTime: updates.startTime } : {}),
-        ...(updates.endTime !== undefined ? { endTime: updates.endTime } : {}),
-        ...(updates.cancelledAt !== undefined ? { cancelledAt: updates.cancelledAt } : {}),
-        ...(updates.timezoneOffset !== undefined ? { timezoneOffset: updates.timezoneOffset } : {}),
-      },
-    });
-    return toChargingReservationModel(updated);
+    try {
+      const updated = await prisma.chargingReservation.update({
+        where: { id },
+        data: {
+          ...(updates.bookingCode !== undefined ? { bookingCode: updates.bookingCode } : {}),
+          ...(updates.chargingPointId !== undefined ? { chargingPointId: updates.chargingPointId } : {}),
+          ...(updates.appliedPolicyId !== undefined ? { appliedPolicyId: updates.appliedPolicyId } : {}),
+          ...(updates.status !== undefined ? { status: updates.status } : {}),
+          ...(updates.startTime !== undefined ? { startTime: updates.startTime } : {}),
+          ...(updates.endTime !== undefined ? { endTime: updates.endTime } : {}),
+          ...(updates.cancelledAt !== undefined ? { cancelledAt: updates.cancelledAt } : {}),
+          ...(updates.timezoneOffset !== undefined ? { timezoneOffset: updates.timezoneOffset } : {}),
+        },
+      });
+      return toChargingReservationModel(updated);
+    } catch (error) {
+      if (isPrismaRecordNotFound(error)) return null;
+      throw error;
+    }
   }
 
   async listReservations(
     filter?: ListChargingReservationsFilter
-  ): Promise<ChargingReservation[]> {
-    const rows = await prisma.chargingReservation.findMany({
-      where: {
-        ...(filter?.userId !== undefined ? { userId: filter.userId } : {}),
-        ...(filter?.hubId !== undefined ? { hubId: filter.hubId } : {}),
-        ...(filter?.status !== undefined ? { status: filter.status } : {}),
-        ...(filter?.source !== undefined ? { source: filter.source } : {}),
+  ): Promise<ListChargingReservationsResult> {
+    const andConditions: Prisma.ChargingReservationWhereInput[] = [];
+    if (filter?.userId !== undefined) andConditions.push({ userId: filter.userId });
+    if (filter?.hubId !== undefined) andConditions.push({ hubId: filter.hubId });
+    if (filter?.source !== undefined) andConditions.push({ source: filter.source });
+    if (filter?.statuses && filter.statuses.length > 0) {
+      andConditions.push({ status: { in: filter.statuses } });
+    } else if (filter?.status !== undefined) {
+      andConditions.push({ status: filter.status });
+    }
+    if (filter?.excludeStatuses && filter.excludeStatuses.length > 0) {
+      andConditions.push({ status: { notIn: filter.excludeStatuses } });
+    }
+    if (filter?.flowStatus) {
+      andConditions.push(buildFlowStatusWhere(filter.flowStatus));
+    }
+
+    const where: Prisma.ChargingReservationWhereInput =
+      andConditions.length > 0 ? { AND: andConditions } : {};
+
+    const include = {
+      session: true,
+      hub: true,
+      vehicle: true,
+      chargingPoint: {
+        include: { parkingSpace: true },
       },
-      orderBy: { createdAt: 'desc' },
+      parkingReservation: {
+        include: { parkingSpace: true },
+      },
+    };
+
+    const isPaginated = filter?.page !== undefined && filter?.limit !== undefined;
+    const skip = isPaginated ? (filter.page! - 1) * filter.limit! : undefined;
+    const take = isPaginated ? filter.limit! : undefined;
+
+    const [rows, total] = isPaginated
+      ? await Promise.all([
+          prisma.chargingReservation.findMany({
+            where,
+            include,
+            orderBy: { createdAt: 'desc' },
+            skip: skip!,
+            take: take!,
+          }),
+          prisma.chargingReservation.count({ where }),
+        ])
+      : [
+          await prisma.chargingReservation.findMany({
+            where,
+            include,
+            orderBy: { createdAt: 'desc' },
+          }),
+          0,
+        ];
+
+    const items: ChargingReservationRecord[] = rows.map((row) => {
+      const spaceRow = row.parkingReservation?.parkingSpace ?? row.chargingPoint?.parkingSpace;
+      return {
+        ...toChargingReservationModel(row),
+        session: row.session ? toChargingSessionModel(row.session) : null,
+        hub: row.hub ? toHubModel(row.hub) : null,
+        charger: row.chargingPoint ? toChargingPointModel(row.chargingPoint) : null,
+        space: spaceRow ? toParkingSpaceModel(spaceRow) : null,
+        linkedParking: row.parkingReservation
+          ? toParkingReservationModel(row.parkingReservation)
+          : null,
+        vehicle: row.vehicle ? toVehicleModel(row.vehicle) : null,
+      };
     });
-    return rows.map(toChargingReservationModel);
+
+    return {
+      items,
+      total: isPaginated ? total : items.length,
+    };
   }
 
   async findSessionByReservationId(
@@ -464,48 +623,27 @@ export class ChargingPrismaRepository implements IChargingRepository {
     return row ? toChargingSessionModel(row) : null;
   }
 
-  async findSessionById(sessionId: string): Promise<ChargingSession | null> {
-    const row = await prisma.chargingSession.findUnique({
-      where: { id: sessionId },
-    });
-    return row ? toChargingSessionModel(row) : null;
-  }
-
-  async createSession(session: ChargingSession): Promise<ChargingSession> {
-    const created = await prisma.chargingSession.create({
-      data: {
-        id: session.id,
-        chargingReservationId: session.chargingReservationId,
-        startedAt: session.startedAt,
-        endedAt: session.endedAt ?? null,
-        currentBattery: session.currentBattery ?? null,
-        finalBattery: session.finalBattery ?? null,
-        totalEnergyKwh: session.totalEnergyKwh,
-        status: session.status,
-      },
-    });
-    return toChargingSessionModel(created);
-  }
-
   async updateSession(
     id: string,
     updates: Partial<ChargingSession>
   ): Promise<ChargingSession | null> {
-    const existing = await prisma.chargingSession.findUnique({ where: { id } });
-    if (!existing) return null;
-
-    const updated = await prisma.chargingSession.update({
-      where: { id },
-      data: {
-        ...(updates.startedAt !== undefined ? { startedAt: updates.startedAt } : {}),
-        ...(updates.endedAt !== undefined ? { endedAt: updates.endedAt } : {}),
-        ...(updates.currentBattery !== undefined ? { currentBattery: updates.currentBattery } : {}),
-        ...(updates.finalBattery !== undefined ? { finalBattery: updates.finalBattery } : {}),
-        ...(updates.totalEnergyKwh !== undefined ? { totalEnergyKwh: updates.totalEnergyKwh } : {}),
-        ...(updates.status !== undefined ? { status: updates.status } : {}),
-      },
-    });
-    return toChargingSessionModel(updated);
+    try {
+      const updated = await prisma.chargingSession.update({
+        where: { id },
+        data: {
+          ...(updates.startedAt !== undefined ? { startedAt: updates.startedAt } : {}),
+          ...(updates.endedAt !== undefined ? { endedAt: updates.endedAt } : {}),
+          ...(updates.currentBattery !== undefined ? { currentBattery: updates.currentBattery } : {}),
+          ...(updates.finalBattery !== undefined ? { finalBattery: updates.finalBattery } : {}),
+          ...(updates.totalEnergyKwh !== undefined ? { totalEnergyKwh: updates.totalEnergyKwh } : {}),
+          ...(updates.status !== undefined ? { status: updates.status } : {}),
+        },
+      });
+      return toChargingSessionModel(updated);
+    } catch (error) {
+      if (isPrismaRecordNotFound(error)) return null;
+      throw error;
+    }
   }
 
   async createBundledReservationsTx(
@@ -856,29 +994,6 @@ export class ChargingPrismaRepository implements IChargingRepository {
     return row ? toVehicleModel(row) : null;
   }
 
-  async updateVehicle(
-    vehicleId: string,
-    updates: Partial<Vehicle>
-  ): Promise<Vehicle | null> {
-    const existing = await this.findVehicleById(vehicleId);
-    if (!existing) return null;
-
-    const updated = await prisma.vehicle.update({
-      where: { id: existing.id },
-      data: {
-        ...(updates.currentHubId !== undefined ? { currentHubId: updates.currentHubId } : {}),
-        ...(updates.currentParkingSpaceId !== undefined
-          ? { currentParkingSpaceId: updates.currentParkingSpaceId }
-          : {}),
-        ...(updates.status !== undefined ? { status: updates.status } : {}),
-        ...(updates.currentBatterySoc !== undefined
-          ? { currentBatterySoc: updates.currentBatterySoc }
-          : {}),
-      },
-    });
-    return toVehicleModel(updated);
-  }
-
   async countActiveChargingSessions(hubId?: string): Promise<number> {
     return prisma.chargingSession.count({
       where: {
@@ -962,6 +1077,22 @@ export class ChargingPrismaRepository implements IChargingRepository {
           status: ChargingSessionStatus.CHARGING,
         },
       });
+
+      if (params.parkingSpaceId) {
+        const occupant = await tx.vehicle.findFirst({
+          where: {
+            currentParkingSpaceId: params.parkingSpaceId,
+            id: { not: params.vehicleId },
+          },
+          select: { id: true, code: true },
+        });
+        if (occupant) {
+          throw new ConflictError(
+            `Parking space '${params.parkingSpaceId}' is still physically occupied by vehicle ${occupant.code}.`,
+            ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
+          );
+        }
+      }
 
       await tx.vehicle.update({
         where: { id: params.vehicleId },

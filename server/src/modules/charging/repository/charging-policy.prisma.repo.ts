@@ -1,5 +1,6 @@
 import { Prisma, SmartChargingPolicy as PrismaSmartChargingPolicy } from '../../../generated/prisma/index.js';
 import prisma from '../../../core/database/prisma.js';
+import { isPrismaRecordNotFound } from '../../../core/database/prisma-errors.js';
 import { SmartChargingPolicy } from '../charging.model.js';
 import { IChargingPolicyRepository } from './charging-policy.repo.js';
 
@@ -20,6 +21,14 @@ function toSmartChargingPolicyModel(
 export class ChargingPolicyPrismaRepository implements IChargingPolicyRepository {
   async findAllPolicies(): Promise<SmartChargingPolicy[]> {
     const rows = await prisma.smartChargingPolicy.findMany({
+      orderBy: { id: 'asc' },
+    });
+    return rows.map(toSmartChargingPolicyModel);
+  }
+
+  async findActivePolicies(): Promise<SmartChargingPolicy[]> {
+    const rows = await prisma.smartChargingPolicy.findMany({
+      where: { isActive: true },
       orderBy: { id: 'asc' },
     });
     return rows.map(toSmartChargingPolicyModel);
@@ -47,21 +56,23 @@ export class ChargingPolicyPrismaRepository implements IChargingPolicyRepository
     id: string,
     changes: Partial<SmartChargingPolicy>
   ): Promise<SmartChargingPolicy | null> {
-    const existing = await prisma.smartChargingPolicy.findUnique({ where: { id } });
-    if (!existing) return null;
-
-    const updated = await prisma.smartChargingPolicy.update({
-      where: { id },
-      data: {
-        ...(changes.hubId !== undefined ? { hubId: changes.hubId } : {}),
-        ...(changes.name !== undefined ? { name: changes.name } : {}),
-        ...(changes.parameters !== undefined
-          ? { parameters: changes.parameters as Prisma.InputJsonValue }
-          : {}),
-        ...(changes.isActive !== undefined ? { isActive: changes.isActive } : {}),
-      },
-    });
-    return toSmartChargingPolicyModel(updated);
+    try {
+      const updated = await prisma.smartChargingPolicy.update({
+        where: { id },
+        data: {
+          ...(changes.hubId !== undefined ? { hubId: changes.hubId } : {}),
+          ...(changes.name !== undefined ? { name: changes.name } : {}),
+          ...(changes.parameters !== undefined
+            ? { parameters: changes.parameters as Prisma.InputJsonValue }
+            : {}),
+          ...(changes.isActive !== undefined ? { isActive: changes.isActive } : {}),
+        },
+      });
+      return toSmartChargingPolicyModel(updated);
+    } catch (error) {
+      if (isPrismaRecordNotFound(error)) return null;
+      throw error;
+    }
   }
 
   async activatePolicy(id: string): Promise<SmartChargingPolicy | null> {

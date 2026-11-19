@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { AuthErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { UnauthorizedError } from '../../core/errors/app.error.js';
+import { normalizePagination } from '../../core/utils/pagination.util.js';
 import {
   ChargingAvailabilityQueryDto,
   CreateFleetChargingRequestDto,
@@ -13,6 +14,19 @@ import type { ChargingService } from './charging.service.js';
 
 export class ChargingController {
   constructor(private readonly service: ChargingService) {}
+
+  listAllChargers = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const hubId = req.query.hubId ? String(req.query.hubId).trim() : undefined;
+      const result = await this.service.listAllChargers(hubId || undefined);
+      res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
 
   checkAvailability = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -158,8 +172,21 @@ export class ChargingController {
       const userId = req.query.userId ? String(req.query.userId).trim() : undefined;
       const hubId = req.query.hubId ? String(req.query.hubId).trim() : undefined;
       const status = req.query.status ? String(req.query.status).trim() : undefined;
+      const pagination = normalizePagination(
+        req.query.page as string | undefined,
+        req.query.limit as string | undefined
+      );
 
-      const result = await this.service.listSessions(req.user, userId, hubId, status);
+      const result = pagination
+        ? await this.service.listSessionsPaginated(
+            req.user,
+            userId,
+            hubId,
+            status,
+            pagination.page,
+            pagination.limit
+          )
+        : await this.service.listSessions(req.user, userId, hubId, status);
       res.status(200).json({
         success: true,
         data: result,

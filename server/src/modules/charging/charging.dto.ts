@@ -5,6 +5,10 @@ import {
 } from '@e-mobile-hub/shared/domain/enum';
 
 export type {
+  PaginatedResultDto,
+  PaginationMetaDto,
+} from '../../core/utils/pagination.util.js';
+export type {
   ChargingPriority,
   ChargingPolicyParameters,
   ChargingPolicyListItemDto,
@@ -51,6 +55,7 @@ export interface ChargingAvailableSuccessDto {
   message: string;
   availablePorts: number;
   charger: ChargerOptionDto;
+  availableChargers: ChargerOptionDto[];
 }
 
 export interface ChargingUnavailableDto {
@@ -247,6 +252,7 @@ export interface FleetQueueItemDto {
   appliedPolicyId?: string | null | undefined;
   priorityScore: number;
   priorityReason: string;
+  scheduledStartTime?: string | undefined;
   createdAt: string;
   startedAt?: string | null | undefined;
 }

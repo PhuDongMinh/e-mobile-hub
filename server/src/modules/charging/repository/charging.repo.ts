@@ -27,7 +27,39 @@ export interface ListChargingReservationsFilter {
   userId?: string | undefined;
   hubId?: string | undefined;
   status?: ReservationStatus | undefined;
+  statuses?: ReservationStatus[] | undefined;
+  excludeStatuses?: ReservationStatus[] | undefined;
+  flowStatus?: string | undefined;
   source?: string | undefined;
+  page?: number | undefined;
+  limit?: number | undefined;
+}
+
+export interface ChargingReservationRecord extends ChargingReservation {
+  session?: ChargingSession | null | undefined;
+  hub?: Hub | null | undefined;
+  charger?: ChargingPoint | null | undefined;
+  space?: ParkingSpace | null | undefined;
+  linkedParking?: ParkingReservation | null | undefined;
+  vehicle?: Vehicle | null | undefined;
+}
+
+export interface ListChargingReservationsResult {
+  items: ChargingReservationRecord[];
+  total: number;
+}
+
+export interface ExpiredMyEvHoldRecord {
+  reservation: ChargingReservation;
+  linkedParking: ParkingReservation | null;
+}
+
+export interface ActiveFleetChargingRecord {
+  reservation: ChargingReservation;
+  session: ChargingSession | null;
+  charger: ChargingPoint | null;
+  space: ParkingSpace | null;
+  vehicle: Vehicle | null;
 }
 
 export interface CreateBundledChargingParams {
@@ -105,11 +137,11 @@ export interface RescheduleCombinedParams {
 }
 
 export interface IChargingRepository {
+  listAllChargers(hubId?: string): Promise<ChargingPoint[]>;
   listChargersByHub(hubId: string): Promise<ChargingPoint[]>;
   findChargerById(chargerId: string): Promise<ChargingPoint | null>;
   findChargerByParkingSpaceId(parkingSpaceId: string): Promise<ChargingPoint | null>;
   updateChargerStatus(chargerId: string, status: ChargingPointStatus): Promise<ChargingPoint | null>;
-  listAllChargers(): Promise<ChargingPoint[]>;
 
   findParkingSpaceById(spaceId: string): Promise<ParkingSpace | null>;
   updateParkingSpaceStatus(spaceId: string, status: ParkingSpaceStatus): Promise<ParkingSpace | null>;
@@ -124,6 +156,12 @@ export interface IChargingRepository {
     endTime: Date,
     excludeBookingCode?: string
   ): Promise<ChargingReservation[]>;
+  findConflictingChargerIdsForHub(
+    hubId: string,
+    startTime: Date,
+    endTime: Date,
+    excludeBookingCode?: string
+  ): Promise<Set<string>>;
   findOverlappingParkingForSpace(
     parkingSpaceId: string,
     startTime: Date,
@@ -134,17 +172,15 @@ export interface IChargingRepository {
   // Tier 1: ChargingReservation
   findActiveReservationByContext(query: ActiveChargingContextQuery): Promise<ChargingReservation | null>;
   findActiveReservationsByHub(hubId: string): Promise<ChargingReservation[]>;
-  findActiveReservations(): Promise<ChargingReservation[]>;
+  findExpiredMyEvHolds(graceCutoff: Date): Promise<ExpiredMyEvHoldRecord[]>;
+  findActiveFleetChargingWithDetails(hubId?: string): Promise<ActiveFleetChargingRecord[]>;
   findActiveReservationsByParkingReservationId(parkingReservationId: string): Promise<ChargingReservation[]>;
   findReservationByIdOrCode(idOrCode: string): Promise<ChargingReservation | null>;
-  createReservation(reservation: ChargingReservation): Promise<ChargingReservation>;
   updateReservation(id: string, updates: Partial<ChargingReservation>): Promise<ChargingReservation | null>;
-  listReservations(filter?: ListChargingReservationsFilter): Promise<ChargingReservation[]>;
+  listReservations(filter?: ListChargingReservationsFilter): Promise<ListChargingReservationsResult>;
 
   // Tier 2: Auxiliary 1-1 ChargingSession (created on plug-in)
   findSessionByReservationId(chargingReservationId: string): Promise<ChargingSession | null>;
-  findSessionById(sessionId: string): Promise<ChargingSession | null>;
-  createSession(session: ChargingSession): Promise<ChargingSession>;
   updateSession(id: string, updates: Partial<ChargingSession>): Promise<ChargingSession | null>;
 
   // Atomic Paired Transactions (Parking + Charging consistency)
@@ -156,7 +192,6 @@ export interface IChargingRepository {
 
   // Fleet Vehicle (HUB_VEHICLE) operations
   findVehicleById(vehicleId: string): Promise<Vehicle | null>;
-  updateVehicle(vehicleId: string, updates: Partial<Vehicle>): Promise<Vehicle | null>;
   countActiveChargingSessions(hubId?: string): Promise<number>;
   createFleetRequestTx(params: {
     reservation: ChargingReservation;

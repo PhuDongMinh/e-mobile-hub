@@ -18,10 +18,14 @@ import {
 } from '../charging.model.js';
 import {
   ActiveChargingContextQuery,
+  ActiveFleetChargingRecord,
   CancelOrExpireChargingParams,
+  ChargingReservationRecord,
   CreateBundledChargingParams,
+  ExpiredMyEvHoldRecord,
   IChargingRepository,
   ListChargingReservationsFilter,
+  ListChargingReservationsResult,
   PlugInCombinedParams,
   RescheduleCombinedParams,
   StopCombinedParams,
@@ -57,6 +61,14 @@ const ACTIVE_CHARGING_RESERVATION_STATUSES: ReservationStatus[] = [
 ];
 
 export class ChargingMockRepository implements IChargingRepository {
+  async listAllChargers(hubId?: string): Promise<ChargingPoint[]> {
+    const live = getLiveState();
+    const resolvedId = hubId ? normalizeHubId(hubId) : undefined;
+    return (live.chargingPoints || []).filter(
+      (c) => !hubId || c.hubId === resolvedId || c.hubId === hubId
+    );
+  }
+
   async listChargersByHub(hubId: string): Promise<ChargingPoint[]> {
     const live = getLiveState();
     const resolvedId = normalizeHubId(hubId);
@@ -93,11 +105,6 @@ export class ChargingMockRepository implements IChargingRepository {
     charger.status = status;
     charger.updatedAt = new Date();
     return charger;
-  }
-
-  async listAllChargers(): Promise<ChargingPoint[]> {
-    const live = getLiveState();
-    return live.chargingPoints || [];
   }
 
   async findParkingSpaceById(spaceId: string): Promise<ParkingSpace | null> {
@@ -150,6 +157,33 @@ export class ChargingMockRepository implements IChargingRepository {
     });
   }
 
+  async findConflictingChargerIdsForHub(
+    hubId: string,
+    startTime: Date,
+    endTime: Date,
+    excludeBookingCode?: string
+  ): Promise<Set<string>> {
+    const live = getLiveState();
+    const resolvedId = normalizeHubId(hubId);
+    const reqStart = startTime.getTime();
+    const reqEnd = endTime.getTime();
+    const busy = new Set<string>();
+
+    for (const r of live.chargingReservations || []) {
+      if (r.hubId !== resolvedId && r.hubId !== hubId) continue;
+      const code = r.bookingCode ?? r.id;
+      if (excludeBookingCode && code.toUpperCase() === excludeBookingCode.toUpperCase()) continue;
+      if (!ACTIVE_CHARGING_RESERVATION_STATUSES.includes(r.status)) continue;
+      if (r.status === ReservationStatus.PENDING && r.source === 'HUB_VEHICLE') continue;
+      const rStart = new Date(r.startTime).getTime();
+      const rEnd = new Date(r.endTime).getTime();
+      if (rStart < reqEnd && rEnd > reqStart) {
+        busy.add(r.chargingPointId);
+      }
+    }
+    return busy;
+  }
+
   async findOverlappingParkingForSpace(
     parkingSpaceId: string,
     startTime: Date,
@@ -200,11 +234,53 @@ export class ChargingMockRepository implements IChargingRepository {
     );
   }
 
-  async findActiveReservations(): Promise<ChargingReservation[]> {
+  async findExpiredMyEvHolds(graceCutoff: Date): Promise<ExpiredMyEvHoldRecord[]> {
     const live = getLiveState();
-    return (live.chargingReservations || []).filter((r) =>
-      ACTIVE_CHARGING_RESERVATION_STATUSES.includes(r.status)
-    );
+    const cutoffMs = graceCutoff.getTime();
+    return (live.chargingReservations || [])
+      .filter(
+        (r) =>
+          (r.source ?? 'MY_EV') === 'MY_EV' &&
+          r.status === ReservationStatus.CONFIRMED &&
+          !r.cancelledAt &&
+          new Date(r.startTime).getTime() <= cutoffMs
+      )
+      .map((r) => ({
+        reservation: r,
+        linkedParking: r.parkingReservationId
+          ? ((live.parkingReservations || []).find((p) => p.id === r.parkingReservationId) ?? null)
+          : null,
+      }));
+  }
+
+  async findActiveFleetChargingWithDetails(
+    hubId?: string
+  ): Promise<ActiveFleetChargingRecord[]> {
+    const live = getLiveState();
+    const resolvedId = hubId ? normalizeHubId(hubId) : undefined;
+    return (live.chargingReservations || [])
+      .filter(
+        (r) =>
+          (!hubId || r.hubId === resolvedId || r.hubId === hubId) &&
+          r.source === 'HUB_VEHICLE' &&
+          r.status === ReservationStatus.CHECKED_IN
+      )
+      .map((r) => {
+        const charger = (live.chargingPoints || []).find((c) => c.id === r.chargingPointId) ?? null;
+        const space = charger?.parkingSpaceId
+          ? ((live.parkingSpaces || []).find((s) => s.id === charger.parkingSpaceId) ?? null)
+          : null;
+        return {
+          reservation: r,
+          session:
+            (live.chargingSessions || []).find((s) => s.chargingReservationId === r.id) ?? null,
+          charger,
+          space,
+          vehicle: r.vehicleId
+            ? ((live.vehicles || []).find((v) => v.id === r.vehicleId) ?? null)
+            : null,
+        };
+      });
   }
 
   async findActiveReservationsByParkingReservationId(
@@ -241,9 +317,7 @@ export class ChargingMockRepository implements IChargingRepository {
     );
   }
 
-  async createReservation(
-    reservation: ChargingReservation
-  ): Promise<ChargingReservation> {
+  private insertReservationMock(reservation: ChargingReservation): ChargingReservation {
     const live = getLiveState();
     if (!live.chargingReservations) {
       live.chargingReservations = [];
@@ -274,7 +348,7 @@ export class ChargingMockRepository implements IChargingRepository {
 
   async listReservations(
     filter?: ListChargingReservationsFilter
-  ): Promise<ChargingReservation[]> {
+  ): Promise<ListChargingReservationsResult> {
     const live = getLiveState();
     let reservations = live.chargingReservations || [];
     if (filter?.userId) {
@@ -286,13 +360,66 @@ export class ChargingMockRepository implements IChargingRepository {
         (r) => r.hubId === resolvedId || r.hubId === filter.hubId
       );
     }
-    if (filter?.status) {
+    if (filter?.statuses && filter.statuses.length > 0) {
+      reservations = reservations.filter((r) => filter.statuses!.includes(r.status));
+    } else if (filter?.status) {
       reservations = reservations.filter((r) => r.status === filter.status);
+    }
+    if (filter?.excludeStatuses && filter.excludeStatuses.length > 0) {
+      reservations = reservations.filter((r) => !filter.excludeStatuses!.includes(r.status));
     }
     if (filter?.source) {
       reservations = reservations.filter((r) => r.source === filter.source);
     }
-    return reservations;
+
+    const mapped: ChargingReservationRecord[] = reservations
+      .slice()
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .map((r) => {
+        const session =
+          (live.chargingSessions || []).find((s) => s.chargingReservationId === r.id) ?? null;
+        const hub = (live.hubs || []).find((h) => h.id === r.hubId) ?? null;
+        const charger = (live.chargingPoints || []).find((c) => c.id === r.chargingPointId) ?? null;
+        const linkedParking = r.parkingReservationId
+          ? ((live.parkingReservations || []).find((p) => p.id === r.parkingReservationId) ?? null)
+          : null;
+        const slotId = linkedParking?.parkingSpaceId ?? charger?.parkingSpaceId ?? null;
+        const space = slotId
+          ? ((live.parkingSpaces || []).find((s) => s.id === slotId) ?? null)
+          : null;
+        const vehicle = r.vehicleId
+          ? ((live.vehicles || []).find((v) => v.id === r.vehicleId) ?? null)
+          : null;
+        return {
+          ...r,
+          session,
+          hub,
+          charger,
+          space,
+          linkedParking,
+          vehicle,
+        };
+      });
+
+    const filteredByFlow = filter?.flowStatus
+      ? mapped.filter((r) => {
+          const target = filter.flowStatus!.trim().toUpperCase();
+          if (r.session) return r.session.status === target;
+          if (r.status === ReservationStatus.EXPIRED) return target === 'EXPIRED';
+          if (r.status === ReservationStatus.CANCELLED) return target === 'CANCELLED';
+          if (r.status === ReservationStatus.COMPLETED) return target === ChargingSessionStatus.COMPLETED;
+          if (r.status === ReservationStatus.PENDING) return target === 'PENDING';
+          return target === 'CONFIRMED';
+        })
+      : mapped;
+
+    const total = filteredByFlow.length;
+    const isPaginated = filter?.page !== undefined && filter?.limit !== undefined;
+    const items = isPaginated
+      ? filteredByFlow.slice((filter.page! - 1) * filter.limit!, filter.page! * filter.limit!)
+      : filteredByFlow;
+
+    return { items, total };
   }
 
   async findSessionByReservationId(
@@ -306,14 +433,7 @@ export class ChargingMockRepository implements IChargingRepository {
     );
   }
 
-  async findSessionById(sessionId: string): Promise<ChargingSession | null> {
-    const live = getLiveState();
-    return (
-      (live.chargingSessions || []).find((s) => s.id === sessionId) || null
-    );
-  }
-
-  async createSession(session: ChargingSession): Promise<ChargingSession> {
+  private insertSessionMock(session: ChargingSession): ChargingSession {
     const live = getLiveState();
     if (!live.chargingSessions) {
       live.chargingSessions = [];
@@ -359,7 +479,7 @@ export class ChargingMockRepository implements IChargingRepository {
       if (pRes) pRes.chargingRequested = true;
     }
 
-    await this.createReservation(params.chargingReservation);
+    this.insertReservationMock(params.chargingReservation);
 
     if (params.markHardwareReserved) {
       await this.updateParkingSpaceStatus(params.parkingSpaceId, ParkingSpaceStatus.RESERVED);
@@ -390,7 +510,7 @@ export class ChargingMockRepository implements IChargingRepository {
     await this.updateReservation(params.chargingReservationId, {
       status: ReservationStatus.CHECKED_IN,
     });
-    const session = await this.createSession(params.newChargingSession);
+    const session = this.insertSessionMock(params.newChargingSession);
     await this.updateChargerStatus(params.chargingPointId, ChargingPointStatus.CHARGING);
     return session;
   }
@@ -523,10 +643,10 @@ export class ChargingMockRepository implements IChargingRepository {
     );
   }
 
-  async updateVehicle(
+  private patchVehicleMock(
     vehicleId: string,
     updates: Partial<Vehicle>
-  ): Promise<Vehicle | null> {
+  ): Vehicle | null {
     const live = getLiveState();
     const vehicle = (live.vehicles || []).find(
       (v) => v.id === vehicleId || v.code === vehicleId
@@ -554,12 +674,12 @@ export class ChargingMockRepository implements IChargingRepository {
     batterySoc: number;
     hubId: string;
   }): Promise<ChargingReservation> {
-    await this.updateVehicle(params.vehicleId, {
+    this.patchVehicleMock(params.vehicleId, {
       status: VehicleStatus.UNAVAILABLE,
       currentBatterySoc: params.batterySoc,
       currentHubId: params.hubId,
     });
-    return this.createReservation(params.reservation);
+    return this.insertReservationMock(params.reservation);
   }
 
   async plugInFleetTx(params: {
@@ -573,8 +693,8 @@ export class ChargingMockRepository implements IChargingRepository {
       chargingPointId: params.chargingPointId,
       status: ReservationStatus.CHECKED_IN,
     });
-    const created = await this.createSession(params.newChargingSession);
-    await this.updateVehicle(params.vehicleId, {
+    const created = this.insertSessionMock(params.newChargingSession);
+    this.patchVehicleMock(params.vehicleId, {
       status: VehicleStatus.CHARGING,
       ...(params.parkingSpaceId !== undefined
         ? { currentParkingSpaceId: params.parkingSpaceId }
@@ -611,7 +731,7 @@ export class ChargingMockRepository implements IChargingRepository {
     await this.updateReservation(params.chargingReservationId, {
       status: ReservationStatus.COMPLETED,
     });
-    await this.updateVehicle(params.vehicleId, {
+    this.patchVehicleMock(params.vehicleId, {
       status: params.nextVehicleStatus,
       currentBatterySoc: params.finalBattery,
       currentParkingSpaceId:
