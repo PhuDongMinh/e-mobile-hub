@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import { Role, UserStatus } from '@e-mobile-hub/shared/domain/enum';
 import {
   AuthErrorCode,
@@ -7,58 +6,15 @@ import {
   ParkingErrorCode,
   UserErrorCode,
 } from '@e-mobile-hub/shared/domain/error-codes';
-import { createApp } from '../app.js';
 import prisma from '../core/database/prisma.js';
 import { UserPrismaRepository } from '../modules/users/repository/user.prisma.repo.js';
-
-async function requestJson(
-  baseUrl: string,
-  path: string,
-  options: { method?: string; token?: string; body?: unknown } = {}
-): Promise<{ status: number; body: any }> {
-  const headers: Record<string, string> = {};
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (options.token) {
-    headers['Authorization'] = `Bearer ${options.token}`;
-  }
-
-  const res = await fetch(`${baseUrl}${path}`, {
-    method: options.method || 'GET',
-    headers,
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
-
-  const body = await res.json().catch(() => null);
-  return { status: res.status, body };
-}
-
-function isoVnOffset(hoursFromNow: number): string {
-  const target = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
-  const vnMs = target.getTime() + 7 * 60 * 60 * 1000;
-  const shifted = new Date(vnMs);
-  const yyyy = shifted.getUTCFullYear();
-  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(shifted.getUTCDate()).padStart(2, '0');
-  const hh = String(shifted.getUTCHours()).padStart(2, '0');
-  const mi = String(shifted.getUTCMinutes()).padStart(2, '0');
-  const ss = String(shifted.getUTCSeconds()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`;
-}
+import { isoVnOffset, requestJson, startTestServer } from './helpers/http-test.helper.js';
 
 async function runAuthUsersPostgresTests() {
   console.log('🔐 Running Auth & Users PostgreSQL End-to-End Tests...\n');
 
-  const { app } = createApp();
-  const server = http.createServer(app);
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
-  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const testServer = await startTestServer();
+  const { baseUrl } = testServer;
 
   const suffix = String(Date.now()).slice(-7);
   const studentEmail = `pgtest.${suffix}@hcmut.edu.vn`;
@@ -341,8 +297,7 @@ async function runAuthUsersPostgresTests() {
         where: { id: { in: createdUserIds } },
       });
     }
-    server.closeAllConnections?.();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await testServer.close();
     await prisma.$disconnect();
   }
 }

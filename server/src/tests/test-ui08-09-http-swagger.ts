@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import jwt from 'jsonwebtoken';
 import {
   ChargingPointStatus,
   ParkingReservationOrigin,
@@ -9,45 +7,14 @@ import {
   VehicleStatus,
 } from '@e-mobile-hub/shared/domain/enum';
 import { ChargingErrorCode, ParkingErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
-import { createApp } from '../app.js';
 import prisma from '../core/database/prisma.js';
-
-async function requestJson(
-  baseUrl: string,
-  path: string,
-  options: { method?: string; token?: string; body?: unknown } = {}
-): Promise<{ status: number; body: any }> {
-  const headers: Record<string, string> = {};
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (options.token) {
-    headers['Authorization'] = `Bearer ${options.token}`;
-  }
-
-  const res = await fetch(`${baseUrl}${path}`, {
-    method: options.method || 'GET',
-    headers,
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
-
-  const body = await res.json().catch(() => null);
-  return { status: res.status, body };
-}
+import { requestJson, signTestToken, startTestServer } from './helpers/http-test.helper.js';
 
 async function runHttpAndSwaggerTests() {
   console.log('🌐 Running HTTP Auth/RBAC & Swagger Verification (PostgreSQL)...\n');
 
-  const { app } = createApp();
-  const server = http.createServer(app);
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
-  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const testServer = await startTestServer();
+  const { baseUrl } = testServer;
 
   const createdParkingIds: string[] = [];
   const createdChargingIds: string[] = [];
@@ -123,11 +90,11 @@ async function runHttpAndSwaggerTests() {
     assert.equal(sysLogin.status, 200);
     const sysToken: string = sysLogin.body.data.token;
 
-    const student2Token = jwt.sign(
-      { id: 'user-student-2', email: 'student2@hcmut.edu.vn', role: Role.STUDENT },
-      process.env.JWT_SECRET as string,
-      { expiresIn: '1h' }
-    );
+    const student2Token = signTestToken({
+      id: 'user-student-2',
+      email: 'student2@hcmut.edu.vn',
+      role: Role.STUDENT,
+    });
 
     const stuPolicyRes = await requestJson(baseUrl, '/api/v1/charging/policies', {
       token: student1Token,
@@ -284,17 +251,13 @@ async function runHttpAndSwaggerTests() {
       body: { role: Role.HUB_OPERATOR },
     });
     assert.equal(hubLogin.status, 200);
-    const hubOpToken = jwt.sign(
-      {
-        id: 'user-hub-operator-1',
-        email: 'hub@demo.com',
-        role: Role.HUB_OPERATOR,
-        fullName: 'Hub Operator Demo',
-        managedHubId: 'hub-1',
-      },
-      process.env.JWT_SECRET as string,
-      { expiresIn: '1h' }
-    );
+    const hubOpToken = signTestToken({
+      id: 'user-hub-operator-1',
+      email: 'hub@demo.com',
+      role: Role.HUB_OPERATOR,
+      fullName: 'Hub Operator Demo',
+      managedHubId: 'hub-1',
+    });
 
     const stuFleetDenied = await requestJson(baseUrl, '/api/v1/charging/fleet-queue?hubId=hub-1', {
       token: student1Token,
@@ -468,7 +431,7 @@ async function runHttpAndSwaggerTests() {
 
     console.log('✅ Step 6: Hardening HTTP routes (1.A.1 400 block, 1.A.2 PATCH /schedule, 1.A.3 reconfirm, 1.A.5 charger fault) passed on PostgreSQL');
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await testServer.close();
 
     if (createdChargingIds.length > 0) {
       await prisma.chargingSession.deleteMany({

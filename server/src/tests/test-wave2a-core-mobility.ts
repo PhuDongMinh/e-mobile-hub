@@ -1,6 +1,5 @@
 import 'dotenv/config';
 import assert from 'node:assert/strict';
-import type { AddressInfo } from 'node:net';
 import {
   HubServiceMode,
   ParkingSpaceStatus,
@@ -13,71 +12,30 @@ import {
   HubErrorCode,
   ReservationErrorCode,
 } from '@e-mobile-hub/shared/domain/error-codes';
-import jwt from 'jsonwebtoken';
-import { createApp } from '../app.js';
 import prisma from '../core/database/prisma.js';
-
-async function requestJson(
-  baseUrl: string,
-  path: string,
-  options: {
-    method?: string;
-    token?: string;
-    body?: unknown;
-  } = {}
-): Promise<{ status: number; body: any }> {
-  const headers: Record<string, string> = {};
-  if (options.token) headers.Authorization = `Bearer ${options.token}`;
-  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
-
-  const res = await fetch(`${baseUrl}${path}`, {
-    method: options.method ?? 'GET',
-    headers,
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
-
-  const text = await res.text();
-  let body: any = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = text;
-  }
-  return { status: res.status, body };
-}
+import { requestJson, signTestToken, startTestServer } from './helpers/http-test.helper.js';
 
 async function runTests() {
   console.log('\n================================================================');
   console.log('🧪 Running Wave 2A (1A + 1B) Core Mobility Postgres & HTTP Suite');
   console.log('================================================================\n');
 
-  const { httpServer } = createApp();
-  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', () => resolve()));
-  const address = httpServer.address() as AddressInfo;
-  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const testServer = await startTestServer();
+  const { baseUrl } = testServer;
 
-  const secret = process.env.JWT_SECRET || 'dev-secret';
-  const student2Token = jwt.sign(
-    {
-      id: 'user-student-2',
-      email: 'student2@hcmut.edu.vn',
-      role: Role.STUDENT,
-      fullName: 'Student Demo 2',
-    },
-    secret,
-    { expiresIn: '1h' }
-  );
-  const hubOp1Token = jwt.sign(
-    {
-      id: 'user-hub-operator-1',
-      email: 'hub@demo.com',
-      role: Role.HUB_OPERATOR,
-      fullName: 'Hub Operator Demo',
-      managedHubId: 'hub-1',
-    },
-    secret,
-    { expiresIn: '1h' }
-  );
+  const student2Token = signTestToken({
+    id: 'user-student-2',
+    email: 'student2@hcmut.edu.vn',
+    role: Role.STUDENT,
+    fullName: 'Student Demo 2',
+  });
+  const hubOp1Token = signTestToken({
+    id: 'user-hub-operator-1',
+    email: 'hub@demo.com',
+    role: Role.HUB_OPERATOR,
+    fullName: 'Hub Operator Demo',
+    managedHubId: 'hub-1',
+  });
 
   // Track original state & created records for deterministic cleanup
   const origVehicles = await prisma.vehicle.findMany({
@@ -517,7 +475,7 @@ async function runTests() {
 
     console.log('\n🎉 ALL WAVE 2A CORE MOBILITY TESTS PASSED 100% ON POSTGRESQL!\n');
   } finally {
-    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    await testServer.close();
 
     if (createdChargingIds.length > 0) {
       await prisma.chargingSession.deleteMany({

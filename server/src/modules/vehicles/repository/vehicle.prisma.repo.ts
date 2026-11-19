@@ -1,21 +1,26 @@
 import {
-  HubStatus,
   ParkingSpaceStatus,
   ReservationStatus,
   SpaceAllocationType,
   TripStatus,
-  VehicleCategory,
   VehicleStatus,
 } from '@e-mobile-hub/shared/domain/enum';
 import { ReservationErrorCode, TripErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import prisma from '../../../core/database/prisma.js';
 import { isPrismaRecordNotFound } from '../../../core/database/prisma-errors.js';
+import {
+  toHubModel,
+  toParkingSpaceModel,
+  toTripModel,
+  toVehicleModel,
+  toVehicleReservationModel,
+  toVehicleTypeModel,
+} from '../../../core/database/prisma-mappers.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../../core/errors/app.error.js';
 import {
   Hub as PrismaHub,
   ParkingSpace as PrismaParkingSpace,
   Prisma,
-  Trip as PrismaTrip,
   Vehicle as PrismaVehicle,
   VehicleReservation as PrismaVehicleReservation,
   VehicleType as PrismaVehicleType,
@@ -23,7 +28,6 @@ import {
 import { Trip } from '../../bookings/trips/trip.model.js';
 import { Hub } from '../../hubs/hub.model.js';
 import { normalizeHubId } from '../../hubs/repository/hubs.prisma.repo.js';
-import { ParkingSpace } from '../../parking/parking.model.js';
 import { Vehicle, VehicleReservation, VehicleType } from '../vehicle.model.js';
 import {
   IVehicleRepository,
@@ -33,62 +37,6 @@ import {
   VehicleReservationFilter,
   VehicleReservationRecord,
 } from '../vehicles.repository.js';
-
-function toHubModel(row: PrismaHub): Hub {
-  return {
-    id: row.id,
-    name: row.name,
-    latitude: row.latitude,
-    longitude: row.longitude,
-    address: row.address ?? null,
-    totalParkingCapacity: row.totalParkingCapacity,
-    status: row.status as HubStatus,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toVehicleTypeModel(row: PrismaVehicleType): VehicleType {
-  return {
-    id: row.id,
-    name: row.name,
-    category: row.category as VehicleCategory,
-    batteryCapacityKwh: row.batteryCapacityKwh,
-    maxRangeKm: row.maxRangeKm,
-    maxChargingPowerKw: row.maxChargingPowerKw,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toParkingSpaceModel(row: PrismaParkingSpace): ParkingSpace {
-  return {
-    id: row.id,
-    hubId: row.hubId,
-    slotNumber: row.slotNumber,
-    allocationType: row.allocationType as SpaceAllocationType,
-    allowedVehicleType: row.allowedVehicleType as VehicleCategory,
-    status: row.status as ParkingSpaceStatus,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toVehicleModel(row: PrismaVehicle): Vehicle {
-  return {
-    id: row.id,
-    vehicleTypeId: row.vehicleTypeId,
-    code: row.code,
-    plateNumber: row.plateNumber ?? null,
-    currentHubId: row.currentHubId ?? null,
-    currentParkingSpaceId: row.currentParkingSpaceId ?? null,
-    status: row.status as VehicleStatus,
-    currentBatterySoc: row.currentBatterySoc,
-    totalDistanceKm: row.totalDistanceKm,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
 
 function toVehicleRecord(
   row: PrismaVehicle & {
@@ -104,42 +52,6 @@ function toVehicleRecord(
     currentParkingSpace: row.currentParkingSpace
       ? toParkingSpaceModel(row.currentParkingSpace)
       : null,
-  };
-}
-
-function toVehicleReservationModel(row: PrismaVehicleReservation): VehicleReservation {
-  return {
-    id: row.id,
-    userId: row.userId,
-    vehicleId: row.vehicleId,
-    pickupHubId: row.pickupHubId,
-    destinationHubId: row.destinationHubId,
-    status: row.status as ReservationStatus,
-    startTime: row.startTime,
-    endTime: row.endTime,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toTripModel(row: PrismaTrip): Trip {
-  return {
-    id: row.id,
-    userId: row.userId,
-    vehicleId: row.vehicleId,
-    reservationId: row.reservationId,
-    startHubId: row.startHubId,
-    startParkingSpaceId: row.startParkingSpaceId,
-    startTime: row.startTime,
-    startBatterySoc: row.startBatterySoc,
-    endHubId: row.endHubId ?? null,
-    endParkingSpaceId: row.endParkingSpaceId ?? null,
-    endTime: row.endTime ?? null,
-    endBatterySoc: row.endBatterySoc ?? null,
-    distanceKm: row.distanceKm,
-    status: row.status as TripStatus,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
   };
 }
 

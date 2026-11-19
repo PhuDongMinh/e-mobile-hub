@@ -1,27 +1,11 @@
-import { Prisma, User as PrismaUser } from '../../../generated/prisma/index.js';
+import { Prisma } from '../../../generated/prisma/index.js';
 import { Role, UserStatus } from '@e-mobile-hub/shared/domain/enum';
 import { AuthErrorCode, HubErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import prisma from '../../../core/database/prisma.js';
+import { toUserModel } from '../../../core/database/prisma-mappers.js';
 import { ConflictError, NotFoundError } from '../../../core/errors/app.error.js';
 import { User } from '../user.model.js';
 import { IUserRepository } from './user.repo.js';
-
-function toUserModel(row: PrismaUser): User {
-  return {
-    id: row.id,
-    email: row.email,
-    phoneNumber: row.phoneNumber ?? null,
-    passwordHash: row.passwordHash,
-    fullName: row.fullName,
-    studentId: row.studentId ?? null,
-    role: row.role as Role,
-    managedHubId: row.managedHubId ?? null,
-    status: row.status as UserStatus,
-    blockedUntil: row.blockedUntil ?? null,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
 
 function mapPrismaUserError(error: unknown, managedHubId?: string | null): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError) {

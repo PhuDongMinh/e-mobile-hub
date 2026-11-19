@@ -1,23 +1,17 @@
 import {
-  ChargingPointStatus,
   HubStatus,
-  ParkingReservationOrigin,
-  ParkingSpaceStatus,
   ReservationStatus,
-  SpaceAllocationType,
-  VehicleCategory,
-  VehicleStatus,
 } from '@e-mobile-hub/shared/domain/enum';
 import prisma from '../../../core/database/prisma.js';
 import {
-  ChargingPoint as PrismaChargingPoint,
-  ChargingReservation as PrismaChargingReservation,
-  Hub as PrismaHub,
-  ParkingReservation as PrismaParkingReservation,
-  ParkingSpace as PrismaParkingSpace,
-  Vehicle as PrismaVehicle,
-  VehicleType as PrismaVehicleType,
-} from '../../../generated/prisma/index.js';
+  toChargingPointModel,
+  toChargingReservationModel,
+  toHubModel,
+  toParkingReservationModel,
+  toParkingSpaceModel,
+  toVehicleModel,
+  toVehicleTypeModel,
+} from '../../../core/database/prisma-mappers.js';
 import { ChargingPoint, ChargingReservation } from '../../charging/charging.model.js';
 import { ParkingReservation, ParkingSpace } from '../../parking/parking.model.js';
 import { Vehicle, VehicleType } from '../../vehicles/vehicle.model.js';
@@ -60,123 +54,6 @@ function normalizeSearchText(value: string): string {
     .replace(/đ/g, 'd')
     .replace(/[-_]/g, ' ')
     .trim();
-}
-
-function toHubModel(row: PrismaHub): Hub {
-  return {
-    id: row.id,
-    name: row.name,
-    latitude: row.latitude,
-    longitude: row.longitude,
-    address: row.address ?? null,
-    totalParkingCapacity: row.totalParkingCapacity,
-    status: row.status as HubStatus,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toVehicleTypeModel(row: PrismaVehicleType): VehicleType {
-  return {
-    id: row.id,
-    name: row.name,
-    category: row.category as VehicleCategory,
-    batteryCapacityKwh: row.batteryCapacityKwh,
-    maxRangeKm: row.maxRangeKm,
-    maxChargingPowerKw: row.maxChargingPowerKw,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toVehicleModel(row: PrismaVehicle): Vehicle {
-  return {
-    id: row.id,
-    vehicleTypeId: row.vehicleTypeId,
-    code: row.code,
-    plateNumber: row.plateNumber ?? null,
-    currentHubId: row.currentHubId ?? null,
-    currentParkingSpaceId: row.currentParkingSpaceId ?? null,
-    status: row.status as VehicleStatus,
-    currentBatterySoc: row.currentBatterySoc,
-    totalDistanceKm: row.totalDistanceKm,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toParkingSpaceModel(row: PrismaParkingSpace): ParkingSpace {
-  return {
-    id: row.id,
-    hubId: row.hubId,
-    slotNumber: row.slotNumber,
-    allocationType: row.allocationType as SpaceAllocationType,
-    allowedVehicleType: row.allowedVehicleType as VehicleCategory,
-    status: row.status as ParkingSpaceStatus,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toChargingPointModel(row: PrismaChargingPoint): ChargingPoint {
-  return {
-    id: row.id,
-    hubId: row.hubId,
-    parkingSpaceId: row.parkingSpaceId ?? null,
-    code: row.code,
-    model: row.model ?? null,
-    maxPowerKw: row.maxPowerKw,
-    status: row.status as ChargingPointStatus,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toParkingReservationModel(row: PrismaParkingReservation): ParkingReservation {
-  return {
-    id: row.id,
-    bookingCode: row.bookingCode ?? null,
-    userId: row.userId,
-    hubId: row.hubId,
-    parkingSpaceId: row.parkingSpaceId,
-    vehicleCategory: row.vehicleCategory as VehicleCategory,
-    status: row.status as ReservationStatus,
-    chargingRequested: row.chargingRequested,
-    origin: row.origin as ParkingReservationOrigin,
-    startTime: row.startTime,
-    endTime: row.endTime,
-    cancelledAt: row.cancelledAt ?? null,
-    timezoneOffset: row.timezoneOffset ?? null,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toChargingReservationModel(row: PrismaChargingReservation): ChargingReservation {
-  return {
-    id: row.id,
-    bookingCode: row.bookingCode ?? null,
-    userId: row.userId ?? null,
-    vehicleId: row.vehicleId ?? null,
-    parkingReservationId: row.parkingReservationId ?? null,
-    hubId: row.hubId,
-    chargingPointId: row.chargingPointId,
-    appliedPolicyId: row.appliedPolicyId ?? null,
-    source: row.source,
-    vehicleLabel: row.vehicleLabel ?? null,
-    port: row.port ?? null,
-    batteryStart: row.batteryStart ?? null,
-    targetBattery: row.targetBattery ?? null,
-    leaveBy: row.leaveBy ?? null,
-    allocatedPowerKw: row.allocatedPowerKw,
-    status: row.status as ReservationStatus,
-    startTime: row.startTime,
-    endTime: row.endTime,
-    cancelledAt: row.cancelledAt ?? null,
-    timezoneOffset: row.timezoneOffset ?? null,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
 }
 
 export class HubPrismaRepository implements IHubRepository {

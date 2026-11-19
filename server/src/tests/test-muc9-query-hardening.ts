@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import {
   ChargingPointStatus,
   ParkingSpaceStatus,
@@ -7,59 +6,18 @@ import {
   VehicleCategory,
 } from '@e-mobile-hub/shared/domain/enum';
 import { ParkingErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
-import { createApp } from '../app.js';
 import { chargingService, parkingService } from '../composition-root.js';
 import prisma from '../core/database/prisma.js';
 import { ChargingPolicyPrismaRepository } from '../modules/charging/repository/charging-policy.prisma.repo.js';
 import { ChargingPrismaRepository } from '../modules/charging/repository/charging.prisma.repo.js';
 import { ParkingPrismaRepository } from '../modules/parking/repository/parking.prisma.repo.js';
-
-async function requestJson(
-  baseUrl: string,
-  path: string,
-  options: { method?: string; token?: string; body?: unknown } = {}
-): Promise<{ status: number; body: any }> {
-  const headers: Record<string, string> = {};
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (options.token) {
-    headers['Authorization'] = `Bearer ${options.token}`;
-  }
-
-  const res = await fetch(`${baseUrl}${path}`, {
-    method: options.method || 'GET',
-    headers,
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
-
-  const body = await res.json().catch(() => null);
-  return { status: res.status, body };
-}
-
-function isoVnOffset(hoursFromNow: number): string {
-  const target = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
-  const shifted = new Date(target.getTime() + 7 * 60 * 60 * 1000);
-  const yyyy = shifted.getUTCFullYear();
-  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(shifted.getUTCDate()).padStart(2, '0');
-  const hh = String(shifted.getUTCHours()).padStart(2, '0');
-  const mi = String(shifted.getUTCMinutes()).padStart(2, '0');
-  const ss = String(shifted.getUTCSeconds()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`;
-}
+import { isoVnOffset, requestJson, startTestServer } from './helpers/http-test.helper.js';
 
 async function runMuc9QueryHardeningTests() {
   console.log('🚀 Running Mục 9 Query Optimization, Indexes & Transaction Tests...\n');
 
-  const { app } = createApp();
-  const server = http.createServer(app);
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
-  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const testServer = await startTestServer();
+  const { baseUrl } = testServer;
 
   const parkingRepo = new ParkingPrismaRepository();
   const chargingRepo = new ChargingPrismaRepository();
@@ -347,8 +305,7 @@ async function runMuc9QueryHardeningTests() {
       where: { id: { in: ['charging-6'] } },
       data: { status: ChargingPointStatus.OPERATIONAL },
     });
-    server.closeAllConnections?.();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await testServer.close();
     await prisma.$disconnect();
   }
 }

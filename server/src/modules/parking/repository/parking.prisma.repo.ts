@@ -1,22 +1,10 @@
+import { ChargingPointStatus, Prisma } from '../../../generated/prisma/index.js';
 import {
-  ChargingPointStatus,
-  Hub as PrismaHub,
-  ParkingReservation as PrismaParkingReservation,
-  ParkingSession as PrismaParkingSession,
-  ParkingSpace as PrismaParkingSpace,
-  Prisma,
-  User as PrismaUser,
-} from '../../../generated/prisma/index.js';
-import {
-  HubStatus,
   ParkingReservationOrigin,
   ParkingSessionStatus,
   ParkingSpaceStatus,
   ReservationStatus,
-  Role,
   SpaceAllocationType,
-  UserStatus,
-  VehicleCategory,
 } from '@e-mobile-hub/shared/domain/enum';
 import {
   ChargingErrorCode,
@@ -24,6 +12,13 @@ import {
 } from '@e-mobile-hub/shared/domain/error-codes';
 import prisma from '../../../core/database/prisma.js';
 import { isPrismaRecordNotFound } from '../../../core/database/prisma-errors.js';
+import {
+  toHubModel,
+  toParkingReservationModel,
+  toParkingSessionModel,
+  toParkingSpaceModel,
+  toUserModel,
+} from '../../../core/database/prisma-mappers.js';
 import { BadRequestError, ConflictError } from '../../../core/errors/app.error.js';
 import { addMinutes, isAfter, isBefore } from '../../../core/utils/time.util.js';
 import { Hub } from '../../hubs/hub.model.js';
@@ -44,82 +39,6 @@ import {
   ReallocateFaultedReservationTxParams,
   SweepExpiredParkingTxParams,
 } from './parking.repo.js';
-
-function toHubModel(row: PrismaHub): Hub {
-  return {
-    id: row.id,
-    name: row.name,
-    latitude: row.latitude,
-    longitude: row.longitude,
-    address: row.address ?? null,
-    totalParkingCapacity: row.totalParkingCapacity,
-    status: row.status as HubStatus,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toParkingSpaceModel(row: PrismaParkingSpace): ParkingSpace {
-  return {
-    id: row.id,
-    hubId: row.hubId,
-    slotNumber: row.slotNumber,
-    allocationType: row.allocationType as SpaceAllocationType,
-    allowedVehicleType: row.allowedVehicleType as VehicleCategory,
-    status: row.status as ParkingSpaceStatus,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toParkingReservationModel(row: PrismaParkingReservation): ParkingReservation {
-  return {
-    id: row.id,
-    bookingCode: row.bookingCode ?? null,
-    userId: row.userId,
-    hubId: row.hubId,
-    parkingSpaceId: row.parkingSpaceId,
-    vehicleCategory: row.vehicleCategory as VehicleCategory,
-    status: row.status as ReservationStatus,
-    chargingRequested: row.chargingRequested,
-    origin: row.origin as ParkingReservationOrigin,
-    startTime: row.startTime,
-    endTime: row.endTime,
-    cancelledAt: row.cancelledAt ?? null,
-    timezoneOffset: row.timezoneOffset ?? null,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toParkingSessionModel(row: PrismaParkingSession): ParkingSession {
-  return {
-    id: row.id,
-    parkingReservationId: row.parkingReservationId,
-    checkInAt: row.checkInAt,
-    checkOutAt: row.checkOutAt ?? null,
-    status: row.status as ParkingSessionStatus,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function toUserModel(row: PrismaUser): User {
-  return {
-    id: row.id,
-    email: row.email,
-    phoneNumber: row.phoneNumber ?? null,
-    passwordHash: row.passwordHash,
-    fullName: row.fullName,
-    studentId: row.studentId ?? null,
-    role: row.role as Role,
-    managedHubId: row.managedHubId ?? null,
-    status: row.status as UserStatus,
-    blockedUntil: row.blockedUntil ?? null,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
 
 const ACTIVE_RESERVATION_STATUSES: ReservationStatus[] = [
   ReservationStatus.PENDING,
