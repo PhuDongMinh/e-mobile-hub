@@ -4,6 +4,12 @@ export enum HubStatus {
   MAINTENANCE = 'MAINTENANCE'
 }
 
+export enum HubServiceMode {
+  VEHICLE = 'vehicle',
+  PARK = 'park',
+  CHARGE = 'charge'
+}
+
 export enum VehicleCategory {
   E_BIKE = 'E_BIKE',                 // Electric bike
   E_MOPED = 'E_MOPED',               // UPDATE

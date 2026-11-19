@@ -1,5 +1,5 @@
 import { Hub } from '../../modules/hubs/hub.model.js';
-import { Vehicle, VehicleType } from '../../modules/vehicles/vehicle.model.js';
+import { Vehicle, VehicleReservation, VehicleType } from '../../modules/vehicles/vehicle.model.js';
 import { User } from '../../modules/users/user.model.js';
 import { ParkingSpace, ParkingReservation, ParkingSession } from '../../modules/parking/parking.model.js';
 import {
@@ -8,7 +8,6 @@ import {
   ChargingSession,
   SmartChargingPolicy,
 } from '../../modules/charging/charging.model.js';
-import { VehicleReservation } from '../../modules/bookings/reservations/reservation.model.js';
 import { Trip } from '../../modules/bookings/trips/trip.model.js';
 import { Incident } from '../../modules/incidents/incident.model.js';
 import { DispatchOrder, DispatchOrderItem } from '../../modules/dispatch/dispatch.model.js';

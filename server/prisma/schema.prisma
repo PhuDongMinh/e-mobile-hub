@@ -367,6 +367,9 @@ model ParkingReservation {
   session              ParkingSession?
   chargingReservations ChargingReservation[]
 
+  @@index([hubId, status, startTime, endTime])
+  @@index([parkingSpaceId, status, startTime, endTime])
+  @@index([userId, status, updatedAt])
   @@map("parking_reservations")
 }
 
@@ -403,6 +406,10 @@ model ChargingReservation {
   appliedPolicy      SmartChargingPolicy? @relation(fields: [appliedPolicyId], references: [id])
   session            ChargingSession?
 
+  @@index([chargingPointId, status, startTime, endTime])
+  @@index([hubId, source, status])
+  @@index([parkingReservationId, status])
+  @@index([userId, status, updatedAt])
   @@map("charging_reservations")
 }
 

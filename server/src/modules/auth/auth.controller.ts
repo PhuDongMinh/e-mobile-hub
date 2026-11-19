@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import { AuthService, authService as defaultAuthService } from './auth.service.js';
+import { AuthService } from './auth.service.js';
 
 export class AuthController {
-  constructor(private readonly authService: AuthService = defaultAuthService) {}
+  constructor(private readonly authService: AuthService) {}
 
   register = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -66,5 +66,3 @@ export class AuthController {
     }
   };
 }
-
-export const authController = new AuthController();

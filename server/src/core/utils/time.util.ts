@@ -107,6 +107,64 @@ export function formatIsoWithOffset(date?: Date | null, offsetStr: string = '+07
   return `${YYYY}-${MM}-${DD}T${HH}:${mm}:${ss}.${SSS}${normalizedOffset}`;
 }
 
+const STRICT_ISO_WITH_OFFSET_REGEX =
+  /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d{1,9})?)?(Z|z|([+-])([01]\d|2[0-3]):?([0-5]\d))$/;
+
+/**
+ * Parses an ISO-8601 datetime string strictly requiring an explicit timezone offset (`Z` or `±HH:MM`).
+ * Rejects naive local timestamps (e.g. `2026-11-18T09:00:00`) and invalid calendar dates (e.g. Feb 30).
+ */
+export function parseIsoInstantStrict(
+  value: unknown,
+  fieldName: string = 'timestamp'
+): Date {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`${fieldName} is required and must be an ISO 8601 datetime string with timezone offset.`);
+  }
+
+  const trimmed = value.trim();
+  const match = STRICT_ISO_WITH_OFFSET_REGEX.exec(trimmed);
+  if (!match) {
+    throw new Error(
+      `${fieldName} must be a valid ISO 8601 datetime string with explicit timezone offset (e.g. 'Z' or '+07:00').`
+    );
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const offsetToken = match[7]!;
+  let totalOffsetMinutes = 0;
+  let normalized = trimmed;
+
+  if (offsetToken !== 'Z' && offsetToken !== 'z') {
+    const sign = match[8] === '+' ? 1 : -1;
+    const offsetHours = Number(match[9]);
+    const offsetMins = Number(match[10]);
+    totalOffsetMinutes = sign * (offsetHours * 60 + offsetMins);
+    if (!offsetToken.includes(':')) {
+      normalized = `${trimmed.slice(0, trimmed.length - offsetToken.length)}${match[8]}${match[9]}:${match[10]}`;
+    }
+  }
+
+  const parsed = new Date(normalized);
+  if (isNaN(parsed.getTime())) {
+    throw new Error(`${fieldName} is not a valid datetime instant.`);
+  }
+
+  // Guard against silent JS Date rollover (e.g. 2026-02-30 -> 2026-03-02)
+  const shifted = new Date(parsed.getTime() + totalOffsetMinutes * MS_PER_MINUTE);
+  if (
+    shifted.getUTCFullYear() !== year ||
+    shifted.getUTCMonth() + 1 !== month ||
+    shifted.getUTCDate() !== day
+  ) {
+    throw new Error(`${fieldName} contains an invalid calendar date.`);
+  }
+
+  return parsed;
+}
+
 const VN_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 /**
