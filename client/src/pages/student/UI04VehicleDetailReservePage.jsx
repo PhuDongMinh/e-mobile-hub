@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ReservationErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import readyCheck from '../../assets/figma/ready-check.svg';
 import StudentTopBar from '../../components/student/StudentTopBar.jsx';
 import VehicleSummary from '../../components/student/VehicleSummary.jsx';
@@ -10,11 +11,18 @@ import Icon from '../../components/ui/Icon.jsx';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
 import Toast from '../../components/ui/Toast.jsx';
 import { getSession } from '../../services/authService.js';
-import { distanceMeters, fetchHubResources, formatDistance, formatUpdated, vehicleType } from '../../services/hubService.js';
+import {
+  distanceMeters,
+  fetchHubParkingChargingDetail,
+  fetchHubs,
+  fetchVehicleDetail,
+  formatDistance,
+  vehicleType,
+} from '../../services/hubService.js';
 import { HOLD_MINUTES, getDestination, getDropoffHub, reserveVehicle } from '../../services/reservationService.js';
 
 const VEHICLE_TONE = { AVAILABLE: 'available', RESERVED: 'reserved', CHARGING: 'charging' };
-const titleCase = (s) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ');
+const titleCase = (s) => (s ? s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ') : '');
 
 function FactRow({ label, children }) {
   return (
@@ -45,40 +53,73 @@ function nearestHub(hubs, point) {
 export default function UI04VehicleDetailReservePage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const [data, setData] = useState(null);
+  const [vehicle, setVehicle] = useState(null);
+  const [hubs, setHubs] = useState([]);
+  const [destDetail, setDestDetail] = useState(null);
   const [status, setStatus] = useState('loading');
   const [sheet, setSheet] = useState(null);
+  const [conflictInfo, setConflictInfo] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const [destination] = useState(getDestination);
+  const [pickedDropoff] = useState(getDropoffHub);
+  const pickedDropoffId = pickedDropoff?.id ?? null;
+
   const load = useCallback(async () => {
-    setStatus('loading');
+    setStatus((prev) => (prev === 'ready' ? prev : 'loading'));
     try {
-      setData(await fetchHubResources());
+      const [hubList, vehicleData] = await Promise.all([
+        fetchHubs(),
+        fetchVehicleDetail(id, pickedDropoffId),
+      ]);
+      setHubs(hubList);
+      setVehicle(vehicleData);
+      const pickup = hubList.find((h) => h.id === vehicleData?.currentHubId);
+      const destHub =
+        hubList.find((h) => h.id === pickedDropoffId) ?? nearestHub(hubList, destination) ?? pickup;
+      if (destHub?.id) {
+        const detail = await fetchHubParkingChargingDetail(destHub.id).catch(() => null);
+        setDestDetail(detail);
+      }
       setStatus('ready');
     } catch {
       setStatus('error');
     }
-  }, []);
+  }, [id, pickedDropoffId, destination]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const vehicle = data?.vehicles.find((v) => v.id === id);
-  const pickupHub = data?.hubs.find((h) => h.id === vehicle?.currentHubId);
-  const destination = getDestination();
-  const pickedDropoff = getDropoffHub();
-  const destinationHub =
-    (data && (data.hubs.find((h) => h.id === pickedDropoff?.id) ?? nearestHub(data.hubs, destination))) ?? pickupHub;
+  const pickupHub = useMemo(
+    () => hubs.find((h) => h.id === vehicle?.currentHubId) ?? null,
+    [hubs, vehicle?.currentHubId]
+  );
+  const destinationHub = useMemo(
+    () =>
+      hubs.find((h) => h.id === pickedDropoff?.id) ??
+      nearestHub(hubs, destination) ??
+      pickupHub,
+    [hubs, pickedDropoff?.id, destination, pickupHub]
+  );
+
   const type = vehicle ? vehicleType(vehicle) : null;
   const isAvailable = vehicle?.status === 'AVAILABLE';
+  const batterySoc = vehicle?.battery ?? vehicle?.currentBatterySoc ?? 0;
+  const tripEstimate = vehicle?.tripEstimate ?? null;
+  const batteryInsufficient = Boolean(tripEstimate && !tripEstimate.isBatterySufficient);
 
-  const tripDistance =
-    pickupHub && destinationHub
-      ? distanceMeters({ lat: pickupHub.latitude, lng: pickupHub.longitude }, { lat: destinationHub.latitude, lng: destinationHub.longitude })
+  const tripDistance = tripEstimate
+    ? tripEstimate.estimatedDistanceKm * 1000
+    : pickupHub && destinationHub
+      ? distanceMeters(
+          { lat: pickupHub.latitude, lng: pickupHub.longitude },
+          { lat: destinationHub.latitude, lng: destinationHub.longitude }
+        )
       : null;
-  const freeSpaces = data?.parking.filter((p) => p.hubId === destinationHub?.id && p.status === 'AVAILABLE') ?? [];
-  const destinationChargers = data?.charging.filter((c) => c.hubId === destinationHub?.id && c.status === 'OPERATIONAL') ?? [];
+
+  const freeSpaces = (destDetail?.parkingSpaces ?? []).filter((p) => p.isAvailableInWindow);
+  const destinationChargers = (destDetail?.chargers ?? []).filter((c) => c.isAvailableInWindow);
 
   const confirm = async () => {
     const session = getSession();
@@ -88,10 +129,32 @@ export default function UI04VehicleDetailReservePage() {
     }
     setSubmitting(true);
     try {
-      await reserveVehicle({ userId: session.user.id, vehicle, pickupHub, destinationHub });
-      navigate('/student/reservations/active', { replace: true });
+      const hold = await reserveVehicle({
+        vehicleId: vehicle.id,
+        pickupHubId: pickupHub.id,
+        destinationHubId: destinationHub.id,
+      });
+      navigate('/student/reservations/active', { replace: true, state: { hold } });
     } catch (error) {
-      setSheet(error.status ? 'conflict' : 'error');
+      if (error?.code === ReservationErrorCode.ACTIVE_RESERVATION_EXISTS) {
+        setConflictInfo({
+          title: 'Active hold or trip already exists',
+          subtitle: error.message,
+          primaryLabel: 'View active reservation',
+          primaryTo: '/student/reservations/active',
+        });
+        setSheet('conflict');
+      } else if (error?.status) {
+        setConflictInfo({
+          title: 'Vehicle cannot be reserved',
+          subtitle: error.message || 'Availability changed before the reservation could be confirmed.',
+          primaryLabel: 'Choose another vehicle',
+          primaryTo: pickupHub ? `/student/hub/${pickupHub.id}/vehicle` : '/student/search',
+        });
+        setSheet('conflict');
+      } else {
+        setSheet('error');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -140,12 +203,11 @@ export default function UI04VehicleDetailReservePage() {
           <h3 className="font-display text-base leading-[1.3] font-medium text-hub-ink">Vehicle status</h3>
           <div className="flex items-center justify-between">
             <span className="text-sm leading-[1.4] font-medium text-hub-ink">Battery</span>
-            <BatteryIndicator level={vehicle.currentBatterySoc} />
+            <BatteryIndicator level={batterySoc} />
           </div>
           <div className="flex flex-col gap-2">
             <FactRow label="Distance ridden">{vehicle.totalDistanceKm} km</FactRow>
             <FactRow label="Current hub">{pickupHub?.name ?? '—'}</FactRow>
-            <FactRow label="Last updated">{formatUpdated(vehicle.updatedAt).replace('Updated ', '')}</FactRow>
           </div>
         </section>
 
@@ -154,13 +216,26 @@ export default function UI04VehicleDetailReservePage() {
           <div className="flex flex-col gap-2">
             <FactRow label="Hub">{destinationHub?.name ?? '—'}</FactRow>
             <FactRow label="Trip distance">{tripDistance != null ? formatDistance(tripDistance) : '—'}</FactRow>
-            <FactRow label="Parking spaces">{freeSpaces.length ? freeSpaces.map((p) => p.slotNumber).join(', ') : 'None free'}</FactRow>
-            <FactRow label="Charging ports">{destinationChargers.length ? destinationChargers.map((c) => c.code).join(', ') : 'None available'}</FactRow>
+            {tripEstimate && (
+              <FactRow label="Estimated battery needed">{tripEstimate.requiredBatterySoc}%</FactRow>
+            )}
+            <FactRow label="Parking spaces">
+              {freeSpaces.length ? freeSpaces.slice(0, 4).map((p) => p.slotNumber).join(', ') : 'None free'}
+            </FactRow>
+            <FactRow label="Charging ports">
+              {destinationChargers.length ? destinationChargers.slice(0, 4).map((c) => c.code).join(', ') : 'None available'}
+            </FactRow>
           </div>
           {!destination && <p className="text-xs text-hub-ink-muted">Search a destination on Explore to pick a destination hub.</p>}
         </section>
 
-        {isAvailable && (
+        {batteryInsufficient && (
+          <Toast>
+            Battery too low for this trip ({batterySoc}% available, needs at least {tripEstimate.requiredBatterySoc}%).
+          </Toast>
+        )}
+
+        {isAvailable && !batteryInsufficient && (
           <section className="flex items-center gap-3 rounded-[20px] border border-hub-primary-deep p-4">
             <img src={readyCheck} alt="" width="24" height="24" className="shrink-0" />
             <div className="flex flex-col gap-2">
@@ -171,10 +246,10 @@ export default function UI04VehicleDetailReservePage() {
         )}
 
         <div className="flex flex-col items-center gap-2">
-          <Button className="!h-12" disabled={!isAvailable} onClick={() => setSheet('confirm')}>
-            {isAvailable ? 'Reserve' : 'Không khả dụng'}
+          <Button className="!h-12" disabled={!isAvailable || batteryInsufficient} onClick={() => setSheet('confirm')}>
+            {!isAvailable ? 'Unavailable' : batteryInsufficient ? 'Insufficient battery' : 'Reserve'}
           </Button>
-          <p className="text-center text-xs text-hub-ink-muted">The vehicle will be held for 10–15 minutes.</p>
+          <p className="text-center text-xs text-hub-ink-muted">The vehicle will be held for 15 minutes.</p>
           <Link to={`/student/incidents?vehicleId=${vehicle.id}`} className="text-sm leading-[1.4] font-medium text-hub-primary-deep">
             Report an issue
           </Link>
@@ -185,15 +260,13 @@ export default function UI04VehicleDetailReservePage() {
         {sheet === 'conflict' ? (
           <>
             <h2 id="reserve-sheet-title" className="font-display text-xl font-semibold text-hub-ink">
-              Vehicle no longer available
+              {conflictInfo?.title ?? 'Vehicle no longer available'}
             </h2>
-            <p className="text-[13px] text-hub-ink-muted">Another student reserved this vehicle a moment ago.</p>
+            <p className="text-[13px] text-hub-ink-muted">{conflictInfo?.subtitle}</p>
             <VehicleSummary vehicle={vehicle} tone="unavailable" badge="Unavailable" />
-            <div className="flex flex-col gap-1 rounded-[18px] bg-hub-unavailable-bg p-3.5">
-              <p className="text-[13px] font-medium text-hub-unavailable">Someone reserved it first</p>
-              <p className="text-xs text-hub-ink-muted">Availability changed before the reservation could be confirmed.</p>
-            </div>
-            <Button onClick={() => navigate(pickupHub ? `/student/hub/${pickupHub.id}` : '/student/search')}>Choose another vehicle</Button>
+            <Button onClick={() => navigate(conflictInfo?.primaryTo ?? '/student/search')}>
+              {conflictInfo?.primaryLabel ?? 'Choose another vehicle'}
+            </Button>
             <Button
               variant="secondary"
               className="!h-11"
@@ -217,6 +290,7 @@ export default function UI04VehicleDetailReservePage() {
             )}
             <VehicleSummary vehicle={vehicle} tone="available" badge="Available" />
             <SheetRow label="Pickup hub">{pickupHub?.name}</SheetRow>
+            <SheetRow label="Destination hub">{destinationHub?.name}</SheetRow>
             <SheetRow label="Hold duration">{HOLD_MINUTES} minutes</SheetRow>
             <Button loading={submitting} onClick={confirm}>
               {sheet === 'error' ? 'Try again' : 'Confirm reservation'}

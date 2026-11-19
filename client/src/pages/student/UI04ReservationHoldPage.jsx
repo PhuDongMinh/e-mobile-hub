@@ -1,12 +1,18 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import StudentTopBar from '../../components/student/StudentTopBar.jsx';
 import VehicleSummary from '../../components/student/VehicleSummary.jsx';
 import { Modal } from '../../components/ui/BottomSheet.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Toast from '../../components/ui/Toast.jsx';
 import { vehicleType } from '../../services/hubService.js';
-import { cancelReservation, clearActiveHold, getActiveHold } from '../../services/reservationService.js';
+import {
+  cancelReservation,
+  clearActiveHoldCache,
+  fetchActiveHold,
+  fetchReservationDetail,
+  getActiveHold,
+} from '../../services/reservationService.js';
 
 function formatClock(ms) {
   const total = Math.max(0, Math.ceil(ms / 1000));
@@ -24,20 +30,52 @@ function DetailRow({ label, children }) {
 
 export default function UI04ReservationHoldPage() {
   const navigate = useNavigate();
-  const [hold] = useState(getActiveHold);
+  const { state } = useLocation();
+  const [params] = useSearchParams();
+  const requestedId = params.get('id');
+
+  const [hold, setHold] = useState(() => state?.hold ?? getActiveHold());
+  const [loading, setLoading] = useState(() => !(state?.hold ?? getActiveHold()));
   const [now, setNow] = useState(Date.now);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelFailed, setCancelFailed] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
+  const hydrate = useCallback(async () => {
+    setLoading(true);
+    try {
+      const fresh = requestedId ? await fetchReservationDetail(requestedId) : await fetchActiveHold();
+      setHold(fresh && fresh.status === 'CONFIRMED' ? fresh : null);
+    } catch {
+      setHold((current) => current ?? null);
+    } finally {
+      setLoading(false);
+    }
+  }, [requestedId]);
+
+  useEffect(() => {
+    hydrate();
+  }, [hydrate]);
+
   const remaining = hold ? hold.expiresAt - now : 0;
-  const expired = hold && remaining <= 0;
+  const expired = Boolean(hold && remaining <= 0);
 
   useEffect(() => {
     if (!hold || expired) return undefined;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [hold, expired]);
+
+  if (loading && !hold) {
+    return (
+      <>
+        <StudentTopBar title="Reservation" />
+        <div className="flex flex-1 flex-col gap-3 p-4">
+          <p className="text-sm text-hub-ink-muted">Loading active reservation…</p>
+        </div>
+      </>
+    );
+  }
 
   if (!hold) {
     return (
@@ -55,13 +93,14 @@ export default function UI04ReservationHoldPage() {
   }
 
   const { vehicle, pickupHub } = hold;
+  const reservationId = hold.reservationId ?? hold.id;
   const label = `${vehicleType(vehicle).label} ${vehicle.code}`;
   const clock = formatClock(remaining);
 
   const cancel = async () => {
     setCancelling(true);
     try {
-      await cancelReservation(hold.reservation.id);
+      await cancelReservation(reservationId);
       navigate('/student/search', { replace: true });
     } catch {
       setConfirmCancel(false);
@@ -109,7 +148,7 @@ export default function UI04ReservationHoldPage() {
         <section className="flex flex-col gap-2.5 rounded-[18px] border border-hub-border p-3.5">
           <DetailRow label="Pickup hub">{pickupHub.name}</DetailRow>
           <DetailRow label="Vehicle code">{vehicle.code}</DetailRow>
-          <DetailRow label="Reservation">{hold.reservation.id.slice(0, 8)}</DetailRow>
+          <DetailRow label="Reservation">{String(reservationId).slice(0, 8)}</DetailRow>
         </section>
 
         {expired ? (
@@ -119,7 +158,7 @@ export default function UI04ReservationHoldPage() {
             </p>
             <Button
               onClick={() => {
-                clearActiveHold();
+                clearActiveHoldCache();
                 navigate('/student/search');
               }}
             >
@@ -155,7 +194,6 @@ export default function UI04ReservationHoldPage() {
           </>
         )}
       </div>
-
 
       <Modal open={confirmCancel} onClose={() => setConfirmCancel(false)} labelledBy="cancel-title">
         <h2 id="cancel-title" className="font-display text-xl font-semibold text-hub-ink">

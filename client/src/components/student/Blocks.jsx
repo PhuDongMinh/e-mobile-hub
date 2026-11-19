@@ -41,13 +41,14 @@ export function InfoRow({ label, children, valueClassName = 'text-hub-ink' }) {
 // Coloured note card used for "Ready to return", "Plug in within 10 min", reservation summaries…
 const NOTE_TONES = {
   neutral: { box: 'border-hub-border bg-hub-map', title: 'text-hub-ink' },
+  info: { box: 'border-hub-charging bg-hub-surface', title: 'text-hub-charging' },
   success: { box: 'border-hub-primary-deep bg-[#eefbec]', title: 'text-hub-primary-deep' },
   warning: { box: 'border-hub-reserved bg-hub-surface', title: 'text-hub-reserved' },
   danger: { box: 'border-hub-unavailable bg-hub-surface', title: 'text-hub-unavailable' },
 };
 
 export function NoteCard({ tone = 'neutral', title, children }) {
-  const t = NOTE_TONES[tone];
+  const t = NOTE_TONES[tone] ?? NOTE_TONES.neutral;
   return (
     <div className={`flex flex-col gap-2 rounded-[20px] border p-4 ${t.box}`} role={tone === 'danger' ? 'alert' : undefined}>
       <p className={`text-sm leading-[1.4] font-medium ${t.title}`}>{title}</p>
@@ -73,7 +74,7 @@ export function StepList({ title, steps }) {
 }
 
 export function PageBody({ children, className = '' }) {
-  return <div className={`hub-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 ${className}`}>{children}</div>;
+  return <div className={`hub-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-16 ${className}`}>{children}</div>;
 }
 
 export function PageHeading({ title, subtitle, subtitleTone = 'muted' }) {
