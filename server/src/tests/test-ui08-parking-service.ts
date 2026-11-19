@@ -74,6 +74,8 @@ async function runParkingServiceTests() {
       });
       assert.equal(res.isAvailable, true);
       assert.ok(res.availableSpaces >= 3);
+      assert.ok(Array.isArray(res.availableSlots) && res.availableSlots.length === res.availableSpaces);
+      assert.equal(res.availableSlots[0]?.id, res.slot.id);
       console.log('✅ Step 1: General hub availability passed', { availableSpaces: res.availableSpaces });
     }
 
@@ -307,6 +309,9 @@ async function runParkingServiceTests() {
       assert.equal(prepOk.slotReassigned, true);
       assert.equal(prepOk.resolvedSlot.id, 'parking-cp-3');
       assert.equal(prepOk.resolvedCharger.id, 'charging-3');
+      assert.ok(Array.isArray(prepOk.availableCandidates) && prepOk.availableCandidates.length >= 1);
+      assert.equal(prepOk.availableCandidates[0]?.slot.id, prepOk.resolvedSlot.id);
+      assert.equal(prepOk.availableCandidates[0]?.charger.id, prepOk.resolvedCharger.id);
 
       // 10c. Submit Use Case B -> CheckIn sets BOTH space & charger OCCUPIED -> plugIn -> endParking blocked -> stop keeps OCCUPIED -> endParking frees BOTH
       const chgReq = await chargingService.createChargingRequest(

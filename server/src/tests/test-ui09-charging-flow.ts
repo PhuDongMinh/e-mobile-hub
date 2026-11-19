@@ -66,10 +66,14 @@ async function runChargingTests() {
   const createdPolicyIds: string[] = [];
 
   try {
-    // Ensure demo students are not blocked from prior test/sweeper no-shows
+    // Ensure demo students & fleet test vehicles are clean before running
     await prisma.user.updateMany({
       where: { id: { in: ['user-student-1', 'user-student-2'] } },
       data: { blockedUntil: null },
+    });
+    await prisma.vehicle.updateMany({
+      where: { id: { in: ['vehicle-5', 'vehicle-7'] } },
+      data: { currentParkingSpaceId: null },
     });
 
     // Offset simulated clock (+72h) so automated tests do not collide with ad-hoc manual Swagger bookings today
@@ -93,6 +97,8 @@ async function runChargingTests() {
       assert.ok(ok.availablePorts >= 2);
       assert.equal(ok.charger.code, 'CP-01');
       assert.equal(ok.charger.slotNumber, 'P-E01');
+      assert.ok(Array.isArray(ok.availableChargers) && ok.availableChargers.length === ok.availablePorts);
+      assert.equal(ok.availableChargers[0]?.id, ok.charger.id);
 
       // Preferred charger
       const preferred = await chargingService.checkAvailability(

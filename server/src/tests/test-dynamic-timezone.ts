@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import prisma from '../core/database/prisma.js';
-import { extractTimezoneOffset, formatIsoWithOffset } from '../core/utils/time.util.js';
+import {
+  extractTimezoneOffset,
+  formatIsoWithOffset,
+  parseIsoInstantStrict,
+} from '../core/utils/time.util.js';
 import { chargingService, parkingService } from '../composition-root.js';
 
 async function runDynamicTimezoneTests() {
@@ -85,6 +89,49 @@ async function runDynamicTimezoneTests() {
 
       await chargingService.cancelSession(chgReq.sessionId);
       console.log('✅ Part 3: ChargingService reflected Z (UTC) timezone end-to-end on Postgres');
+    }
+
+    // 4. Strict ISO-8601 + explicit timezone offset validation (BE Mục 6)
+    {
+      const utcInstant = parseIsoInstantStrict('2026-11-20T02:00:00Z', 'startTime');
+      const vnInstant = parseIsoInstantStrict('2026-11-20T09:00:00+07:00', 'startTime');
+      const compactOffsetInstant = parseIsoInstantStrict('2026-11-20T09:00:00+0700', 'startTime');
+      assert.equal(utcInstant.toISOString(), '2026-11-20T02:00:00.000Z');
+      assert.equal(vnInstant.toISOString(), '2026-11-20T02:00:00.000Z');
+      assert.equal(compactOffsetInstant.toISOString(), '2026-11-20T02:00:00.000Z');
+
+      assert.throws(() => parseIsoInstantStrict('2026-11-20T09:00:00', 'startTime'), /timezone offset/i);
+      assert.throws(() => parseIsoInstantStrict('2026-02-30T09:00:00+07:00', 'startTime'), /invalid calendar date/i);
+
+      await assert.rejects(
+        () =>
+          parkingService.createReservation(
+            {
+              hubId: 'hub-1',
+              slotId: 'parking-1',
+              vehicleCategory: 'E_BIKE' as any,
+              startTime: '2026-11-20T09:00:00',
+              endTime: '2026-11-20T11:00:00+07:00',
+            },
+            'user-student-1'
+          ),
+        (err: any) => err?.statusCode === 400 && err?.errorCode === 'PARKING_WINDOW_INVALID'
+      );
+
+      await assert.rejects(
+        () =>
+          chargingService.createChargingRequest(
+            {
+              hubId: 'hub-1',
+              startTime: '2026-02-30T09:00:00+07:00',
+              endTime: '2026-02-30T11:00:00+07:00',
+            },
+            'user-student-1'
+          ),
+        (err: any) => err?.statusCode === 400 && err?.errorCode === 'CHARGING_WINDOW_INVALID'
+      );
+
+      console.log('✅ Part 4: parseIsoInstantStrict & Service 400 rejection verified (naive & Feb-30 blocked)');
     }
   } finally {
     if (createdChargingIds.length > 0) {

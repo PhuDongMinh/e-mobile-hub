@@ -66,17 +66,28 @@ async function runHttpAndSwaggerTests() {
       '/parking/reservations/{bookingCode}/end',
       '/parking/sweeper/run',
       '/charging/availability',
-      '/charging/requests',
-      '/charging/sessions',
-      '/charging/sessions/{id}/plug-in',
-      '/charging/sessions/{id}/stop',
-      '/charging/sessions/{id}/schedule',
+      '/charging/reservations',
+      '/charging/reservations/{id}/plug-in',
+      '/charging/reservations/{id}/stop',
+      '/charging/reservations/{id}/cancel',
+      '/charging/reservations/{id}/schedule',
       '/charging/points/{chargerId}/fault',
       '/charging/policies',
       '/charging/fleet-requests',
       '/charging/fleet-queue',
       '/charging/fleet-queue/{id}/plug-in',
       '/charging/fleet-queue/{id}/stop',
+      '/hubs/search/vehicle',
+      '/hubs/search/parking-charging',
+      '/hubs/{hubId}/vehicles',
+      '/hubs/{hubId}/parking-charging',
+      '/vehicles',
+      '/vehicles/relocate',
+      '/vehicles/reservations',
+      '/vehicles/pickup',
+      '/trips/active',
+      '/trips/{tripId}/return-checks',
+      '/trips/{tripId}/return',
     ]) {
       assert.ok(paths.includes(expectedPath), `Swagger spec missing path: ${expectedPath}`);
     }
@@ -89,7 +100,7 @@ async function runHttpAndSwaggerTests() {
       '/api/v1/parking/slots?hubId=hub-1',
       '/api/v1/parking/availability?hubId=hub-1&startTime=2026-11-18T09:00:00%2B07:00&endTime=2026-11-18T11:00:00%2B07:00',
       '/api/v1/charging/availability?hubId=hub-1&startTime=2026-11-18T09:00:00%2B07:00&endTime=2026-11-18T11:00:00%2B07:00',
-      '/api/v1/charging/sessions',
+      '/api/v1/charging/reservations',
       '/api/v1/charging/policies',
     ]) {
       const unauth = await requestJson(baseUrl, unauthUrl);
@@ -485,7 +496,11 @@ async function runHttpAndSwaggerTests() {
     });
     await prisma.vehicle.update({
       where: { id: 'vehicle-5' },
-      data: { status: VehicleStatus.AVAILABLE, currentBatterySoc: 68.0 },
+      data: {
+        status: VehicleStatus.AVAILABLE,
+        currentBatterySoc: 68.0,
+        currentParkingSpaceId: null,
+      },
     });
     await prisma.$disconnect();
   }
