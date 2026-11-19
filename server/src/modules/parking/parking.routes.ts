@@ -6,14 +6,31 @@ import type { ParkingController } from './parking.controller.js';
 export function createParkingRoutes(parkingController: ParkingController): Router {
   const parkingRoutes = Router();
 
-  parkingRoutes.use(verifyToken);
-
   /**
    * @openapi
    * tags:
    *   name: Parking (UI-08 Private Parking & Reservation)
    *   description: Private vehicle parking availability checking, slot reservation, and lifecycle management (UI-08)
    */
+
+  /**
+   * @openapi
+   * /parking:
+   *   get:
+   *     summary: List parking spaces from PostgreSQL (optionally filtered by hubId)
+   *     tags: [Parking (UI-08 Private Parking & Reservation)]
+   *     parameters:
+   *       - in: query
+   *         name: hubId
+   *         schema:
+   *           type: string
+   *     responses:
+   *       200:
+   *         description: List of parking spaces
+   */
+  parkingRoutes.get('/', parkingController.listAllSpaces);
+
+  parkingRoutes.use(verifyToken);
 
   /**
    * @openapi
@@ -179,6 +196,19 @@ export function createParkingRoutes(parkingController: ParkingController): Route
    *           type: boolean
    *           default: false
    *         description: Operators may pass true to include CHARGING_BUNDLE companion reservations
+   *       - in: query
+   *         name: page
+   *         schema:
+   *           type: integer
+   *           minimum: 1
+   *         description: Optional page number (opt-in paginated response `{ items, pagination }`)
+   *       - in: query
+   *         name: limit
+   *         schema:
+   *           type: integer
+   *           minimum: 1
+   *           maximum: 200
+   *         description: Optional page size (default 50, max 200)
    *     responses:
    *       200:
    *         description: List of parking reservations
@@ -551,11 +581,6 @@ export function createParkingRoutes(parkingController: ParkingController): Route
     requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
     parkingController.reportBayFault
   );
-
-  parkingRoutes.get('/', (_req, res) => {
-    const live = (globalThis as any).__EMH_STATE__;
-    res.json({ success: true, data: live?.parkingSpaces ?? [] });
-  });
 
   return parkingRoutes;
 }

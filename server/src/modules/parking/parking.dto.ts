@@ -1,4 +1,8 @@
 import { ParkingReservationOrigin, VehicleCategory } from '@e-mobile-hub/shared/domain/enum';
+export type {
+  PaginatedResultDto,
+  PaginationMetaDto,
+} from '../../core/utils/pagination.util.js';
 
 export interface CheckParkingAvailabilityQueryDto {
   hubId: string;
@@ -46,6 +50,7 @@ export interface ParkingAvailableSuccessDto {
     slotNumber: string;
     allocationType: string;
   };
+  availableSlots: SlotAlternativeDto[];
 }
 
 export type CheckParkingAvailabilityResponseDto =
@@ -57,6 +62,20 @@ export interface PrepareChargingQueryDto {
   slotId?: string | undefined;
   startTime: string;
   endTime: string;
+}
+
+export interface PrepareChargingCandidateDto {
+  slot: {
+    id: string;
+    slotNumber: string;
+    allocationType: string;
+  };
+  charger: {
+    id: string;
+    code: string;
+    maxPowerKw: number;
+    port: number;
+  };
 }
 
 export interface PrepareChargingAvailableDto {
@@ -76,6 +95,7 @@ export interface PrepareChargingAvailableDto {
     maxPowerKw: number;
     port: number;
   };
+  availableCandidates: PrepareChargingCandidateDto[];
   hubId: string;
   hubName: string;
   startTime: string;

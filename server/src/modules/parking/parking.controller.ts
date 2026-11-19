@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { AuthErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { UnauthorizedError } from '../../core/errors/app.error.js';
+import { normalizePagination } from '../../core/utils/pagination.util.js';
 import {
   CheckParkingAvailabilityQueryDto,
   CreateParkingReservationRequestDto,
@@ -10,6 +11,19 @@ import type { ParkingService } from './parking.service.js';
 
 export class ParkingController {
   constructor(private readonly service: ParkingService) {}
+
+  listAllSpaces = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const hubId = req.query.hubId ? String(req.query.hubId).trim() : undefined;
+      const result = await this.service.listAllSpaces(hubId || undefined);
+      res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
 
   listSlots = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -87,13 +101,26 @@ export class ParkingController {
       const hubId = req.query.hubId ? String(req.query.hubId).trim() : undefined;
       const status = req.query.status ? String(req.query.status).trim() : undefined;
       const includeBundled = req.query.includeBundled === 'true';
+      const pagination = normalizePagination(
+        req.query.page as string | undefined,
+        req.query.limit as string | undefined
+      );
 
-      const result = await this.service.listReservations(req.user, {
+      const baseFilter = {
         ...(userId !== undefined ? { userId } : {}),
         ...(hubId !== undefined ? { hubId } : {}),
         ...(status !== undefined ? { status } : {}),
         includeBundled,
-      });
+      };
+
+      const result = pagination
+        ? await this.service.listReservationsPaginated(req.user, {
+            ...baseFilter,
+            page: pagination.page,
+            limit: pagination.limit,
+          })
+        : await this.service.listReservations(req.user, baseFilter);
+
       res.status(200).json({
         success: true,
         data: result,

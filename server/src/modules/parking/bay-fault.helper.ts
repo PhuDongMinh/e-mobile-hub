@@ -3,7 +3,6 @@ import {
   ChargingSessionStatus,
   ParkingReservationOrigin,
   ParkingSpaceStatus,
-  ReservationStatus,
   VehicleStatus,
 } from '@e-mobile-hub/shared/domain/enum';
 import { ChargingErrorCode, ParkingErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
@@ -85,16 +84,15 @@ export async function executeBayFaultReallocation(
         : ChargingPointStatus.MAINTENANCE;
     await chargingRepo.updateChargerStatus(mountedCharger.id, nextChargerFaultStatus);
 
-    const activeHubReservations = await chargingRepo.findActiveReservationsByHub(mountedCharger.hubId);
-    for (const hubRes of activeHubReservations) {
-      if (
-        hubRes.chargingPointId !== mountedCharger.id ||
-        hubRes.source !== 'HUB_VEHICLE' ||
-        hubRes.status !== ReservationStatus.CHECKED_IN
-      ) {
+    const activeFleetRecords = await chargingRepo.findActiveFleetChargingWithDetails(
+      mountedCharger.hubId
+    );
+    for (const record of activeFleetRecords) {
+      const hubRes = record.reservation;
+      if (hubRes.chargingPointId !== mountedCharger.id) {
         continue;
       }
-      const session = await chargingRepo.findSessionByReservationId(hubRes.id);
+      const session = record.session;
       if (!session || session.status !== ChargingSessionStatus.CHARGING || !hubRes.vehicleId) {
         continue;
       }
@@ -273,19 +271,15 @@ export async function executeBayFaultReallocation(
         }
 
         if (plainAlt) {
-          if (activeCharging) {
-            await chargingRepo.updateReservation(activeCharging.id, {
-              status: ReservationStatus.CANCELLED,
-              cancelledAt: now,
-            });
-          }
-          await parkingRepo.updateReservation(res.id, {
-            parkingSpaceId: plainAlt.id,
-            chargingRequested: false,
+          await parkingRepo.reallocateFaultedReservationTx({
+            parkingReservationId: res.id,
+            ...(activeCharging ? { activeChargingId: activeCharging.id } : {}),
+            newParkingSpaceId: plainAlt.id,
+            cancelReservation: false,
+            clearChargingRequested: true,
+            now,
+            markNewSpaceReserved: isCurrentWindow,
           });
-          if (isCurrentWindow) {
-            await parkingRepo.updateParkingSpaceStatus(plainAlt.id, ParkingSpaceStatus.RESERVED);
-          }
 
           resolutions.push({
             bookingCode: resolvedCode,
@@ -301,17 +295,14 @@ export async function executeBayFaultReallocation(
         }
       }
 
-      // Cancel bundle (or unresolvable direct parking) cleanly
-      if (activeCharging) {
-        await chargingRepo.updateReservation(activeCharging.id, {
-          status: ReservationStatus.CANCELLED,
-          cancelledAt: now,
-        });
-      }
-      await parkingRepo.updateReservation(res.id, {
-        status: ReservationStatus.CANCELLED,
-        cancelledAt: now,
-        chargingRequested: false,
+      // Cancel bundle (or unresolvable direct parking) cleanly inside transaction
+      await parkingRepo.reallocateFaultedReservationTx({
+        parkingReservationId: res.id,
+        ...(activeCharging ? { activeChargingId: activeCharging.id } : {}),
+        cancelReservation: true,
+        clearChargingRequested: true,
+        now,
+        markNewSpaceReserved: false,
       });
 
       resolutions.push({
@@ -344,12 +335,14 @@ export async function executeBayFaultReallocation(
     }
 
     if (assignedAltSlot) {
-      await parkingRepo.updateReservation(res.id, {
-        parkingSpaceId: assignedAltSlot.id,
+      await parkingRepo.reallocateFaultedReservationTx({
+        parkingReservationId: res.id,
+        newParkingSpaceId: assignedAltSlot.id,
+        cancelReservation: false,
+        clearChargingRequested: false,
+        now,
+        markNewSpaceReserved: isCurrentWindow,
       });
-      if (isCurrentWindow) {
-        await parkingRepo.updateParkingSpaceStatus(assignedAltSlot.id, ParkingSpaceStatus.RESERVED);
-      }
       resolutions.push({
         bookingCode: resolvedCode,
         oldSlotId: slot.id,
@@ -360,9 +353,12 @@ export async function executeBayFaultReallocation(
         message: `Reservation reallocated to space ${assignedAltSlot.slotNumber} due to hardware maintenance on space ${slot.slotNumber}`,
       });
     } else {
-      await parkingRepo.updateReservation(res.id, {
-        status: ReservationStatus.CANCELLED,
-        cancelledAt: now,
+      await parkingRepo.reallocateFaultedReservationTx({
+        parkingReservationId: res.id,
+        cancelReservation: true,
+        clearChargingRequested: false,
+        now,
+        markNewSpaceReserved: false,
       });
       resolutions.push({
         bookingCode: resolvedCode,

@@ -25,12 +25,17 @@ import {
   NotFoundError,
 } from '../../core/errors/app.error.js';
 import {
+  buildPaginationMeta,
+  PaginatedResultDto,
+} from '../../core/utils/pagination.util.js';
+import {
   addMinutes,
   diffInMinutes,
   extractTimezoneOffset,
   formatIsoWithOffset,
   isAfter,
   isBefore,
+  parseIsoInstantStrict,
   subHours,
   subMinutes,
 } from '../../core/utils/time.util.js';
@@ -51,6 +56,7 @@ import {
   ParkingReservationDetailDto,
   ParkingReservationItemDto,
   ParkingSlotOptionDto,
+  PrepareChargingCandidateDto,
   PrepareChargingQueryDto,
   PrepareChargingResponseDto,
   SlotAlternativeDto,
@@ -64,6 +70,10 @@ export class ParkingService {
     private readonly parkingRepo: IParkingRepository,
     private readonly chargingRepo: IChargingRepository
   ) {}
+
+  async listAllSpaces(hubId?: string): Promise<ParkingSpace[]> {
+    return this.parkingRepo.listAllSpaces(hubId);
+  }
 
   private assertReservationAccess(
     reservation: ParkingReservation,
@@ -87,21 +97,25 @@ export class ParkingService {
     }
   }
 
+  private parseParkingInstant(value: string, fieldName: string): Date {
+    try {
+      return parseIsoInstantStrict(value, fieldName);
+    } catch (err: any) {
+      throw new BadRequestError(
+        err?.message || 'Invalid startTime or endTime format. ISO 8601 string with timezone offset required',
+        ParkingErrorCode.PARKING_WINDOW_INVALID
+      );
+    }
+  }
+
   private validateTimeWindow(
     startTimeStr: string,
     endTimeStr: string,
     now: Date = new Date(),
     maxDurationHours: number = parkingPolicy.maxDurationHours
   ): { startTime: Date; endTime: Date } {
-    const startTime = new Date(startTimeStr);
-    const endTime = new Date(endTimeStr);
-
-    if (isNaN(startTime.getTime()) || isNaN(endTime.getTime())) {
-      throw new BadRequestError(
-        'Invalid startTime or endTime format. ISO 8601 string required',
-        ParkingErrorCode.PARKING_WINDOW_INVALID
-      );
-    }
+    const startTime = this.parseParkingInstant(startTimeStr, 'startTime');
+    const endTime = this.parseParkingInstant(endTimeStr, 'endTime');
 
     if (!isBefore(startTime, endTime)) {
       throw new BadRequestError(
@@ -178,23 +192,24 @@ export class ParkingService {
     endTime: Date,
     excludeBookingCode?: string
   ): Promise<{ isAllowed: boolean; maxAllowed: number; currentBookings: number }> {
-    const eligibleSlots = await this.parkingRepo.findEligibleParkingSpacesByHubId(hubId);
+    const [eligibleCount, currentBookings] = await Promise.all([
+      this.parkingRepo.countEligibleParkingSpacesByHubId(hubId),
+      this.parkingRepo.countActiveOverlappingPlainReservations(
+        hubId,
+        startTime,
+        endTime,
+        excludeBookingCode
+      ),
+    ]);
     const maxAllowed = Math.max(
       parkingPolicy.minAdvanceQuotaSlots,
-      Math.ceil(eligibleSlots.length * parkingPolicy.advanceQuotaRatio)
-    );
-
-    const overlapping = await this.parkingRepo.findActiveOverlappingReservationsByHub(
-      hubId,
-      startTime,
-      endTime,
-      excludeBookingCode
+      Math.ceil(eligibleCount * parkingPolicy.advanceQuotaRatio)
     );
 
     return {
-      isAllowed: overlapping.length < maxAllowed,
+      isAllowed: currentBookings < maxAllowed,
       maxAllowed,
-      currentBookings: overlapping.length,
+      currentBookings,
     };
   }
 
@@ -217,120 +232,47 @@ export class ParkingService {
     return !isAfter(startTime, immediateWindowEnd) && space.status === ParkingSpaceStatus.OCCUPIED;
   }
 
-  private async isChargingBayAvailable(
-    space: ParkingSpace,
-    charger: ChargingPoint | null,
+  private async findFreeChargingBaysForHub(
+    hubId: string,
     startTime: Date,
     endTime: Date,
     now: Date
-  ): Promise<boolean> {
-    if (!charger) return false;
-    if (
-      charger.status === ChargingPointStatus.FAULTED ||
-      charger.status === ChargingPointStatus.MAINTENANCE ||
-      charger.status === ChargingPointStatus.OFFLINE
-    ) {
-      return false;
-    }
-    if (this.isImmediateOccupancyConflict(space, startTime, now)) {
-      return false;
-    }
-
-    const [parkingConflicts, chargerConflicts] = await Promise.all([
-      this.parkingRepo.findConflictingReservations(space.id, startTime, endTime),
-      this.chargingRepo.findOverlappingReservationsForCharger(charger.id, startTime, endTime),
+  ): Promise<Array<{ space: ParkingSpace; charger: ChargingPoint; port: number }>> {
+    const [chargingSpaces, chargersAtHub, busySpaceIds, busyChargerIds] = await Promise.all([
+      this.parkingRepo.findChargingEligibleSpacesByHubId(hubId),
+      this.chargingRepo.listChargersByHub(hubId),
+      this.parkingRepo.findConflictingSpaceIdsForHub(hubId, startTime, endTime),
+      this.chargingRepo.findConflictingChargerIdsForHub(hubId, startTime, endTime),
     ]);
 
-    return parkingConflicts.length === 0 && chargerConflicts.length === 0;
-  }
-
-  /**
-   * Smart Cleanup (Hướng b):
-   * - Block leaving/cancelling parking if a linked ChargingReservation is actively CHARGING (CHECKED_IN).
-   * - Auto-cancel CONFIRMED/PENDING charging holds and sync chargingRequested=false.
-   */
-  private async cleanupLinkedChargingOnParkingExit(
-    parkingReservationId: string,
-    parkingSpaceId: string,
-    now: Date
-  ): Promise<void> {
-    const linkedCharging = await this.chargingRepo.findActiveReservationsByParkingReservationId(
-      parkingReservationId
-    );
-    if (linkedCharging.length === 0) return;
-
-    const activeCharging = linkedCharging.find(
-      (c) => c.status === ReservationStatus.CHECKED_IN
-    );
-    if (activeCharging) {
-      throw new ConflictError(
-        'Cannot end or cancel parking while an associated charging session is in progress. Please stop charging first.',
-        ChargingErrorCode.CHARGING_SESSION_INVALID_STATUS
-      );
-    }
-
-    for (const hold of linkedCharging) {
-      await this.chargingRepo.updateReservation(hold.id, {
-        status: ReservationStatus.CANCELLED,
-        cancelledAt: now,
-      });
-
-      const charger = await this.chargingRepo.findChargerById(hold.chargingPointId);
-      if (
-        charger &&
-        charger.status !== ChargingPointStatus.FAULTED &&
-        charger.status !== ChargingPointStatus.MAINTENANCE &&
-        charger.status !== ChargingPointStatus.OFFLINE
-      ) {
-        await this.chargingRepo.updateChargerStatus(
-          hold.chargingPointId,
-          ChargingPointStatus.AVAILABLE
-        );
+    const chargerBySpaceId = new Map<string, { charger: ChargingPoint; port: number }>();
+    chargersAtHub.forEach((c, idx) => {
+      if (c.parkingSpaceId) {
+        chargerBySpaceId.set(c.parkingSpaceId, { charger: c, port: idx + 1 });
       }
-      if (charger?.parkingSpaceId && charger.parkingSpaceId !== parkingSpaceId) {
-        await this.chargingRepo.updateParkingSpaceStatus(
-          charger.parkingSpaceId,
-          ParkingSpaceStatus.AVAILABLE
-        );
-      }
-    }
-  }
-
-  /**
-   * Immediately frees ParkingSpace (and any 1-1 mounted ChargingPoint) on exit/cancel/expiry,
-   * or transitions both to RESERVED if an upcoming CONFIRMED reservation is already inside its hold window.
-   */
-  private async releaseParkingSpaceAfterExit(spaceId: string, now: Date): Promise<void> {
-    const space = await this.parkingRepo.findParkingSpaceById(spaceId);
-    if (!space || space.status === ParkingSpaceStatus.MAINTENANCE) {
-      return;
-    }
-
-    const upcoming = await this.parkingRepo.findUpcomingConfirmedReservationsBySlotId(spaceId, now);
-    const hasImmediateHold = upcoming.some((nextRes) => {
-      const nextStart = new Date(nextRes.startTime);
-      const nextArriveBy = addMinutes(nextStart, parkingPolicy.arriveGraceMinutes);
-      return !isBefore(now, nextStart) && !isAfter(now, nextArriveBy);
     });
 
-    const nextStatus = hasImmediateHold
-      ? ParkingSpaceStatus.RESERVED
-      : ParkingSpaceStatus.AVAILABLE;
-
-    await this.parkingRepo.updateParkingSpaceStatus(spaceId, nextStatus);
-
-    const mountedCharger = await this.chargingRepo.findChargerByParkingSpaceId(spaceId);
-    if (
-      mountedCharger &&
-      mountedCharger.status !== ChargingPointStatus.FAULTED &&
-      mountedCharger.status !== ChargingPointStatus.MAINTENANCE &&
-      mountedCharger.status !== ChargingPointStatus.OFFLINE
-    ) {
-      const nextChargerStatus = hasImmediateHold
-        ? ChargingPointStatus.RESERVED
-        : ChargingPointStatus.AVAILABLE;
-      await this.chargingRepo.updateChargerStatus(mountedCharger.id, nextChargerStatus);
+    const freeCandidates: Array<{ space: ParkingSpace; charger: ChargingPoint; port: number }> = [];
+    for (const space of chargingSpaces) {
+      const entry = chargerBySpaceId.get(space.id);
+      if (!entry) continue;
+      const { charger, port } = entry;
+      if (
+        charger.status === ChargingPointStatus.FAULTED ||
+        charger.status === ChargingPointStatus.MAINTENANCE ||
+        charger.status === ChargingPointStatus.OFFLINE
+      ) {
+        continue;
+      }
+      if (this.isImmediateOccupancyConflict(space, startTime, now)) {
+        continue;
+      }
+      if (busySpaceIds.has(space.id) || busyChargerIds.has(charger.id)) {
+        continue;
+      }
+      freeCandidates.push({ space, charger, port });
     }
+    return freeCandidates;
   }
 
   private resolveBookingCode(reservation: ParkingReservation): string {
@@ -361,6 +303,66 @@ export class ParkingService {
     }));
   }
 
+  private async fetchAndMapReservations(
+    actor?: AuthUserPayload,
+    filter?: {
+      userId?: string | undefined;
+      hubId?: string | undefined;
+      status?: string | undefined;
+      includeBundled?: boolean | undefined;
+      page?: number | undefined;
+      limit?: number | undefined;
+    }
+  ): Promise<{ items: ParkingReservationItemDto[]; total: number }> {
+    const effectiveUserId = actor?.role === Role.STUDENT ? actor.id : filter?.userId;
+    const includeBundled =
+      actor?.role === Role.STUDENT ? false : (filter?.includeBundled ?? false);
+
+    const { items: reservations, total } = await this.parkingRepo.listReservations({
+      ...(effectiveUserId !== undefined ? { userId: effectiveUserId } : {}),
+      ...(filter?.hubId !== undefined ? { hubId: filter.hubId } : {}),
+      ...(filter?.status ? { status: filter.status.toUpperCase() as ReservationStatus } : {}),
+      ...(!includeBundled ? { origin: ParkingReservationOrigin.DIRECT_PARKING } : {}),
+      ...(filter?.page !== undefined ? { page: filter.page } : {}),
+      ...(filter?.limit !== undefined ? { limit: filter.limit } : {}),
+    });
+
+    const items: ParkingReservationItemDto[] = reservations.map((res) => {
+      const start = new Date(res.startTime);
+      const end = new Date(res.endTime);
+      const arriveBy = addMinutes(start, parkingPolicy.arriveGraceMinutes);
+      const freeCancellationUntil = subHours(start, parkingPolicy.freeCancellationHours);
+      const offset = res.timezoneOffset || '+07:00';
+
+      return {
+        id: res.id,
+        bookingCode: this.resolveBookingCode(res),
+        hubId: res.hubId,
+        hubName: res.hub?.name || 'Unknown Hub',
+        slotId: res.parkingSpaceId,
+        slotNumber: res.parkingSpace?.slotNumber || 'P-XX',
+        vehicleCategory: res.vehicleCategory,
+        origin: res.origin ?? ParkingReservationOrigin.DIRECT_PARKING,
+        chargingRequested: Boolean(res.chargingRequested),
+        linkedChargingBookingCode: res.activeChargingBookingCode ?? null,
+        startTime: formatIsoWithOffset(start, offset),
+        endTime: formatIsoWithOffset(end, offset),
+        arriveBy: formatIsoWithOffset(arriveBy, offset),
+        freeCancellationUntil: formatIsoWithOffset(freeCancellationUntil, offset),
+        status: res.status,
+        checkInAt: res.session?.checkInAt
+          ? formatIsoWithOffset(new Date(res.session.checkInAt), offset)
+          : null,
+        checkOutAt: res.session?.checkOutAt
+          ? formatIsoWithOffset(new Date(res.session.checkOutAt), offset)
+          : null,
+        createdAt: formatIsoWithOffset(new Date(res.createdAt), offset),
+      };
+    });
+
+    return { items, total };
+  }
+
   async listReservations(
     actor?: AuthUserPayload,
     filter?: {
@@ -370,55 +372,32 @@ export class ParkingService {
       includeBundled?: boolean | undefined;
     }
   ): Promise<ParkingReservationItemDto[]> {
-    const effectiveUserId = actor?.role === Role.STUDENT ? actor.id : filter?.userId;
-    const includeBundled =
-      actor?.role === Role.STUDENT ? false : (filter?.includeBundled ?? false);
-
-    const reservations = await this.parkingRepo.listReservations({
-      ...(effectiveUserId !== undefined ? { userId: effectiveUserId } : {}),
-      ...(filter?.hubId !== undefined ? { hubId: filter.hubId } : {}),
-      ...(filter?.status ? { status: filter.status.toUpperCase() as ReservationStatus } : {}),
-      ...(!includeBundled ? { origin: ParkingReservationOrigin.DIRECT_PARKING } : {}),
-    });
-
-    const items: ParkingReservationItemDto[] = [];
-    for (const res of reservations) {
-      const [hub, slot, session, linkedCode] = await Promise.all([
-        this.parkingRepo.findHubById(res.hubId),
-        this.parkingRepo.findParkingSpaceById(res.parkingSpaceId),
-        this.parkingRepo.findSessionByReservationId(res.id),
-        this.findLinkedActiveCharging(res.id),
-      ]);
-
-      const start = new Date(res.startTime);
-      const end = new Date(res.endTime);
-      const arriveBy = addMinutes(start, parkingPolicy.arriveGraceMinutes);
-      const freeCancellationUntil = subHours(start, parkingPolicy.freeCancellationHours);
-      const offset = res.timezoneOffset || '+07:00';
-
-      items.push({
-        id: res.id,
-        bookingCode: this.resolveBookingCode(res),
-        hubId: res.hubId,
-        hubName: hub?.name || 'Unknown Hub',
-        slotId: res.parkingSpaceId,
-        slotNumber: slot?.slotNumber || 'P-XX',
-        vehicleCategory: res.vehicleCategory,
-        origin: res.origin ?? ParkingReservationOrigin.DIRECT_PARKING,
-        chargingRequested: Boolean(res.chargingRequested),
-        linkedChargingBookingCode: linkedCode,
-        startTime: formatIsoWithOffset(start, offset),
-        endTime: formatIsoWithOffset(end, offset),
-        arriveBy: formatIsoWithOffset(arriveBy, offset),
-        freeCancellationUntil: formatIsoWithOffset(freeCancellationUntil, offset),
-        status: res.status,
-        checkInAt: session?.checkInAt ? formatIsoWithOffset(new Date(session.checkInAt), offset) : null,
-        checkOutAt: session?.checkOutAt ? formatIsoWithOffset(new Date(session.checkOutAt), offset) : null,
-        createdAt: formatIsoWithOffset(new Date(res.createdAt), offset),
-      });
-    }
-
+    const { items } = await this.fetchAndMapReservations(actor, filter);
     return items;
+  }
+
+  async listReservationsPaginated(
+    actor?: AuthUserPayload,
+    filter?: {
+      userId?: string | undefined;
+      hubId?: string | undefined;
+      status?: string | undefined;
+      includeBundled?: boolean | undefined;
+      page: number;
+      limit: number;
+    }
+  ): Promise<PaginatedResultDto<ParkingReservationItemDto>> {
+    const page = filter?.page ?? 1;
+    const limit = filter?.limit ?? 50;
+    const { items, total } = await this.fetchAndMapReservations(actor, {
+      ...filter,
+      page,
+      limit,
+    });
+    return {
+      items,
+      pagination: buildPaginationMeta(page, limit, total),
+    };
   }
 
   /**
@@ -439,23 +418,31 @@ export class ParkingService {
     const { startTime, endTime } = this.validateTimeWindow(query.startTime, query.endTime, now);
     const offset = extractTimezoneOffset(query.startTime, '+07:00');
 
-    const [chargingSpaces, chargersAtHub] = await Promise.all([
-      this.parkingRepo.findChargingEligibleSpacesByHubId(hub.id),
-      this.chargingRepo.listChargersByHub(hub.id),
-    ]);
+    const freeCandidates = await this.findFreeChargingBaysForHub(
+      hub.id,
+      startTime,
+      endTime,
+      now
+    );
 
-    const freeCandidates: Array<{ space: ParkingSpace; charger: ChargingPoint; port: number }> = [];
-    for (const space of chargingSpaces) {
-      const charger = chargersAtHub.find((c) => c.parkingSpaceId === space.id) ?? null;
-      if (await this.isChargingBayAvailable(space, charger, startTime, endTime, now)) {
-        const portIndex = chargersAtHub.findIndex((c) => c.id === charger!.id) + 1;
-        freeCandidates.push({
-          space,
-          charger: charger!,
-          port: portIndex > 0 ? portIndex : 1,
-        });
-      }
-    }
+    const toCandidateDto = (c: {
+      space: ParkingSpace;
+      charger: ChargingPoint;
+      port: number;
+    }): PrepareChargingCandidateDto => ({
+      slot: {
+        id: c.space.id,
+        slotNumber: c.space.slotNumber,
+        allocationType: c.space.allocationType,
+      },
+      charger: {
+        id: c.charger.id,
+        code: c.charger.code,
+        maxPowerKw: c.charger.maxPowerKw,
+        port: c.port,
+      },
+    });
+    const availableCandidates = freeCandidates.map(toCandidateDto);
 
     let originalSlot: ParkingSpace | null = null;
     if (query.slotId) {
@@ -475,23 +462,16 @@ export class ParkingService {
 
       const matched = freeCandidates.find((c) => c.space.id === originalSlot!.id);
       if (matched) {
+        const mapped = toCandidateDto(matched);
         return {
           isAvailable: true,
           slotReassigned: false,
           message: `Space ${matched.space.slotNumber} (${matched.charger.code}) is ready for parking and charging.`,
           originalSlotId: originalSlot.id,
           originalSlotNumber: originalSlot.slotNumber,
-          resolvedSlot: {
-            id: matched.space.id,
-            slotNumber: matched.space.slotNumber,
-            allocationType: matched.space.allocationType,
-          },
-          resolvedCharger: {
-            id: matched.charger.id,
-            code: matched.charger.code,
-            maxPowerKw: matched.charger.maxPowerKw,
-            port: matched.port,
-          },
+          resolvedSlot: mapped.slot,
+          resolvedCharger: mapped.charger,
+          availableCandidates,
           hubId: hub.id,
           hubName: hub.name,
           startTime: formatIsoWithOffset(startTime, offset),
@@ -506,23 +486,16 @@ export class ParkingService {
       const message = reassigned
         ? `Space ${originalSlot!.slotNumber} does not have an available charging point. System automatically selected ${fallback.space.slotNumber} with Charger ${fallback.charger.code}.`
         : `Charging space ${fallback.space.slotNumber} (${fallback.charger.code}) is available for this window.`;
+      const mapped = toCandidateDto(fallback);
 
       return {
         isAvailable: true,
         slotReassigned: reassigned,
         message,
         ...(originalSlot ? { originalSlotId: originalSlot.id, originalSlotNumber: originalSlot.slotNumber } : {}),
-        resolvedSlot: {
-          id: fallback.space.id,
-          slotNumber: fallback.space.slotNumber,
-          allocationType: fallback.space.allocationType,
-        },
-        resolvedCharger: {
-          id: fallback.charger.id,
-          code: fallback.charger.code,
-          maxPowerKw: fallback.charger.maxPowerKw,
-          port: fallback.port,
-        },
+        resolvedSlot: mapped.slot,
+        resolvedCharger: mapped.charger,
+        availableCandidates,
         hubId: hub.id,
         hubName: hub.name,
         startTime: formatIsoWithOffset(startTime, offset),
@@ -531,24 +504,15 @@ export class ParkingService {
     }
 
     const allHubs = await this.parkingRepo.listHubs();
-    const nearbyAlternatives: Array<{ hubId: string; hubName: string; availablePorts: number }> = [];
-    for (const h of allHubs) {
-      if (h.id === hub.id) continue;
-      const [hSpaces, hChargers] = await Promise.all([
-        this.parkingRepo.findChargingEligibleSpacesByHubId(h.id),
-        this.chargingRepo.listChargersByHub(h.id),
-      ]);
-      let availablePorts = 0;
-      for (const s of hSpaces) {
-        const c = hChargers.find((ch) => ch.parkingSpaceId === s.id) ?? null;
-        if (await this.isChargingBayAvailable(s, c, startTime, endTime, now)) {
-          availablePorts++;
-        }
-      }
-      if (availablePorts > 0) {
-        nearbyAlternatives.push({ hubId: h.id, hubName: h.name, availablePorts });
-      }
-    }
+    const otherHubs = allHubs.filter((h) => h.id !== hub.id);
+    const otherResults = await Promise.all(
+      otherHubs.map(async (h) => ({
+        hubId: h.id,
+        hubName: h.name,
+        availablePorts: (await this.findFreeChargingBaysForHub(h.id, startTime, endTime, now)).length,
+      }))
+    );
+    const nearbyAlternatives = otherResults.filter((item) => item.availablePorts > 0);
 
     return {
       isAvailable: false,
@@ -586,7 +550,15 @@ export class ParkingService {
       };
     }
 
-    const eligibleSlots = await this.parkingRepo.findEligibleParkingSpacesByHubId(hub.id);
+    const [eligibleSlots, busySpaceIds] = await Promise.all([
+      this.parkingRepo.findEligibleParkingSpacesByHubId(hub.id),
+      this.parkingRepo.findConflictingSpaceIdsForHub(
+        hub.id,
+        startTime,
+        endTime,
+        query.excludeBookingCode
+      ),
+    ]);
     if (eligibleSlots.length === 0) {
       throw new BadRequestError(
         'Hub has no available parking spaces for private booking',
@@ -594,18 +566,13 @@ export class ParkingService {
       );
     }
 
-    const freeSlots: ParkingSpace[] = [];
-    for (const s of eligibleSlots) {
-      const conflicts = await this.parkingRepo.findConflictingReservations(
-        s.id,
-        startTime,
-        endTime,
-        query.excludeBookingCode
-      );
-      if (conflicts.length === 0) {
-        freeSlots.push(s);
-      }
-    }
+    const toSlotAlternative = (s: ParkingSpace): SlotAlternativeDto => ({
+      id: s.id,
+      slotNumber: s.slotNumber,
+      allocationType: s.allocationType,
+    });
+    const freeSlots = eligibleSlots.filter((s) => !busySpaceIds.has(s.id));
+    const availableSlots = freeSlots.map(toSlotAlternative);
 
     if (query.slotId) {
       const targetSlot = await this.parkingRepo.findParkingSpaceById(query.slotId);
@@ -631,33 +598,11 @@ export class ParkingService {
         );
       }
 
-      const conflicts = await this.parkingRepo.findConflictingReservations(
-        targetSlot.id,
-        startTime,
-        endTime,
-        query.excludeBookingCode
-      );
-
-      if (conflicts.length > 0) {
-        let otherSlotDto: SlotAlternativeDto | null = null;
-        for (const s of eligibleSlots) {
-          if (s.id !== targetSlot.id) {
-            const sConflicts = await this.parkingRepo.findConflictingReservations(
-              s.id,
-              startTime,
-              endTime,
-              query.excludeBookingCode
-            );
-            if (sConflicts.length === 0) {
-              otherSlotDto = {
-                id: s.id,
-                slotNumber: s.slotNumber,
-                allocationType: s.allocationType,
-              };
-              break;
-            }
-          }
-        }
+      if (busySpaceIds.has(targetSlot.id)) {
+        const alternative = freeSlots.find((s) => s.id !== targetSlot.id);
+        const otherSlotDto: SlotAlternativeDto | null = alternative
+          ? toSlotAlternative(alternative)
+          : null;
 
         return {
           isAvailable: false,
@@ -677,11 +622,8 @@ export class ParkingService {
         isAvailable: true,
         message: `${targetSlot.slotNumber} is free for the whole window`,
         availableSpaces: freeSlots.length,
-        slot: {
-          id: targetSlot.id,
-          slotNumber: targetSlot.slotNumber,
-          allocationType: targetSlot.allocationType,
-        },
+        slot: toSlotAlternative(targetSlot),
+        availableSlots,
       };
     }
 
@@ -700,11 +642,8 @@ export class ParkingService {
       isAvailable: true,
       message: `${freeSlots.length} spaces free for the whole window`,
       availableSpaces: freeSlots.length,
-      slot: {
-        id: firstFree.id,
-        slotNumber: firstFree.slotNumber,
-        allocationType: firstFree.allocationType,
-      },
+      slot: toSlotAlternative(firstFree),
+      availableSlots,
     };
   }
 
@@ -778,13 +717,12 @@ export class ParkingService {
 
       assignedSlot = targetSlot;
     } else {
-      for (const slot of eligibleSlots) {
-        const conflicts = await this.parkingRepo.findConflictingReservations(slot.id, startTime, endTime);
-        if (conflicts.length === 0) {
-          assignedSlot = slot;
-          break;
-        }
-      }
+      const busySpaceIds = await this.parkingRepo.findConflictingSpaceIdsForHub(
+        hub.id,
+        startTime,
+        endTime
+      );
+      assignedSlot = eligibleSlots.find((slot) => !busySpaceIds.has(slot.id)) ?? null;
 
       if (!assignedSlot) {
         throw new ConflictError(
@@ -816,13 +754,17 @@ export class ParkingService {
       updatedAt: now,
     };
 
-    await this.parkingRepo.createReservation(newReservation);
-
-    // Hardware state: RESERVED if booking immediately enters the HELD window
     const arriveBy = addMinutes(startTime, parkingPolicy.arriveGraceMinutes);
-    if (!isAfter(startTime, now) && !isAfter(now, arriveBy) && assignedSlot.status === ParkingSpaceStatus.AVAILABLE) {
-      await this.parkingRepo.updateParkingSpaceStatus(assignedSlot.id, ParkingSpaceStatus.RESERVED);
-    }
+    const shouldMarkReserved =
+      !isAfter(startTime, now) &&
+      !isAfter(now, arriveBy) &&
+      assignedSlot.status === ParkingSpaceStatus.AVAILABLE;
+
+    await this.parkingRepo.createPlainReservationTx({
+      reservation: newReservation,
+      maxAdvanceQuota: quota.maxAllowed,
+      markSpaceReserved: shouldMarkReserved,
+    });
 
     const freeCancellationUntil = subHours(startTime, parkingPolicy.freeCancellationHours);
 
@@ -1061,10 +1003,6 @@ export class ParkingService {
       );
     }
 
-    const updated = await this.parkingRepo.updateReservation(reservation.id, {
-      status: ReservationStatus.CHECKED_IN,
-    });
-
     const newSession: ParkingSession = {
       id: crypto.randomUUID(),
       parkingReservationId: reservation.id,
@@ -1074,26 +1012,12 @@ export class ParkingService {
       createdAt: now,
       updatedAt: now,
     };
-    await this.parkingRepo.createSession(newSession);
 
-    await this.parkingRepo.updateParkingSpaceStatus(
-      reservation.parkingSpaceId,
-      ParkingSpaceStatus.OCCUPIED
-    );
-
-    // Synchronized Hardware Rule: When vehicle parks on bay, both ParkingSpace and mounted ChargingPoint become OCCUPIED
-    const mountedCharger = await this.chargingRepo.findChargerByParkingSpaceId(
-      reservation.parkingSpaceId
-    );
-    if (
-      mountedCharger &&
-      mountedCharger.status !== ChargingPointStatus.FAULTED &&
-      mountedCharger.status !== ChargingPointStatus.MAINTENANCE &&
-      mountedCharger.status !== ChargingPointStatus.OFFLINE &&
-      mountedCharger.status !== ChargingPointStatus.CHARGING
-    ) {
-      await this.chargingRepo.updateChargerStatus(mountedCharger.id, ChargingPointStatus.OCCUPIED);
-    }
+    const updated = await this.parkingRepo.checkInParkingTx({
+      reservationId: reservation.id,
+      parkingSpaceId: reservation.parkingSpaceId,
+      session: newSession,
+    });
 
     const [hub, slot, linkedCode] = await Promise.all([
       this.parkingRepo.findHubById(reservation.hubId),
@@ -1309,9 +1233,16 @@ export class ParkingService {
           ChargingErrorCode.CHARGING_SCHEDULE_RECONFIRM_REQUIRED
         );
       }
-      targetChStart = new Date(dto.chargingStartTime);
-      targetChEnd = new Date(dto.chargingEndTime);
-      if (isNaN(targetChStart.getTime()) || isNaN(targetChEnd.getTime()) || !isBefore(targetChStart, targetChEnd)) {
+      try {
+        targetChStart = parseIsoInstantStrict(dto.chargingStartTime, 'chargingStartTime');
+        targetChEnd = parseIsoInstantStrict(dto.chargingEndTime, 'chargingEndTime');
+      } catch (err: any) {
+        throw new BadRequestError(
+          err?.message || 'Invalid chargingStartTime or chargingEndTime.',
+          ChargingErrorCode.CHARGING_WINDOW_INVALID
+        );
+      }
+      if (!isBefore(targetChStart, targetChEnd)) {
         throw new BadRequestError(
           'Invalid chargingStartTime or chargingEndTime.',
           ChargingErrorCode.CHARGING_WINDOW_INVALID
@@ -1579,25 +1510,21 @@ export class ParkingService {
       );
     }
 
-    await this.cleanupLinkedChargingOnParkingExit(
-      reservation.id,
-      reservation.parkingSpaceId,
-      now
-    );
+    await this.parkingRepo.cancelOrEndParkingTx({
+      reservationId: reservation.id,
+      expectedStatus: ReservationStatus.CONFIRMED,
+      targetStatus: ReservationStatus.CANCELLED,
+      parkingSpaceId: reservation.parkingSpaceId,
+      cancelledAt: now,
+      now,
+      arriveGraceMinutes: parkingPolicy.arriveGraceMinutes,
+    });
 
     const freeCancellationUntil = subHours(
       new Date(reservation.startTime),
       parkingPolicy.freeCancellationHours
     );
     const isFreeCancellation = isBefore(now, freeCancellationUntil);
-
-    await this.parkingRepo.updateReservation(reservation.id, {
-      cancelledAt: now,
-      status: ReservationStatus.CANCELLED,
-      chargingRequested: false,
-    });
-
-    await this.releaseParkingSpaceAfterExit(reservation.parkingSpaceId, now);
 
     return {
       bookingCode: this.resolveBookingCode(reservation),
@@ -1644,25 +1571,15 @@ export class ParkingService {
       );
     }
 
-    await this.cleanupLinkedChargingOnParkingExit(
-      reservation.id,
-      reservation.parkingSpaceId,
-      now
-    );
-
-    if (session) {
-      await this.parkingRepo.updateSession(session.id, {
-        checkOutAt: now,
-        status: ParkingSessionStatus.COMPLETED,
-      });
-    }
-
-    await this.parkingRepo.updateReservation(reservation.id, {
-      status: ReservationStatus.COMPLETED,
-      chargingRequested: false,
+    await this.parkingRepo.cancelOrEndParkingTx({
+      reservationId: reservation.id,
+      expectedStatus: ReservationStatus.CHECKED_IN,
+      targetStatus: ReservationStatus.COMPLETED,
+      parkingSpaceId: reservation.parkingSpaceId,
+      ...(session ? { parkingSessionId: session.id, checkOutAt: now } : {}),
+      now,
+      arriveGraceMinutes: parkingPolicy.arriveGraceMinutes,
     });
-
-    await this.releaseParkingSpaceAfterExit(reservation.parkingSpaceId, now);
 
     const offset = reservation.timezoneOffset || '+07:00';
 
@@ -1680,34 +1597,24 @@ export class ParkingService {
     const expiredList = await this.parkingRepo.findExpiredReservations(graceCutoff);
     const expiredBookingCodes: string[] = [];
 
-    for (const res of expiredList) {
-      const linkedCharging = await this.chargingRepo.findActiveReservationsByParkingReservationId(
-        res.id
-      );
-      for (const hold of linkedCharging) {
-        if (hold.status !== ReservationStatus.CHECKED_IN) {
-          await this.chargingRepo.updateReservation(hold.id, {
-            status: ReservationStatus.EXPIRED,
-          });
-        }
-      }
+    const noShowSince = subMinutes(now, noShowPolicy.penaltyWindowDays * 24 * 60);
+    const penaltyEnd = addMinutes(now, noShowPolicy.penaltyDurationDays * 24 * 60);
 
-      await this.parkingRepo.updateReservation(res.id, {
-        status: ReservationStatus.EXPIRED,
-        chargingRequested: false,
+    for (const res of expiredList) {
+      const { swept } = await this.parkingRepo.sweepExpiredParkingReservationTx({
+        reservationId: res.id,
+        userId: res.userId,
+        parkingSpaceId: res.parkingSpaceId,
+        now,
+        arriveGraceMinutes: parkingPolicy.arriveGraceMinutes,
+        noShowSince,
+        maxNoShowsAllowed: noShowPolicy.maxNoShowsAllowed,
+        penaltyEnd,
       });
 
-      await this.releaseParkingSpaceAfterExit(res.parkingSpaceId, now);
-
-      const windowDays = noShowPolicy.penaltyWindowDays;
-      const since = subMinutes(now, windowDays * 24 * 60);
-      const { count } = await this.parkingRepo.getUserNoShowInfo(res.userId, since);
-      if (count >= noShowPolicy.maxNoShowsAllowed) {
-        const penaltyEnd = addMinutes(now, noShowPolicy.penaltyDurationDays * 24 * 60);
-        await this.parkingRepo.updateUserBlockedUntil(res.userId, penaltyEnd);
+      if (swept) {
+        expiredBookingCodes.push(this.resolveBookingCode(res));
       }
-
-      expiredBookingCodes.push(this.resolveBookingCode(res));
     }
 
     return {
