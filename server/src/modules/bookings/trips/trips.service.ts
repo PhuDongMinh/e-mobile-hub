@@ -1,94 +1,176 @@
-import { ITripRepository } from './repository/trips.repo.js';
-import { tripMockRepo } from './repository/trips.mock.repo.js';
-import { vehicleReservationMockRepo } from '../reservations/repository/reservations.mock.repo.js';
-import { VehicleMockRepository } from '../../vehicles/vehicles.mock.repository.js';
-import { HubsMockRepository } from '../../hubs/repository/hubs.mock.repo.js';
-import { state } from '../../../state/memory/state.js';
+import { Role, TripStatus } from '@e-mobile-hub/shared/domain/enum';
+import {
+  HubErrorCode,
+  SystemErrorCode,
+  TripErrorCode,
+} from '@e-mobile-hub/shared/domain/error-codes';
+import { AuthUserPayload } from '../../../core/auth/auth.middleware.js';
+import { chargingPolicy } from '../../../core/configs/config.js';
+import {
+  BadRequestError,
+  ForbiddenError,
+  NotFoundError,
+} from '../../../core/errors/app.error.js';
 import { eventBus } from '../../../core/events/EventBus.js';
-import { 
-  TripStatus, 
-  VehicleStatus, 
-  ParkingSpaceStatus, 
-  ReservationStatus,
-  SpaceAllocationType 
-} from '@e-mobile-hub/shared/domain/enum';
-import { TripErrorCode, HubErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
-import { NotFoundError, BadRequestError } from '../../../core/errors/app.error.js';
-import { 
-  ActiveTripResponseDto, 
-  ReturnChecksResponseDto, 
-  ConfirmReturnRequestDto, 
-  TripSummaryResponseDto 
+import type { VehicleChargingHook } from '../../vehicles/vehicle.service.js';
+import { ITripRepository, TripRecord } from './repository/trips.repo.js';
+import {
+  ActiveTripResponseDto,
+  ConfirmReturnRequestDto,
+  ReturnChecksResponseDto,
+  TripAutoChargingSummaryDto,
+  TripSummaryResponseDto,
 } from './trip.dto.js';
-import { Trip } from './trip.model.js';
 
-const vehicleRepo = new VehicleMockRepository();
-const hubsRepo = new HubsMockRepository();
-
-function calculateDistanceKm(lat1?: number, lon1?: number, lat2?: number, lon2?: number, elapsedMinutes: number = 15): number {
+function calculateDistanceKm(
+  lat1?: number | null,
+  lon1?: number | null,
+  lat2?: number | null,
+  lon2?: number | null,
+  elapsedMinutes: number = 15
+): number {
   if (lat1 != null && lon1 != null && lat2 != null && lon2 != null) {
-    const R = 6371; // km
+    const R = 6371;
     const dLat = ((lat2 - lat1) * Math.PI) / 180;
     const dLon = ((lon2 - lon1) * Math.PI) / 180;
     const a =
       Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      Math.cos((lat1 * Math.PI) / 180) *
+        Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLon / 2) *
+        Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     const straightKm = R * c;
     if (straightKm > 0.2) {
       return Math.max(0.2, Math.round(straightKm * 1.3 * 10) / 10);
     }
   }
-  // Fallback estimation by time: ~6 km/h = 0.1 km per minute
   return Math.max(0.1, Math.round(elapsedMinutes * 0.1 * 10) / 10);
 }
 
-export class TripsService {
-  constructor(private readonly repo: ITripRepository = tripMockRepo) {}
+function toTripSummaryDto(trip: TripRecord): TripSummaryResponseDto {
+  const durationMinutes = trip.endTime
+    ? Math.max(
+        1,
+        Math.round(
+          (new Date(trip.endTime).getTime() - new Date(trip.startTime).getTime()) / 60000
+        )
+      )
+    : Math.max(
+        0,
+        Math.floor((Date.now() - new Date(trip.startTime).getTime()) / 60000)
+      );
 
-  async getActiveTrip(userId: string = 'user-student-1'): Promise<ActiveTripResponseDto | null> {
+  const batteryUsed =
+    trip.endBatterySoc != null
+      ? Math.max(0, Math.round(trip.startBatterySoc - trip.endBatterySoc))
+      : Math.max(0, Math.round(durationMinutes / 2));
+
+  const vehicleTypeName = trip.vehicle?.vehicleType?.name ?? 'E-Vehicle';
+  const vehicleCode = trip.vehicle?.code ?? trip.vehicleId ?? 'EV';
+
+  return {
+    tripId: trip.id,
+    status: trip.status,
+    route: {
+      pickUpHub: trip.startHub?.name ?? trip.startHubId,
+      returnHub:
+        trip.endHub?.name ?? (trip.status === TripStatus.ONGOING ? 'In Progress' : 'Returned'),
+      startTime: new Date(trip.startTime).toISOString(),
+      endTime: trip.endTime
+        ? new Date(trip.endTime).toISOString()
+        : new Date().toISOString(),
+    },
+    summary: {
+      durationMinutes,
+      distanceKm: trip.distanceKm,
+      batteryUsedPct: batteryUsed,
+      vehicleId: vehicleCode,
+    },
+    pickupHub: {
+      id: trip.startHub?.id ?? trip.startHubId,
+      name: trip.startHub?.name ?? trip.startHubId,
+    },
+    returnHub: {
+      id: trip.endHub?.id ?? trip.endHubId ?? '',
+      name: trip.endHub?.name ?? 'Return Hub',
+    },
+    vehicle: {
+      id: trip.vehicle?.id ?? trip.vehicleId ?? '',
+      code: vehicleCode,
+      label: `${vehicleTypeName} ${vehicleCode}`.trim(),
+    },
+    slot: trip.endParkingSpace?.slotNumber ?? null,
+    durationMinutes,
+    distanceKm: trip.distanceKm,
+    batteryUsed,
+    startedAt: new Date(trip.startTime).getTime(),
+    endedAt: trip.endTime ? new Date(trip.endTime).getTime() : Date.now(),
+  };
+}
+
+export class TripsService {
+  constructor(
+    private readonly repo: ITripRepository,
+    private readonly chargingHook?: Pick<VehicleChargingHook, 'tryAutoChargeHubVehicle'>
+  ) {}
+
+  private assertTripOwnership(trip: TripRecord, actor?: AuthUserPayload): void {
+    if (actor?.role === Role.STUDENT && trip.userId && trip.userId !== actor.id) {
+      throw new ForbiddenError(
+        'You do not have permission to access or modify this trip.',
+        SystemErrorCode.FORBIDDEN
+      );
+    }
+  }
+
+  async getActiveTrip(
+    userIdOrActor: string | AuthUserPayload
+  ): Promise<ActiveTripResponseDto | null> {
+    const userId =
+      typeof userIdOrActor === 'string' ? userIdOrActor : userIdOrActor.id;
     const trip = await this.repo.findActiveByUserId(userId);
     if (!trip) return null;
 
-    const reservation = await vehicleReservationMockRepo.findById(trip.reservationId);
-    const vehicleId = trip.vehicleId || reservation?.vehicleId;
-    const vehicle = vehicleId ? await vehicleRepo.findById(vehicleId) : null;
-    const vehicleType = vehicle ? state.vehicleTypes.find(vt => vt.id === vehicle.vehicleTypeId) : null;
-
-    const pickupHub = await hubsRepo.findById(trip.startHubId);
-    const destHub = reservation?.destinationHubId ? await hubsRepo.findById(reservation.destinationHubId) : null;
-
-    const elapsedMinutes = Math.max(0, Math.floor((Date.now() - new Date(trip.startTime).getTime()) / 60000));
-    // Telemetry estimate: battery drops ~1% every 2 mins
+    const elapsedMinutes = Math.max(
+      0,
+      Math.floor((Date.now() - new Date(trip.startTime).getTime()) / 60000)
+    );
     const batteryUsed = Math.round(elapsedMinutes / 2);
-    const currentBattery = Math.max(5, (trip.startBatterySoc ?? 100) - batteryUsed);
+    const currentBattery = Math.max(5, Math.round((trip.startBatterySoc ?? 100) - batteryUsed));
 
-    const vehicleTypeName = vehicleType?.name ?? 'E-Vehicle';
-    const vehicleCode = vehicle?.code ?? 'EV-001';
+    const vehicleTypeName = trip.vehicle?.vehicleType?.name ?? 'E-Vehicle';
+    const vehicleCode = trip.vehicle?.code ?? 'EV';
+    const destHub = trip.endHub ?? trip.reservation?.destinationHub ?? null;
 
     return {
       tripId: trip.id,
       vehicle: {
-        id: vehicle?.id ?? 'vehicle-1',
+        id: trip.vehicle?.id ?? trip.vehicleId ?? '',
         code: vehicleCode,
         type: vehicleTypeName,
         label: `${vehicleTypeName} ${vehicleCode}`,
         currentBatteryPct: currentBattery,
       },
-      startLocation: pickupHub?.name ?? 'Campus Core Hub',
+      startLocation: trip.startHub?.name ?? trip.startHubId,
       pickupHub: {
-        id: pickupHub?.id ?? trip.startHubId,
-        name: pickupHub?.name ?? 'Pickup Hub',
-        latitude: pickupHub?.latitude,
-        longitude: pickupHub?.longitude,
+        id: trip.startHub?.id ?? trip.startHubId,
+        name: trip.startHub?.name ?? trip.startHubId,
+        ...(trip.startHub?.latitude !== undefined
+          ? { latitude: trip.startHub.latitude }
+          : {}),
+        ...(trip.startHub?.longitude !== undefined
+          ? { longitude: trip.startHub.longitude }
+          : {}),
       },
-      destinationHub: destHub ? {
-        id: destHub.id,
-        name: destHub.name,
-        latitude: destHub.latitude,
-        longitude: destHub.longitude,
-      } : null,
+      destinationHub: destHub
+        ? {
+            id: destHub.id,
+            name: destHub.name,
+            latitude: destHub.latitude,
+            longitude: destHub.longitude,
+          }
+        : null,
       startTime: new Date(trip.startTime).toISOString(),
       startedAt: new Date(trip.startTime).getTime(),
       elapsedTimeMinutes: elapsedMinutes,
@@ -97,167 +179,84 @@ export class TripsService {
     };
   }
 
-  async listTrips(userId?: string, status?: string): Promise<TripSummaryResponseDto[]> {
-    let trips: Trip[] = userId ? await this.repo.findByUserId(userId) : await this.repo.findAll();
+  async listTrips(
+    actor?: AuthUserPayload,
+    userId?: string,
+    status?: string
+  ): Promise<TripSummaryResponseDto[]> {
+    const effectiveUserId = actor?.role === Role.STUDENT ? actor.id : userId;
+    const parsedStatus = status
+      ? (status.trim().toUpperCase() as TripStatus)
+      : undefined;
 
-    if (status) {
-      trips = trips.filter(t => t.status === status);
-    }
+    const trips = await this.repo.listDetailed({
+      ...(effectiveUserId !== undefined ? { userId: effectiveUserId } : {}),
+      ...(parsedStatus && Object.values(TripStatus).includes(parsedStatus)
+        ? { status: parsedStatus }
+        : {}),
+    });
 
-    trips.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-    const result: TripSummaryResponseDto[] = [];
-    for (const trip of trips) {
-      const reservation = await vehicleReservationMockRepo.findById(trip.reservationId);
-      const vehicleId = trip.vehicleId || reservation?.vehicleId;
-      const vehicle = vehicleId ? await vehicleRepo.findById(vehicleId) : null;
-      const vehicleType = vehicle ? state.vehicleTypes.find(vt => vt.id === vehicle.vehicleTypeId) : null;
-
-      const pickupHub = await hubsRepo.findById(trip.startHubId);
-      const returnHub = trip.endHubId ? await hubsRepo.findById(trip.endHubId) : null;
-      const slot = trip.endParkingSpaceId ? state.parkingSpaces.find(p => p.id === trip.endParkingSpaceId) : null;
-
-      const durationMinutes = trip.endTime
-        ? Math.max(1, Math.round((new Date(trip.endTime).getTime() - new Date(trip.startTime).getTime()) / 60000))
-        : Math.max(0, Math.floor((Date.now() - new Date(trip.startTime).getTime()) / 60000));
-
-      const batteryUsed = trip.endBatterySoc != null
-        ? Math.max(0, trip.startBatterySoc - trip.endBatterySoc)
-        : Math.max(0, Math.round(durationMinutes / 2));
-
-      result.push({
-        tripId: trip.id,
-        status: trip.status,
-        route: {
-          pickUpHub: pickupHub?.name ?? 'Pickup Hub',
-          returnHub: returnHub?.name ?? (trip.status === TripStatus.ONGOING ? 'In Progress' : 'Returned'),
-          startTime: new Date(trip.startTime).toISOString(),
-          endTime: trip.endTime ? new Date(trip.endTime).toISOString() : new Date().toISOString(),
-        },
-        summary: {
-          durationMinutes,
-          distanceKm: trip.distanceKm,
-          batteryUsedPct: batteryUsed,
-          vehicleId: vehicle?.code ?? 'EV-001',
-        },
-        pickupHub: {
-          id: pickupHub?.id ?? trip.startHubId,
-          name: pickupHub?.name ?? 'Pickup Hub',
-        },
-        returnHub: {
-          id: returnHub?.id ?? trip.endHubId ?? '',
-          name: returnHub?.name ?? 'Return Hub',
-        },
-        vehicle: {
-          id: vehicle?.id ?? 'vehicle-1',
-          code: vehicle?.code ?? 'EV-001',
-          label: `${vehicleType?.name ?? 'Vehicle'} ${vehicle?.code ?? ''}`.trim(),
-        },
-        slot: slot?.slotNumber ?? null,
-        durationMinutes,
-        distanceKm: trip.distanceKm,
-        batteryUsed,
-        startedAt: new Date(trip.startTime).getTime(),
-        endedAt: trip.endTime ? new Date(trip.endTime).getTime() : Date.now(),
-      });
-    }
-
-    return result;
+    return trips.map(toTripSummaryDto);
   }
 
-  async getTripById(tripId: string): Promise<TripSummaryResponseDto> {
-    const trip = await this.repo.findById(tripId);
+  async getTripById(tripId: string, actor?: AuthUserPayload): Promise<TripSummaryResponseDto> {
+    const trip = await this.repo.findByIdDetailed(tripId);
     if (!trip) {
-      throw new NotFoundError(`Trip with ID '${tripId}' not found`, TripErrorCode.TRIP_NOT_FOUND);
+      throw new NotFoundError(
+        `Trip with ID '${tripId}' not found`,
+        TripErrorCode.TRIP_NOT_FOUND
+      );
     }
-
-    const reservation = await vehicleReservationMockRepo.findById(trip.reservationId);
-    const vehicleId = trip.vehicleId || reservation?.vehicleId;
-    const vehicle = vehicleId ? await vehicleRepo.findById(vehicleId) : null;
-    const vehicleType = vehicle ? state.vehicleTypes.find(vt => vt.id === vehicle.vehicleTypeId) : null;
-
-    const pickupHub = await hubsRepo.findById(trip.startHubId);
-    const returnHub = trip.endHubId ? await hubsRepo.findById(trip.endHubId) : null;
-    const slot = trip.endParkingSpaceId ? state.parkingSpaces.find(p => p.id === trip.endParkingSpaceId) : null;
-
-    const durationMinutes = trip.endTime
-      ? Math.max(1, Math.round((new Date(trip.endTime).getTime() - new Date(trip.startTime).getTime()) / 60000))
-      : Math.max(0, Math.floor((Date.now() - new Date(trip.startTime).getTime()) / 60000));
-
-    const batteryUsed = trip.endBatterySoc != null
-      ? Math.max(0, trip.startBatterySoc - trip.endBatterySoc)
-      : Math.max(0, Math.round(durationMinutes / 2));
-
-    return {
-      tripId: trip.id,
-      status: trip.status,
-      route: {
-        pickUpHub: pickupHub?.name ?? 'Campus Core Hub',
-        returnHub: returnHub?.name ?? 'Campus Core Hub',
-        startTime: new Date(trip.startTime).toISOString(),
-        endTime: trip.endTime ? new Date(trip.endTime).toISOString() : new Date().toISOString(),
-      },
-      summary: {
-        durationMinutes,
-        distanceKm: trip.distanceKm,
-        batteryUsedPct: batteryUsed,
-        vehicleId: vehicle?.code ?? 'EV-001',
-      },
-      pickupHub: {
-        id: pickupHub?.id ?? trip.startHubId,
-        name: pickupHub?.name ?? 'Pickup Hub',
-      },
-      returnHub: {
-        id: returnHub?.id ?? trip.endHubId ?? '',
-        name: returnHub?.name ?? 'Return Hub',
-      },
-      vehicle: {
-        id: vehicle?.id ?? 'vehicle-1',
-        code: vehicle?.code ?? 'EV-001',
-        label: `${vehicleType?.name ?? 'Vehicle'} ${vehicle?.code ?? ''}`.trim(),
-      },
-      slot: slot?.slotNumber ?? null,
-      durationMinutes,
-      distanceKm: trip.distanceKm,
-      batteryUsed,
-      startedAt: new Date(trip.startTime).getTime(),
-      endedAt: trip.endTime ? new Date(trip.endTime).getTime() : Date.now(),
-    };
+    this.assertTripOwnership(trip, actor);
+    return toTripSummaryDto(trip);
   }
 
-  async checkReturnConditions(tripId: string, requestedHubId?: string): Promise<ReturnChecksResponseDto> {
-    const trip = await this.repo.findById(tripId);
+  async checkReturnConditions(
+    tripId: string,
+    requestedHubId?: string,
+    actor?: AuthUserPayload
+  ): Promise<ReturnChecksResponseDto> {
+    const trip = await this.repo.findByIdDetailed(tripId);
     if (!trip) {
-      throw new NotFoundError(`Trip with ID '${tripId}' not found`, TripErrorCode.TRIP_NOT_FOUND);
+      throw new NotFoundError(
+        `Trip with ID '${tripId}' not found`,
+        TripErrorCode.TRIP_NOT_FOUND
+      );
     }
+    this.assertTripOwnership(trip, actor);
 
     if (trip.status !== TripStatus.ONGOING) {
-      throw new BadRequestError(`Trip is already ${trip.status}`, TripErrorCode.TRIP_NOT_ONGOING);
+      throw new BadRequestError(
+        `Trip is already ${trip.status}`,
+        TripErrorCode.TRIP_NOT_ONGOING
+      );
     }
 
-    const reservation = await vehicleReservationMockRepo.findById(trip.reservationId);
-    const targetHubId = requestedHubId || trip.endHubId || reservation?.destinationHubId || trip.startHubId;
+    const targetHubId =
+      requestedHubId ||
+      trip.endHubId ||
+      trip.reservation?.destinationHubId ||
+      trip.startHubId;
 
-    const returnHub = await hubsRepo.findById(targetHubId);
+    const returnHub = await this.repo.findHubById(targetHubId);
     if (!returnHub) {
-      throw new NotFoundError(`Return Hub '${targetHubId}' not found`, HubErrorCode.HUB_NOT_FOUND);
+      throw new NotFoundError(
+        `Return Hub '${targetHubId}' not found`,
+        HubErrorCode.HUB_NOT_FOUND
+      );
     }
 
-    // Check available parking spaces at target hub (shared vehicles can park in SHARED_ONLY or FLEXIBLE)
-    const availableBays = state.parkingSpaces.filter(
-      p => p.hubId === returnHub.id &&
-           p.status === ParkingSpaceStatus.AVAILABLE &&
-           p.allocationType !== SpaceAllocationType.PRIVATE_ONLY
-    );
+    const [availableBays, allHubs] = await Promise.all([
+      this.repo.findAvailableReturnSpaces(returnHub.id),
+      this.repo.listActiveHubs(),
+    ]);
 
-    const isWithinReturnZone = true; // Simulated geofence check within return zone
+    const isWithinReturnZone = true;
     const isParkingSpaceAvailable = availableBays.length > 0;
-    const assignedParkingSlot = isParkingSpaceAvailable ? availableBays[0].slotNumber : null;
-    const assignedParkingSpaceId = isParkingSpaceAvailable ? availableBays[0].id : null;
-    const isVehicleLocked = true; // Lock sensor verified
+    const assignedParkingSlot = isParkingSpaceAvailable ? availableBays[0]!.slotNumber : null;
+    const assignedParkingSpaceId = isParkingSpaceAvailable ? availableBays[0]!.id : null;
+    const isVehicleLocked = true;
     const isReadyToReturn = isWithinReturnZone && isParkingSpaceAvailable && isVehicleLocked;
-
-    const allHubs = await hubsRepo.findAll();
 
     return {
       isWithinReturnZone,
@@ -268,154 +267,170 @@ export class TripsService {
       assignedParkingSpaceId,
       isVehicleLocked,
       isReadyToReturn,
-      hubs: allHubs.map(h => ({ id: h.id, name: h.name })),
+      hubs: allHubs.map((h) => ({ id: h.id, name: h.name })),
     };
   }
 
-  async confirmReturn(tripId: string, dto: ConfirmReturnRequestDto): Promise<TripSummaryResponseDto> {
-    const trip = await this.repo.findById(tripId);
+  /**
+   * UI-07: POST /api/v1/trips/:tripId/return
+   * Completes trip inside an atomic Postgres transaction and triggers Hook 2
+   * (tryAutoChargeHubVehicle) when remaining battery falls below threshold (< 30%).
+   */
+  async confirmReturn(
+    tripId: string,
+    dto: ConfirmReturnRequestDto,
+    actor?: AuthUserPayload,
+    now: Date = new Date()
+  ): Promise<TripSummaryResponseDto> {
+    const trip = await this.repo.findByIdDetailed(tripId);
     if (!trip) {
-      throw new NotFoundError(`Trip with ID '${tripId}' not found`, TripErrorCode.TRIP_NOT_FOUND);
+      throw new NotFoundError(
+        `Trip with ID '${tripId}' not found`,
+        TripErrorCode.TRIP_NOT_FOUND
+      );
     }
+    this.assertTripOwnership(trip, actor);
 
     if (trip.status !== TripStatus.ONGOING) {
-      throw new BadRequestError(`Trip is not in ONGOING status (current: ${trip.status})`, TripErrorCode.TRIP_NOT_ONGOING);
-    }
-
-    const returnHub = await hubsRepo.findById(dto.returnHubId);
-    if (!returnHub) {
-      throw new NotFoundError(`Return Hub with ID '${dto.returnHubId}' not found`, HubErrorCode.HUB_NOT_FOUND);
-    }
-
-    // Determine parking slot to allocate
-    let chosenSpace = null;
-    if (dto.parkingSlot || dto.parkingSpaceId) {
-      chosenSpace = state.parkingSpaces.find(
-        p => p.hubId === returnHub.id &&
-             (p.slotNumber === dto.parkingSlot || p.id === dto.parkingSlot || p.id === dto.parkingSpaceId) &&
-             p.status === ParkingSpaceStatus.AVAILABLE
-      );
-    }
-
-    if (!chosenSpace) {
-      // Pick first available shared or flexible slot
-      chosenSpace = state.parkingSpaces.find(
-        p => p.hubId === returnHub.id &&
-             p.status === ParkingSpaceStatus.AVAILABLE &&
-             p.allocationType !== SpaceAllocationType.PRIVATE_ONLY
-      );
-    }
-
-    if (!chosenSpace) {
       throw new BadRequestError(
-        `No available parking spaces at hub '${returnHub.name}'`,
-        TripErrorCode.NO_PARKING_AVAILABLE
+        `Trip is not in ONGOING status (current: ${trip.status})`,
+        TripErrorCode.TRIP_NOT_ONGOING
       );
     }
 
-    const now = new Date();
-    const elapsedMinutes = Math.max(1, Math.round((now.getTime() - new Date(trip.startTime).getTime()) / 60000));
-    const pickupHub = await hubsRepo.findById(trip.startHubId);
+    const returnHub = await this.repo.findHubById(dto.returnHubId);
+    if (!returnHub) {
+      throw new NotFoundError(
+        `Return Hub with ID '${dto.returnHubId}' not found`,
+        HubErrorCode.HUB_NOT_FOUND
+      );
+    }
+
+    const elapsedMinutes = Math.max(
+      1,
+      Math.round((now.getTime() - new Date(trip.startTime).getTime()) / 60000)
+    );
     const distanceKm = calculateDistanceKm(
-      pickupHub?.latitude,
-      pickupHub?.longitude,
+      trip.startHub?.latitude,
+      trip.startHub?.longitude,
       returnHub.latitude,
       returnHub.longitude,
       elapsedMinutes
     );
 
-    const batteryUsed = Math.min(trip.startBatterySoc, Math.max(2, Math.round(elapsedMinutes / 2)));
-    const endBatterySoc = Math.max(5, trip.startBatterySoc - batteryUsed);
+    const maxRangeKm =
+      trip.vehicle?.vehicleType?.maxRangeKm && trip.vehicle.vehicleType.maxRangeKm > 0
+        ? trip.vehicle.vehicleType.maxRangeKm
+        : 50;
+    const distanceBatteryUsed = Math.round((distanceKm / maxRangeKm) * 100);
+    const timeBatteryUsed = Math.round(elapsedMinutes / 2);
+    const calculatedBatteryUsed = Math.min(
+      trip.startBatterySoc,
+      Math.max(2, distanceBatteryUsed, timeBatteryUsed)
+    );
+    const simulatedSoc =
+      dto.endBatterySoc !== undefined && Number.isFinite(Number(dto.endBatterySoc))
+        ? Math.max(4, Math.min(100, Math.round(Number(dto.endBatterySoc))))
+        : undefined;
+    const endBatterySoc =
+      simulatedSoc !== undefined
+        ? simulatedSoc
+        : Math.max(5, Math.round(trip.startBatterySoc - calculatedBatteryUsed));
 
-    // 1. Mark parking space occupied
-    chosenSpace.status = ParkingSpaceStatus.OCCUPIED;
-    chosenSpace.updatedAt = now;
-
-    // 2. Update Vehicle status and location
-    const reservation = await vehicleReservationMockRepo.findById(trip.reservationId);
-    const vehicleId = trip.vehicleId || reservation?.vehicleId;
-    let vehicle = null;
-    if (vehicleId) {
-      vehicle = await vehicleRepo.update(vehicleId, {
-        status: VehicleStatus.AVAILABLE,
-        currentHubId: returnHub.id,
-        currentParkingSpaceId: chosenSpace.id,
-        currentBatterySoc: endBatterySoc,
-        totalDistanceKm: ((await vehicleRepo.findById(vehicleId))?.totalDistanceKm || 0) + distanceKm,
-      });
+    const vehicleId = trip.vehicleId ?? trip.reservation?.vehicleId;
+    if (!vehicleId) {
+      throw new BadRequestError(
+        'Trip is missing linked vehicleId',
+        TripErrorCode.TRIP_NOT_FOUND
+      );
     }
 
-    // 3. Mark reservation completed
-    if (reservation) {
-      await vehicleReservationMockRepo.update(reservation.id, {
-        status: ReservationStatus.COMPLETED,
-        updatedAt: now,
-      });
-    }
-
-    // 4. Update Trip to COMPLETED
-    const updatedTrip = await this.repo.update(trip.id, {
-      status: TripStatus.COMPLETED,
-      endHubId: returnHub.id,
-      endParkingSpaceId: chosenSpace.id,
+    const { trip: completedTrip } = await this.repo.confirmReturnTx({
+      tripId: trip.id,
+      reservationId: trip.reservationId,
+      vehicleId,
+      returnHubId: returnHub.id,
+      preferredSpaceId: dto.parkingSpaceId || dto.parkingSlot,
       endTime: now,
       distanceKm,
       endBatterySoc,
     });
 
-    // 5. Emit EventBus notifications
-    eventBus.emit('trip:completed', { trip: updatedTrip, vehicle, returnHub });
-    eventBus.emit('vehicle:updated', vehicle);
+    // Hook 2: Always evaluate active SmartChargingPolicy threshold and queue HUB_VEHICLE if eligible
+    let autoCharging: TripAutoChargingSummaryDto = {
+      triggered: false,
+      sessionId: null,
+      chargerCode: null,
+      slotNumber: null,
+      scheduledStartTime: null,
+      endBatterySoc,
+      thresholdPercent: chargingPolicy.priorityBattery,
+      appliedPolicyName: null,
+    };
+    if (this.chargingHook) {
+      try {
+        const hookResult = await this.chargingHook.tryAutoChargeHubVehicle(
+          vehicleId,
+          returnHub.id,
+          now
+        );
+        autoCharging = {
+          triggered: hookResult.queued,
+          sessionId: hookResult.sessionId ?? null,
+          chargerCode: hookResult.chargerCode ?? null,
+          slotNumber: hookResult.slotNumber ?? null,
+          scheduledStartTime: hookResult.scheduledStartTime ?? null,
+          endBatterySoc,
+          thresholdPercent: hookResult.thresholdPercent ?? chargingPolicy.priorityBattery,
+          appliedPolicyName: hookResult.appliedPolicyName ?? null,
+        };
+      } catch (err) {
+        console.warn(
+          `[TripsService] Hook 2 auto-charge check failed for vehicle ${vehicleId} at ${returnHub.id}:`,
+          err
+        );
+      }
+    }
 
-    const vehicleType = vehicle ? state.vehicleTypes.find(vt => vt.id === vehicle.vehicleTypeId) : null;
+    eventBus?.emit?.('trip:completed', {
+      trip: completedTrip,
+      vehicle: completedTrip.vehicle,
+      returnHub,
+    });
+    if (completedTrip.vehicle) {
+      eventBus?.emit?.('vehicle:updated', completedTrip.vehicle);
+    }
+    eventBus?.emit?.('hub.resourcesUpdated', { hubId: returnHub.id });
 
     return {
-      tripId: trip.id,
-      status: TripStatus.COMPLETED,
-      route: {
-        pickUpHub: pickupHub?.name ?? 'Pickup Hub',
-        returnHub: returnHub.name,
-        startTime: new Date(trip.startTime).toISOString(),
-        endTime: now.toISOString(),
-      },
-      summary: {
-        durationMinutes: elapsedMinutes,
-        distanceKm,
-        batteryUsedPct: batteryUsed,
-        vehicleId: vehicle?.code ?? 'EV-001',
-      },
-      pickupHub: {
-        id: pickupHub?.id ?? trip.startHubId,
-        name: pickupHub?.name ?? 'Pickup Hub',
-      },
-      returnHub: {
-        id: returnHub.id,
-        name: returnHub.name,
-      },
-      vehicle: {
-        id: vehicle?.id ?? 'vehicle-1',
-        code: vehicle?.code ?? 'EV-001',
-        label: `${vehicleType?.name ?? 'Vehicle'} ${vehicle?.code ?? ''}`.trim(),
-      },
-      slot: chosenSpace.slotNumber,
-      durationMinutes: elapsedMinutes,
-      distanceKm,
-      batteryUsed,
-      startedAt: new Date(trip.startTime).getTime(),
-      endedAt: now.getTime(),
+      ...toTripSummaryDto(completedTrip),
+      autoCharging,
     };
   }
 
-  async notifyHubFull(tripId: string, hubId: string): Promise<{ success: boolean; message: string }> {
-    const hub = await hubsRepo.findById(hubId);
-    eventBus.emit('hub:fullAlert', { tripId, hubId, hubName: hub?.name });
+  async notifyHubFull(
+    tripId: string,
+    hubId: string,
+    actor?: AuthUserPayload
+  ): Promise<{ success: boolean; message: string }> {
+    const trip = await this.repo.findByIdDetailed(tripId);
+    if (!trip) {
+      throw new NotFoundError(
+        `Trip with ID '${tripId}' not found`,
+        TripErrorCode.TRIP_NOT_FOUND
+      );
+    }
+    this.assertTripOwnership(trip, actor);
+
+    const hub = await this.repo.findHubById(hubId);
+    if (!hub) {
+      throw new NotFoundError(`Hub '${hubId}' not found`, HubErrorCode.HUB_NOT_FOUND);
+    }
+
+    eventBus?.emit?.('hub:fullAlert', { tripId, hubId: hub.id, hubName: hub.name });
     return {
       success: true,
-      message: `Hub operator has been informed that ${hub?.name ?? 'Hub'} has no available parking.`,
+      message: `Hub operator has been informed that ${hub.name} has no available parking.`,
     };
   }
 }
-
-export const tripsService = new TripsService();
-export default tripsService;
-

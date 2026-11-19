@@ -1,14 +1,14 @@
-import { Request, Response, NextFunction } from 'express';
-import { TripsService, tripsService as defaultTripsService } from './trips.service.js';
+import { NextFunction, Request, Response } from 'express';
 import { ConfirmReturnRequestDto } from './trip.dto.js';
+import type { TripsService } from './trips.service.js';
 
 export class TripsController {
-  constructor(private readonly tripsService: TripsService = defaultTripsService) {}
+  constructor(private readonly tripsService: TripsService) {}
 
   getActiveTrip = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = (req.user?.id || req.query.userId || req.headers['x-user-id'] || 'user-student-1') as string;
-      const trip = await this.tripsService.getActiveTrip(userId);
+      const target = req.user ?? String(req.query.userId || '');
+      const trip = await this.tripsService.getActiveTrip(target);
       res.status(200).json({
         status: 'success',
         success: true,
@@ -23,7 +23,7 @@ export class TripsController {
     try {
       const userId = (req.query.userId || req.user?.id) as string | undefined;
       const status = req.query.status as string | undefined;
-      const trips = await this.tripsService.listTrips(userId, status);
+      const trips = await this.tripsService.listTrips(req.user, userId, status);
       res.status(200).json({
         status: 'success',
         success: true,
@@ -36,8 +36,8 @@ export class TripsController {
 
   getTripById = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const tripId = req.params.tripId as string;
-      const trip = await this.tripsService.getTripById(tripId);
+      const tripId = String(req.params.tripId);
+      const trip = await this.tripsService.getTripById(tripId, req.user);
       res.status(200).json({
         status: 'success',
         success: true,
@@ -48,25 +48,15 @@ export class TripsController {
     }
   };
 
-  getTripSummary = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  checkReturnConditions = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
     try {
-      const tripId = req.params.tripId as string;
-      const trip = await this.tripsService.getTripById(tripId);
-      res.status(200).json({
-        status: 'success',
-        success: true,
-        data: trip,
-      });
-    } catch (error) {
-      next(error);
-    }
-  };
-
-  checkReturnConditions = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    try {
-      const tripId = req.params.tripId as string;
+      const tripId = String(req.params.tripId);
       const hubId = (req.query.hubId || req.body?.hubId) as string | undefined;
-      const checks = await this.tripsService.checkReturnConditions(tripId, hubId);
+      const checks = await this.tripsService.checkReturnConditions(tripId, hubId, req.user);
       res.status(200).json({
         status: 'success',
         success: true,
@@ -79,9 +69,9 @@ export class TripsController {
 
   confirmReturn = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const tripId = req.params.tripId as string;
-      const body: ConfirmReturnRequestDto = req.body;
-      const summary = await this.tripsService.confirmReturn(tripId, body);
+      const tripId = String(req.params.tripId);
+      const body: ConfirmReturnRequestDto = req.body ?? {};
+      const summary = await this.tripsService.confirmReturn(tripId, body, req.user);
       res.status(200).json({
         status: 'success',
         success: true,
@@ -95,9 +85,9 @@ export class TripsController {
 
   notifyHubFull = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const tripId = req.params.tripId as string;
-      const hubId = (req.body?.hubId || req.query.hubId) as string;
-      const result = await this.tripsService.notifyHubFull(tripId, hubId);
+      const tripId = String(req.params.tripId);
+      const hubId = String(req.body?.hubId || req.query.hubId || '');
+      const result = await this.tripsService.notifyHubFull(tripId, hubId, req.user);
       res.status(200).json({
         status: 'success',
         success: true,
@@ -108,7 +98,3 @@ export class TripsController {
     }
   };
 }
-
-export const tripsController = new TripsController();
-export default tripsController;
-
