@@ -1,9 +1,8 @@
-// UI-10 incident reports (26 Incident Report, 27 My Incident Reports).
-// Planned endpoints (docs/ui06-ui10.md §UI10): POST /incidents/reports (multipart), GET /incidents/my-reports.
-// Until they exist, reports are stored on this device. The draft survives a failed submission (26 Draft Preserved).
-import { load, pushNotification, save, simulateRequest } from './studentStore.js';
+// UI-10 incident reports (26 Incident Report, 27 My Incident Reports) wired to PostgreSQL /api/v1/incidents.
+import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
+import apiClient from './apiClient.js';
+import { pushNotification } from './studentStore.js';
 
-const REPORTS = 'incidentReports';
 const DRAFT_KEY = 'emh.incidentDraft';
 export const MAX_PHOTOS = 3;
 
@@ -11,23 +10,22 @@ export const TARGET_TYPES = {
   VEHICLE: 'Vehicle',
   CHARGING_POINT: 'Charger',
   PARKING_SPACE: 'Parking bay',
-  HUB_FACILITY: 'Hub facility',
 };
 
 export const ISSUE_TYPES = {
   VEHICLE: ['Mechanical damage', 'Flat tyre', 'Brakes not working', 'Lock not working', 'Battery or display fault', 'Other'],
   CHARGING_POINT: ['Port not responding', 'Cable or connector damaged', 'Display error', 'Charging stops early', 'Other'],
   PARKING_SPACE: ['Bay blocked', 'Bay sensor not detecting', 'Gate not opening', 'Damaged surface or markings', 'Other'],
-  HUB_FACILITY: ['Lighting', 'Signage', 'Safety hazard', 'Other'],
 };
 
-// Status → label/colour used in 27 ("Review", "Received", "Fixed", "Closed").
+// Status → label/colour used in 27 ("Review", "Received", "Fixed", "Closed", "Rejected").
 export const REPORT_STATUS = {
   REPORTED: { label: 'Received', className: 'text-hub-charging' },
   ASSIGNED: { label: 'Review', className: 'text-hub-queued' },
   IN_PROGRESS: { label: 'Review', className: 'text-hub-queued' },
   RESOLVED: { label: 'Fixed', className: 'text-hub-available' },
   CLOSED: { label: 'Closed', className: 'text-hub-ink-subtle' },
+  REJECTED: { label: 'Rejected', className: 'text-hub-unavailable' },
 };
 
 // Photo files cannot be saved in storage; they stay in memory while the app is open.
@@ -62,7 +60,35 @@ export function clearDraft() {
   }
 }
 
-export const listReports = () => [...load(REPORTS, [])].sort((a, b) => b.createdAt - a.createdAt);
+function formatEquipmentName(item) {
+  const code = item.equipmentCode || item.targetId || '';
+  switch (item.targetType) {
+    case 'VEHICLE':
+      return `Vehicle ${code}`.trim();
+    case 'CHARGING_POINT':
+      return `Charger ${code}`.trim();
+    case 'PARKING_SPACE':
+      return `Parking bay ${code}`.trim();
+    default:
+      return code || 'Equipment';
+  }
+}
+
+export async function listReports() {
+  const res = await apiClient(API_V1_ROUTES.INCIDENTS_API.MINE);
+  const rows = Array.isArray(res.data) ? res.data : [];
+  return rows
+    .map((r) => ({
+      ...r,
+      id: r.code ?? r.id,
+      recordId: r.id,
+      equipmentName: formatEquipmentName(r),
+      hubName: r.hubName || r.hubId,
+      issueType: r.issueType || r.title,
+      createdAt: Date.parse(r.reportedAt ?? r.createdAt) || Date.now(),
+    }))
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
 
 export function validateReport(fields) {
   const errors = {};
@@ -74,31 +100,32 @@ export function validateReport(fields) {
   return errors;
 }
 
-// POST /incidents/reports — throws ConnectionError when offline (the form keeps the draft).
-export async function submitReport(fields, photos) {
+// POST /api/v1/incidents — draft is preserved automatically on failure.
+export async function submitReport(fields, photos = []) {
   saveDraft(fields);
   setDraftPhotos(photos);
-  await simulateRequest(400);
-  const all = load(REPORTS, []);
-  const report = {
-    id: `IR-${2049 + all.length}`,
-    targetType: fields.targetType,
-    equipmentId: fields.equipmentId,
-    equipmentName: fields.equipmentName,
-    hubId: fields.hubId,
-    hubName: fields.hubName,
-    issueType: fields.issueType,
-    description: fields.description.trim(),
-    photoNames: photos.map((p) => p.name),
-    createdAt: Date.now(),
-    status: 'REPORTED',
-  };
-  save(REPORTS, [report, ...all]);
+
+  const res = await apiClient(API_V1_ROUTES.INCIDENTS_API.BASE, {
+    method: 'POST',
+    body: JSON.stringify({
+      targetType: fields.targetType,
+      targetId: fields.equipmentId,
+      issueType: fields.issueType,
+      description: fields.description.trim(),
+      severity: fields.severity || 'MEDIUM',
+    }),
+  });
+
+  const saved = res.data ?? {};
+  const reportCode = saved.code ?? saved.id;
   clearDraft();
   pushNotification({
     title: 'Incident reported',
-    body: `Report ${report.id} was sent to the operations team.`,
+    body: `Report ${reportCode} was sent to the operations team.`,
     to: '/student/incidents/reports',
   });
-  return report;
+  return {
+    ...saved,
+    id: reportCode,
+  };
 }

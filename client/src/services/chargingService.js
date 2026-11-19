@@ -1,216 +1,343 @@
-// UI-09 charging (24 Charging Request, 25 Charging Session).
-// Planned endpoints (docs/ui06-ui10.md §UI09): GET /charging/preview, POST /charging/requests,
-// GET /charging/sessions/{id}, POST …/cancel, POST …/stop, GET /charging/requests.
-// Chargers and their status come from the server; requests/sessions are stored on this device and
-// move through their states on a simulated clock until the realtime service pushes real updates.
-import { distanceMeters, fetchCharging, formatDistance } from './hubService.js';
-import { getActiveTrip } from './reservationService.js';
-import { parkedBooking } from './parkingService.js';
-import { load, newCode, pushNotification, save, simulateRequest, updateItem } from './studentStore.js';
-import { HOUR, MINUTE, fmtTime, timeToday } from '../utils/time.js';
+// UI-09 Private EV Charging service wired to PostgreSQL endpoints (/api/v1/charging/*).
+import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
+import apiClient, { ApiError } from './apiClient.js';
+import { AUTH_SESSION_EVENT, getSession } from './authService.js';
+import { refreshActiveParkingSummary } from './parkingService.js';
+import { MINUTE, toIsoOffsetVn } from '../utils/time.js';
 
-export const TARGET_BATTERY = 80;
-export const PRIORITY_BATTERY = 30;
-const PORT_HOLD = 10 * MINUTE; // a confirmed port waits 10 min for the plug
-const QUEUE_WAIT = 10 * MINUTE; // estimated wait per vehicle ahead
-// Simulated sensors: the vehicle is plugged in 30 s after the port is assigned and gains 1% every 6 s.
-const SIMULATED_PLUG_IN = 30 * 1000;
-const SIMULATED_MS_PER_PERCENT = 6 * 1000;
-const SESSIONS = 'chargingSessions';
-
-export const isUsableCharger = (c) => c.status === 'OPERATIONAL' || c.status === 'AVAILABLE';
-
-export const listSessions = () => load(SESSIONS, []);
-export const getSession = (id) => listSessions().find((s) => s.id === id) ?? null;
-
-// Derived state of a session at `now`.
-export function sessionState(s, now = Date.now()) {
-  if (s.cancelledAt) return { status: 'CANCELLED', battery: s.batteryStart };
-  if (s.status === 'REJECTED') return { status: 'REJECTED', battery: s.batteryStart };
-  const assignedAt = s.assignedAt ?? (s.queuedUntil && now >= s.queuedUntil ? s.queuedUntil : null);
-  if (!assignedAt) {
-    const moved = Math.floor((now - s.createdAt) / QUEUE_WAIT);
-    return { status: 'QUEUED', battery: s.batteryStart, position: Math.max(1, s.queuePosition - moved), estimatedStart: s.queuedUntil };
-  }
-  const startedAt = assignedAt + SIMULATED_PLUG_IN;
-  if (!s.stoppedAt && now < startedAt) {
-    return { status: 'CONFIRMED', battery: s.batteryStart, assignedAt, holdUntil: assignedAt + PORT_HOLD };
-  }
-  const fullAt = startedAt + (s.target - s.batteryStart) * SIMULATED_MS_PER_PERCENT;
-  const until = Math.min(s.stoppedAt ?? now, fullAt);
-  const battery = Math.min(s.target, s.batteryStart + Math.floor(Math.max(0, until - startedAt) / SIMULATED_MS_PER_PERCENT));
-  if (s.stoppedAt || now >= fullAt) {
-    return { status: 'COMPLETED', battery: s.finalBattery ?? battery, startedAt, endedAt: s.stoppedAt ?? fullAt, assignedAt };
-  }
-  return { status: 'CHARGING', battery, startedAt, assignedAt, remainingMinutes: Math.max(1, Math.ceil((fullAt - now) / MINUTE)) };
-}
-
-const OPEN = ['QUEUED', 'CONFIRMED', 'CHARGING'];
-export const openSessions = (now = Date.now()) => listSessions().filter((s) => OPEN.includes(sessionState(s, now).status));
-
-// Posts the notifications for state changes the student did not trigger (queue moved, charging done).
-export function syncSessions(now = Date.now()) {
-  for (const s of listSessions()) {
-    const state = sessionState(s, now);
-    if (s.queuedUntil && ['CONFIRMED', 'CHARGING', 'COMPLETED'].includes(state.status)) {
-      pushNotification({
-        title: 'Charging port ready',
-        body: `Charger ${s.chargerCode} at ${s.hubName} is yours. Plug in within 10 minutes.`,
-        to: `/student/charging/${s.id}`,
-        dedupeKey: `assigned-${s.id}`,
-      });
-    }
-    if (state.status === 'COMPLETED' && !s.stoppedAt && !s.cancelledAt) {
-      pushNotification({
-        title: 'Charging complete',
-        body: `${s.vehicleLabel} reached ${state.battery}% at Charger ${s.chargerCode}.`,
-        to: `/student/charging/${s.id}`,
-        dedupeKey: `done-${s.id}`,
-      });
-    }
-  }
-}
-
-// Where the student can charge right now: a parked private EV (booking checked in) or the shared
-// vehicle of the active trip. Charging requests only open once the vehicle is at a hub.
-export function chargingContext(now = Date.now()) {
-  return { booking: parkedBooking(now), trip: getActiveTrip() };
-}
-
-// Chargers of one hub that are working and not already taken by this student's open sessions.
-function freeChargers(hubId, chargers, now) {
-  const busy = new Set(
-    openSessions(now)
-      .filter((s) => ['CONFIRMED', 'CHARGING'].includes(sessionState(s, now).status))
-      .map((s) => s.chargerId),
-  );
-  return chargers.filter((c) => c.hubId === hubId && isUsableCharger(c) && !busy.has(c.id));
-}
-
-// GET /charging/preview — port assignment or queue estimate by battery level and leave-by time.
-export function previewCharging({ hub, chargers, battery, leaveBy, preferredChargerId, now = Date.now() }) {
-  const atHub = chargers.filter((c) => c.hubId === hub.id);
-  if (!atHub.some(isUsableCharger)) {
-    return { state: 'REJECTED', title: 'No compatible port', description: `${hub.name} has no working charging port right now. Choose a nearby hub.` };
-  }
-  const leave = timeToday(leaveBy, now);
-  const lowBattery = battery < PRIORITY_BATTERY;
-  const leavingSoon = Boolean(leave && leave - now <= 2 * HOUR);
-  const priority = lowBattery || leavingSoon;
-  const free = freeChargers(hub.id, chargers, now);
-  const preferred = free.find((c) => c.id === preferredChargerId) ?? free[0];
-  const othersQueued = hub.charging?.queueLength ?? 0;
-
-  if (preferred && (priority || othersQueued === 0)) {
-    const reason = [lowBattery && `Battery under ${PRIORITY_BATTERY}%`, leavingSoon && `leaving at ${leaveBy}`].filter(Boolean).join(' and ');
-    return {
-      state: 'ASSIGNED',
-      charger: preferred,
-      title: priority ? 'Port assigned by priority' : 'Port available now',
-      description: priority
-        ? `${reason.charAt(0).toUpperCase()}${reason.slice(1)} → high priority. Expected start within 5 min at Charger ${preferred.code}.`
-        : `Expected start within 5 min at Charger ${preferred.code}.`,
-    };
-  }
-  const ahead = Math.max(1, othersQueued);
-  const charger = preferred ?? atHub.find(isUsableCharger);
-  const estimatedStart = now + ahead * QUEUE_WAIT;
-  return {
-    state: 'QUEUED',
-    charger,
-    ahead,
-    estimatedStart,
-    title: `Queued · ${ahead} vehicle${ahead === 1 ? '' : 's'} ahead`,
-    description: `Estimated start ${fmtTime(estimatedStart)} at Charger ${charger.code}. Your place moves up if your battery drops below ${PRIORITY_BATTERY}%.`,
-  };
-}
-
-// Nearby hubs with free ports, for a rejected request.
-export function nearbyAlternatives(hub, hubs) {
-  return hubs
-    .filter((h) => h.id !== hub.id && (h.charging?.availablePorts ?? 0) > 0)
-    .map((h) => ({
-      hubId: h.id,
-      hubName: h.name,
-      ports: h.charging.availablePorts,
-      meters: Number.isFinite(hub.latitude) ? distanceMeters({ lat: hub.latitude, lng: hub.longitude }, { lat: h.latitude, lng: h.longitude }) : null,
-    }))
-    .sort((a, b) => (a.meters ?? 0) - (b.meters ?? 0))
-    .slice(0, 3)
-    .map((a) => ({ ...a, details: `${a.ports} port${a.ports === 1 ? '' : 's'}${a.meters != null ? ` · ${formatDistance(a.meters)}` : ''}` }));
-}
+export const PORT_HOLD_MINUTES = 10;
+export const PORT_HOLD = PORT_HOLD_MINUTES * MINUTE;
+export const CHARGING_SUMMARY_EVENT = 'emh:charging-summary';
 
 export class PortTakenError extends Error {
-  constructor() {
-    super('Charging port unavailable');
+  constructor(message = 'Charging port unavailable') {
+    super(message);
     this.name = 'PortTakenError';
   }
 }
 
-// POST /charging/requests
-export async function submitCharging({ hub, hubs, chargers, source, vehicleLabel, bookingCode, battery, leaveBy, preferredChargerId, now = Date.now() }) {
-  await simulateRequest();
-  const preview = previewCharging({ hub, chargers, battery, leaveBy, preferredChargerId, now });
-  if (preview.state === 'ASSIGNED') {
-    // Another student may have taken the port while the form was open (33 — Result / Failure / Charging).
-    const fresh = await fetchCharging();
-    if (!fresh.some((c) => c.id === preview.charger.id && isUsableCharger(c))) throw new PortTakenError();
-  }
-  const hubChargers = chargers.filter((c) => c.hubId === hub.id);
-  const charger = preview.charger ?? hubChargers[0] ?? null;
-  const session = {
-    id: newCode('CHG', 4),
-    hubId: hub.id,
-    hubName: hub.name,
-    chargerId: charger?.id ?? null,
-    chargerCode: charger?.code ?? '—',
-    port: charger ? hubChargers.findIndex((c) => c.id === charger.id) + 1 : null,
-    source,
-    vehicleLabel,
-    bookingCode: bookingCode ?? null,
-    batteryStart: battery,
-    target: TARGET_BATTERY,
-    leaveBy,
-    createdAt: now,
-    status: preview.state === 'ASSIGNED' ? 'CONFIRMED' : preview.state,
-    assignedAt: preview.state === 'ASSIGNED' ? now : null,
-    queuedUntil: preview.state === 'QUEUED' ? preview.estimatedStart : null,
-    queuePosition: preview.state === 'QUEUED' ? preview.ahead + 1 : null,
-    rejectReason: preview.state === 'REJECTED' ? 'No compatible port' : null,
-    alternatives: preview.state === 'REJECTED' ? nearbyAlternatives(hub, hubs) : [],
-    stoppedAt: null,
-    finalBattery: null,
-    cancelledAt: null,
+function parseMs(value) {
+  if (!value) return null;
+  const ts = typeof value === 'number' ? value : Date.parse(value);
+  return Number.isFinite(ts) ? ts : null;
+}
+
+export function normalizeChargingItem(dto) {
+  if (!dto) return null;
+  const start = parseMs(dto.startTime);
+  const end = parseMs(dto.endTime);
+  return {
+    ...dto,
+    id: dto.id,
+    start,
+    end,
+    holdUntil: start != null ? start + PORT_HOLD : null,
+    startedAt: parseMs(dto.startedAt),
+    endedAt: parseMs(dto.endedAt),
+    cancelledAt: parseMs(dto.cancelledAt),
   };
-  save(SESSIONS, [session, ...listSessions()]);
-  pushNotification({
-    title:
-      preview.state === 'ASSIGNED'
-        ? `Charger ${session.chargerCode} confirmed`
-        : preview.state === 'QUEUED'
-          ? 'Charging queue joined'
-          : 'Charging request rejected',
-    body:
-      preview.state === 'ASSIGNED'
-        ? `${hub.name} · Port ${session.port}. Plug in within 10 minutes.`
-        : preview.state === 'QUEUED'
-          ? `You are number ${session.queuePosition} at Charger ${session.chargerCode}.`
-          : `${hub.name} has no compatible port. Try a nearby hub.`,
-    to: `/student/charging/${session.id}`,
+}
+
+export function normalizeChargingDetail(dto) {
+  if (!dto) return null;
+  const schedule = dto.schedule ?? {};
+  const start = parseMs(schedule.startTime);
+  const end = parseMs(schedule.endTime);
+  return {
+    ...dto,
+    start,
+    end,
+    holdUntil: parseMs(schedule.holdUntil) ?? (start != null ? start + PORT_HOLD : null),
+    startedAt: parseMs(schedule.startedAt),
+    endedAt: parseMs(schedule.endedAt),
+    parkingStart: parseMs(schedule.parkingStartTime),
+    parkingEnd: parseMs(schedule.parkingEndTime),
+  };
+}
+
+export function effectiveChargingStatus(session, now = Date.now()) {
+  if (!session) return 'EXPIRED';
+  if (
+    session.status === 'CONFIRMED' &&
+    session.source !== 'HUB_VEHICLE' &&
+    now > (session.holdUntil ?? session.start + PORT_HOLD)
+  ) {
+    return 'EXPIRED';
+  }
+  return session.status;
+}
+
+export function isActiveChargingSession(session, now = Date.now()) {
+  return ['CONFIRMED', 'CHARGING'].includes(effectiveChargingStatus(session, now));
+}
+
+export function canPlugInCharging(session, now = Date.now()) {
+  if (!session || effectiveChargingStatus(session, now) !== 'CONFIRMED') return false;
+  return now >= session.start - MINUTE && now <= (session.holdUntil ?? session.start + PORT_HOLD);
+}
+
+// ---------------------------------------------------------------------------
+// Lightweight reactive summary cache (replaces 1s localStorage simulator)
+// ---------------------------------------------------------------------------
+let cachedSessions = [];
+let cacheTimestamp = 0;
+let inFlightSummary = null;
+
+function emitSummaryUpdate() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(CHARGING_SUMMARY_EVENT));
+  }
+}
+
+function upsertCachedSession(item) {
+  if (!item?.id) return;
+  const exists = cachedSessions.some((s) => s.id === item.id);
+  cachedSessions = exists
+    ? cachedSessions.map((s) => (s.id === item.id ? { ...s, ...item } : s))
+    : [item, ...cachedSessions];
+  emitSummaryUpdate();
+}
+
+export function clearChargingSummaryCache() {
+  cachedSessions = [];
+  cacheTimestamp = 0;
+  inFlightSummary = null;
+  emitSummaryUpdate();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(AUTH_SESSION_EVENT, (event) => {
+    if (!event?.detail?.session?.token) {
+      clearChargingSummaryCache();
+    } else {
+      cacheTimestamp = 0;
+    }
   });
-  return session;
 }
 
-// POST /charging/sessions/{id}/cancel
-export async function cancelSession(id) {
-  await simulateRequest();
-  return updateItem(SESSIONS, 'id', id, { cancelledAt: Date.now() });
+export function subscribeChargingSummary(listener) {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener(CHARGING_SUMMARY_EVENT, listener);
+  return () => window.removeEventListener(CHARGING_SUMMARY_EVENT, listener);
 }
 
-// POST /charging/sessions/{id}/stop
+export function currentChargingSession(now = Date.now()) {
+  const rank = { CHARGING: 0, CONFIRMED: 1 };
+  return (
+    cachedSessions
+      .filter((s) => isActiveChargingSession(s, now))
+      .sort(
+        (a, b) =>
+          (rank[effectiveChargingStatus(a, now)] ?? 9) -
+            (rank[effectiveChargingStatus(b, now)] ?? 9) || a.start - b.start
+      )[0] ?? null
+  );
+}
+
+export async function refreshActiveChargingSummary({ force = false } = {}) {
+  if (!getSession()?.token) {
+    clearChargingSummaryCache();
+    return [];
+  }
+  if (!force && cacheTimestamp > 0 && Date.now() - cacheTimestamp < 15_000) {
+    return cachedSessions;
+  }
+  if (inFlightSummary) return inFlightSummary;
+
+  inFlightSummary = (async () => {
+    try {
+      const { items } = await listSessionsPaginated({ page: 1, limit: 20 });
+      cachedSessions = items;
+      cacheTimestamp = Date.now();
+      emitSummaryUpdate();
+      return items;
+    } catch {
+      return cachedSessions;
+    } finally {
+      inFlightSummary = null;
+    }
+  })();
+
+  return inFlightSummary;
+}
+
+function syncBothCachesAfterMutation() {
+  cacheTimestamp = 0;
+  refreshActiveChargingSummary({ force: true }).catch(() => {});
+  refreshActiveParkingSummary({ force: true }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Live PostgreSQL API wrappers (/api/v1/charging/*)
+// ---------------------------------------------------------------------------
+export async function checkChargingAvailability(
+  { hubId, start, end, chargerId, excludeBookingCode },
+  { signal } = {}
+) {
+  const params = new URLSearchParams({
+    hubId,
+    startTime: toIsoOffsetVn(start),
+    endTime: toIsoOffsetVn(end),
+  });
+  if (chargerId) params.set('chargerId', chargerId);
+  if (excludeBookingCode) params.set('excludeBookingCode', excludeBookingCode);
+
+  const res = await apiClient(`${API_V1_ROUTES.CHARGING_API.AVAILABILITY}?${params}`, { signal });
+  return res.data;
+}
+
+export async function submitCharging({
+  hubId,
+  start,
+  end,
+  chargerId,
+  vehicleCategory = 'E_MOTORCYCLE',
+  vehicleLabel,
+}) {
+  try {
+    const res = await apiClient(API_V1_ROUTES.CHARGING_API.RESERVATIONS, {
+      method: 'POST',
+      body: JSON.stringify({
+        hubId,
+        startTime: toIsoOffsetVn(start),
+        endTime: toIsoOffsetVn(end),
+        ...(chargerId ? { chargerId } : {}),
+        vehicleCategory,
+        ...(vehicleLabel?.trim() ? { vehicleLabel: vehicleLabel.trim() } : {}),
+        timezoneOffset: '+07:00',
+      }),
+    });
+    syncBothCachesAfterMutation();
+    return res.data;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      throw new PortTakenError(error.message);
+    }
+    throw error;
+  }
+}
+
+export async function listSessionsPaginated({ page = 1, limit = 20, status, hubId } = {}) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+  if (status) params.set('status', status);
+  if (hubId) params.set('hubId', hubId);
+
+  const res = await apiClient(`${API_V1_ROUTES.CHARGING_API.RESERVATIONS}?${params}`);
+  const payload = res.data;
+  const rawItems = Array.isArray(payload) ? payload : payload?.items ?? [];
+  const items = rawItems.map(normalizeChargingItem);
+  const pagination = Array.isArray(payload)
+    ? {
+        page,
+        limit,
+        totalItems: items.length,
+        totalPages: 1,
+        hasNextPage: false,
+        hasPrevPage: page > 1,
+      }
+    : payload?.pagination;
+
+  return { items, pagination };
+}
+
+export async function fetchSessionDetail(id) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.RESERVATION_DETAIL(id));
+  const detail = normalizeChargingDetail(res.data);
+  upsertCachedSession(detail);
+  return detail;
+}
+
+export async function plugInSession(id) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.PLUG_IN(id), { method: 'POST' });
+  const detail = normalizeChargingDetail(res.data);
+  upsertCachedSession(detail);
+  syncBothCachesAfterMutation();
+  return detail;
+}
+
 export async function stopSession(id) {
-  await simulateRequest();
-  const s = getSession(id);
-  const now = Date.now();
-  return updateItem(SESSIONS, 'id', id, { stoppedAt: now, finalBattery: sessionState(s, now).battery });
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.STOP(id), { method: 'POST' });
+  syncBothCachesAfterMutation();
+  return res.data;
+}
+
+export async function cancelSession(id) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.CANCEL(id), { method: 'POST' });
+  syncBothCachesAfterMutation();
+  return res.data;
+}
+
+export async function rescheduleSession(id, { start, end, chargerId }) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.RESCHEDULE(id), {
+    method: 'PATCH',
+    body: JSON.stringify({
+      startTime: toIsoOffsetVn(start),
+      endTime: toIsoOffsetVn(end),
+      ...(chargerId ? { chargerId } : {}),
+    }),
+  });
+  const detail = normalizeChargingDetail(res.data);
+  upsertCachedSession(detail);
+  syncBothCachesAfterMutation();
+  return detail;
+}
+
+// ---------------------------------------------------------------------------
+// UI-14 / UI-15 Smart Charging Policies & Fleet Queue (PostgreSQL)
+// ---------------------------------------------------------------------------
+
+export async function fetchChargingPolicies() {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.POLICIES);
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+export async function fetchChargingPolicyDetail(policyId) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.POLICY_DETAIL(policyId));
+  return res.data ?? null;
+}
+
+export async function fetchChargingPolicyDetailsList() {
+  const list = await fetchChargingPolicies();
+  return Promise.all(list.map((p) => fetchChargingPolicyDetail(p.id)));
+}
+
+export async function createChargingPolicy(payload) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.POLICIES, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+export async function updateChargingPolicy(policyId, payload) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.POLICY_DETAIL(policyId), {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+export async function activateChargingPolicy(policyId) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.POLICY_ACTIVATE(policyId), {
+    method: 'POST',
+  });
+  return res.data;
+}
+
+export async function deactivateChargingPolicy(policyId) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.POLICY_DEACTIVATE(policyId), {
+    method: 'POST',
+  });
+  return res.data;
+}
+
+export async function fetchFleetChargingQueue(hubId) {
+  const params = new URLSearchParams();
+  if (hubId) params.set('hubId', hubId);
+  const qs = params.toString();
+  const res = await apiClient(`${API_V1_ROUTES.CHARGING_API.FLEET_QUEUE}${qs ? `?${qs}` : ''}`);
+  return res.data ?? { hubId, items: [], activeChargingCount: 0, maximumConcurrentSessions: 0 };
 }
