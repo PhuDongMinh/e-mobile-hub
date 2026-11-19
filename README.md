@@ -1,136 +1,100 @@
 # E-Mobile Hub
 
-This repository is a monorepo for the E-Mobile Hub university project. The architecture is organized around domains rather than screen-by-screen MVC, with each server module owning its own routes, controllers, services, and repositories.
+Monorepo for the **E-Mobile Hub** campus electric micro-mobility & smart parking/charging platform. The backend is organized by domain modules (`routes -> controller -> service -> Prisma repository`) backed by **PostgreSQL 18** + **Prisma ORM**.
 
-## What is included
+## Architecture
 
-- Client app in `client/` using React, Vite, and Tailwind CSS v4
-- Server app in `server/` using Express and Socket.IO
-- Shared contracts in `shared/` for roles, constants, and realtime event names
-- Architecture and API docs in `docs/`
-- Database schema and standalone seed pipeline in `server/prisma/`
+- `client/` — React + Vite + Tailwind CSS v4 frontend
+- `server/` — Express + Socket.IO + Swagger UI (`/api/docs`) backend
+- `shared/` — Shared TypeScript domain enums, error codes, routes, and socket event contracts
+- `server/prisma/` — PostgreSQL schema (`schema.prisma`), migrations, and deterministic seeder (`seed.ts`)
+- `docs/` — Architecture notes, screen specs, and realtime design docs
 
 ---
 
-## 🚀 Quickstart: Cài Đặt & Khởi Chạy Dự Án
+## Quickstart
 
-### 1. Cài Đặt Dependencies & Sinh Prisma Client
+### 1. Install Dependencies & Generate Prisma Client
 
 ```bash
 npm install
 ```
 
-> 💡 **Lưu ý cho Teammates (Prisma Client):** Thư mục `server/src/generated/prisma/` là code sinh tự động (được đưa vào `.gitignore`). Lệnh `npm install` sẽ tự động chạy `postinstall` (`npm run db:generate`) để sinh Prisma Client cục bộ trong `server/src/generated/prisma/`. Mỗi khi kéo code mới có thay đổi `server/prisma/schema.prisma`, chỉ cần chạy lại:
-> ```bash
-> npm run db:generate
-> ```
+`postinstall` automatically runs `npm run db:generate` to generate Prisma Client into `server/src/generated/prisma/` (gitignored). Re-run `npm run db:generate` whenever `server/prisma/schema.prisma` changes.
 
-### 2. Khởi Chạy Database Với Docker
-Hệ thống cơ sở dữ liệu sử dụng **PostgreSQL 18** chạy qua Docker và quản lý cấu trúc bảng bằng **Prisma ORM**. Để khởi chạy database với đầy đủ dữ liệu mẫu sẵn có, bạn chỉ cần thực hiện 4 bước sau:
+### 2. Start PostgreSQL & Seed Demo Data
 
-#### Bước 2.1: Chuẩn Bị Docker (Nếu Máy Chưa Có)
-- Tải và cài đặt **Docker Desktop**: [https://www.docker.com/products/docker-desktop/](https://www.docker.com/products/docker-desktop/)
-
-
-#### Bước 2.2: Thiết Lập Biến Môi Trường (Environment Files)
-Tại thư mục gốc dự án, copy 2 file cấu hình mẫu, sau đó điền các thông tin bắt đầu với your_*:
+1. Ensure **Docker Desktop** is running.
+2. Create local environment files from the templates:
 ```bash
-# Tạo file môi trường hạ tầng ở Root
-cp .env.example .env
-
-# Tạo file môi trường cho Backend server
-cp server/.env.server.example server/.env.server
+   cp .env.example .env
+   cp server/.env.server.example server/.env.server
+```
+3. Start the PostgreSQL 18 container and apply schema + seed:
+```bash
+   docker compose up -d
+   cd server
+   npx prisma migrate dev
+   npm run db:seed
+```
+4. *(Optional)* Inspect data in Prisma Studio (`http://localhost:51212`):
+```bash
+   cd server && npx prisma studio
+```
+Or reset the database cleanly from scratch:
+```bash
+   docker compose down -v && docker compose up -d
+   cd server && npx prisma migrate dev && npm run db:seed
 ```
 
-#### Bước 2.3: Khởi Động Container PostgreSQL
-Chạy lệnh khởi động database container ở chế độ chạy nền (detached):
-```bash
-docker compose up -d
-```
-Kiểm tra container đã chạy ổn định:
-```bash
-docker compose ps
-# Hiện trạng thái up hoặc healthy trên port 5432 -> ok
-```
-
-#### Bước 2.4: Khởi Tạo Bảng & Nạp Dữ Liệu Mẫu (Chạy 1 lần khi mới clone)
-Di chuyển vào thư mục `server/` để chạy migration và nạp mock data:
-```bash
-cd server
-
-# Bước A: Đồng bộ toàn bộ 22 bảng vào PostgreSQL
-npx prisma migrate dev
-
-# Bước B: Nạp sẵn toàn bộ dữ liệu mẫu vào DB
-npm run db:seed
-```
-
-#### Bước 2.5: Xem Thử & Kiểm Tra Dữ Liệu
-- **Cách 1: Giao diện Web trực quan Prisma Studio (Khuyên dùng)**:
-```bash
-# Tại root:
-cd server
-npx prisma studio
-```
-Mở trình duyệt tại **`http://localhost:51212`** để xem, tìm kiếm và chỉnh sửa dữ liệu.
-
-- **Cách 2: Dùng CLI trong Git Bash**:
-```bash
-winpty docker exec -it pg-18-alpine psql -U postgres -d emobility -c "\dt"
-```
-
-> 💡 *Chi tiết kỹ thuật về toàn bộ kiến trúc di chuyển dữ liệu, xem thêm tại [DB-migration-README.md](./DB-migration-README.md)*.
-
----
-
-### ⚠️ Một Số Lỗi Thường Gặp Khi Khởi Chạy Database:
-- **Lỗi `cannot connect to the Docker daemon`**: Docker Desktop trên máy bạn chưa được bật. Hãy mở ứng dụng Docker Desktop lên và chờ nó khởi động xong.
-- **Lỗi `port 5432 is already in use`**: Máy bạn đã cài sẵn một dịch vụ PostgreSQL từ trước chạy ở cổng 5432.
-- **Muốn xóa sạch làm lại database từ đầu (Reset)**:
-```bash
-# Dừng và xóa toàn bộ volume container cũ
-docker compose down -v
-
-# Khởi động lại DB mới và nạp lại dữ liệu
-docker compose up -d
-cd server && npx prisma migrate dev && npm run db:seed
-```
-
----
-
-### 3. Chạy Ứng Dụng (Run)
+### 3. Run Development Servers
 
 ```bash
 npm run dev
 ```
 
-This starts the client and server together. The client runs on `http://localhost:5173` and the server listens on `http://localhost:4000`.
+- Client: `http://localhost:5173`
+- Server API: `http://localhost:4000`
+- Swagger UI: `http://localhost:4000/api/docs` (OpenAPI JSON: `/api/docs.json`)
 
-### 4. Rebuild shared (khi có thay đổi ở shared package)
+### 4. Typecheck, Build & E2E Verification
+
 ```bash
-npx tsc --project shared/tsconfig.json
+npm run typecheck:client
+npm run typecheck:shared
+npm run build
+```
+
+Run PostgreSQL integration / E2E suites from `server/`:
+
+```bash
+npx tsx src/tests/test-plan1-student-full-flow.ts
+npx tsx src/tests/test-wave2a-core-mobility.ts
+npx tsx src/tests/test-ui08-09-http-swagger.ts
+npx tsx src/tests/test-ui09-charging-flow.ts
+npx tsx src/tests/test-ui08-parking-service.ts
+npx tsx src/tests/test-auth-users-postgres.ts
+npx tsx src/tests/test-muc9-query-hardening.ts
 ```
 
 ---
 
-## Project layout
+## Project Layout
 
-- `client/src/app` — router, routes, permissions, providers
-- `client/src/pages` — role-based page entry points
-- `client/src/features` — domain business logic and API hooks
-- `client/src/services` — reusable HTTP and Socket.IO clients
-- `server/src/modules` — domain module boundaries
-- `server/src/state` — in-memory fallback state (dành cho chế độ DATABASE_TYPE=mock)
-- `server/prisma` — database schema (`schema.prisma`) và standalone seeder (`seed.ts`)
-- `shared/src` — shared constants and event definitions
+- `client/src/app` — router, permissions, and app providers
+- `client/src/pages` & `client/src/features` — UI-01..UI-18 screens, API hooks, and modals
+- `client/src/services` — HTTP (`apiClient`) and Socket.IO clients
+- `server/src/composition-root.ts` — Pure DI wiring for PostgreSQL repositories, services, workers, and routers
+- `server/src/modules` — Domain modules (`auth`, `users`, `hubs`, `vehicles`, `bookings/trips`, `parking`, `charging`, `incidents`, etc.)
+- `server/src/core` — Prisma client, shared Prisma-to-model mappers, auth middleware, errors, Swagger config
+- `server/prisma` — `schema.prisma`, SQL migrations, `seed.ts`, and `test-scenario.md`
+- `shared/src` — Shared enums, error codes, and route/event definitions
 
-## Important files to review next
+## Key Entry Points
 
-1. `server/src/app.js` — HTTP server and Socket.IO bootstrap
-2. `server/prisma/schema.prisma` — PostgreSQL database schema definition
-3. `server/prisma/seed.ts` — Clean standalone mock data seeder
-4. `server/src/state/initializeState.js` — seeded in-memory state
-5. `shared/src/events/socketEvents.js` — realtime domain event names
-6. `client/src/app/router.jsx` — client route setup and permissions
-7. `docs/api-contract.md` — request/response contract reference
-8. `DB-migration-README.md` — chi tiết kỹ thuật quá trình di chuyển cơ sở dữ liệu
+1. `server/src/app.js` — Express router mount (`/api/v1`), Swagger UI, and Socket.IO bootstrap
+2. `server/src/composition-root.ts` — Dependency injection wiring for PostgreSQL modules
+3. `server/prisma/schema.prisma` & `server/prisma/seed.ts` — Database schema and seeded test fixtures
+4. `server/prisma/test-scenario.md` — Seeded IDs and step-by-step Swagger test scenarios
+5. `client/src/app/router.jsx` — Frontend routes and RBAC guards
+6. `docs/architecture.md` & `docs/api-structure.md` — System design & API structure notes
