@@ -49,6 +49,7 @@ export default function UI10ReportIncidentPage() {
   const [photoError, setPhotoError] = useState(null);
   const [submitted, setSubmitted] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [submitError, setSubmitError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async () => {
@@ -102,6 +103,7 @@ export default function UI10ReportIncidentPage() {
   const set = (patch) => {
     setFields((f) => ({ ...f, ...patch }));
     setFailed(false);
+    setSubmitError(null);
   };
 
   const chooseEquipment = (value) => {
@@ -126,6 +128,7 @@ export default function UI10ReportIncidentPage() {
     if (Object.keys(validateReport(report)).length) return;
     setSubmitting(true);
     setFailed(false);
+    setSubmitError(null);
     try {
       const saved = await submitReport(report, photos);
       navigate('/student/result', {
@@ -140,8 +143,10 @@ export default function UI10ReportIncidentPage() {
         },
       });
     } catch (error) {
-      if (error.name === 'ConnectionError') {
+      if (!error?.status) {
         setFailed(true);
+      } else if (error.status >= 400 && error.status < 500) {
+        setSubmitError(error.message || 'Unable to submit report for this equipment.');
       } else {
         navigate('/student/result', {
           state: {
@@ -161,16 +166,19 @@ export default function UI10ReportIncidentPage() {
 
   const subtitle = failed
     ? 'Submission failed — your draft and photos are still here.'
-    : hasErrors
-      ? 'Fix the highlighted fields before submitting.'
-      : 'Help the operations team locate and fix the problem.';
+    : submitError
+      ? submitError
+      : hasErrors
+        ? 'Fix the highlighted fields before submitting.'
+        : 'Help the operations team locate and fix the problem.';
 
   return (
     <>
       <StudentTopBar title="Report incident" onBack={() => navigate(-1)} />
       <PageBody>
-        <PageHeading title="Report equipment issue" subtitle={subtitle} subtitleTone={failed || hasErrors ? 'danger' : 'muted'} />
+        <PageHeading title="Report equipment issue" subtitle={subtitle} subtitleTone={failed || submitError || hasErrors ? 'danger' : 'muted'} />
         {failed && <Toast>Connection error. Try again when you’re online.</Toast>}
+        {submitError && <Toast>{submitError}</Toast>}
         {status === 'error' && (
           <>
             <Toast>Couldn’t load hubs and equipment</Toast>

@@ -1,42 +1,27 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ReservationErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import StudentTopBar from '../../components/student/StudentTopBar.jsx';
 import VehicleSummary from '../../components/student/VehicleSummary.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Icon from '../../components/ui/Icon.jsx';
 import TextField from '../../components/ui/TextField.jsx';
 import Toast from '../../components/ui/Toast.jsx';
-import { fetchHubs, fetchVehicles, vehicleType } from '../../services/hubService.js';
-import { getActiveHold, getActiveTrip, startTrip } from '../../services/reservationService.js';
+import { vehicleType } from '../../services/hubService.js';
+import {
+  fetchActiveHold,
+  getActiveHold,
+  getDropoffHub,
+  pickupVehicle,
+} from '../../services/reservationService.js';
+import { getActiveTrip, refreshActiveTripSummary } from '../../services/tripService.js';
 
 const CODE_FORMAT = /^[A-Z]{2}-\d{3,}$/;
-const MIN_BATTERY = 20;
-
-async function verifyCode(code) {
-  const [vehicles, hubs] = await Promise.all([fetchVehicles(), fetchHubs()]);
-  const vehicle = vehicles.find((v) => v.code.toUpperCase() === code);
-  if (!vehicle) return { kind: 'notFound' };
-
-  const pickupHub = hubs.find((h) => h.id === vehicle.currentHubId) ?? { id: vehicle.currentHubId, name: 'Hub' };
-  const hold = getActiveHold();
-  const myHold = hold?.vehicle.id === vehicle.id ? hold : null;
-
-  if (myHold && myHold.expiresAt <= Date.now()) return { kind: 'expired', vehicle, pickupHub };
-  if (vehicle.status === 'RESERVED' && !myHold) return { kind: 'conflict', vehicle, pickupHub };
-  if (vehicle.status === 'IN_USE') return { kind: 'inUse', vehicle, pickupHub };
-  if (vehicle.status === 'MAINTENANCE') return { kind: 'incident', vehicle, pickupHub };
-  if (vehicle.currentBatterySoc < MIN_BATTERY) return { kind: 'lowBattery', vehicle, pickupHub };
-  if (!myHold && vehicle.status !== 'AVAILABLE') return { kind: 'incident', vehicle, pickupHub };
-
-  startTrip({ vehicle, pickupHub });
-  return { kind: myHold ? 'reservedPickup' : 'directPickup', vehicle, pickupHub };
-}
 
 const FAILURES = {
   conflict: {
     title: 'Vehicle is being held',
-    body: () => 'Another student has an active reservation for this vehicle.',
-    detail: () => 'Reserved by another student',
+    body: (msg) => msg || 'Another student has an active reservation for this vehicle.',
     tone: 'reserved',
     badge: 'Reserved',
     alert: 'Reserved by another student',
@@ -44,35 +29,65 @@ const FAILURES = {
   },
   inUse: {
     title: 'Vehicle already in use',
-    body: () => 'This vehicle is currently part of another active trip.',
-    detail: () => 'Currently in use',
+    body: (msg) => msg || 'This vehicle is currently part of another active trip.',
     primary: 'Enter another code',
   },
   lowBattery: {
     title: 'Battery too low',
-    body: (v) => `This vehicle has only ${v.currentBatterySoc}% battery and cannot be picked up.`,
-    detail: (v) => `${v.currentBatterySoc}% battery · charging required`,
-    alert: `Battery below ${MIN_BATTERY}%`,
+    body: (msg) => msg || 'This vehicle battery is too low and cannot be picked up.',
+    alert: 'Battery below safe pickup threshold',
     primary: 'Choose another vehicle',
-    toHub: true,
+    toSearch: true,
   },
   incident: {
     title: 'Vehicle unavailable',
-    body: () => 'A fault has been reported for this vehicle.',
-    detail: () => 'Equipment incident reported',
-    alert: 'Reported for repair',
+    body: (msg) => msg || 'This vehicle is currently under maintenance or unavailable.',
+    alert: 'Reported for maintenance',
     primary: 'Choose another vehicle',
-    toHub: true,
+    toSearch: true,
   },
   expired: {
     title: 'Reservation expired',
-    body: () => 'Your vehicle hold ended before the vehicle code was verified.',
-    detail: () => 'Reservation no longer valid',
+    body: (msg) => msg || 'Your vehicle hold ended before the vehicle code was verified.',
     alert: 'Reservation expired',
-    primary: 'View available vehicles',
-    toHub: true,
+    primary: 'Find another vehicle',
+    toSearch: true,
+  },
+  activeTripOrHold: {
+    title: 'Active trip or hold exists',
+    body: (msg) => msg || 'Complete your current active trip before picking up another vehicle.',
+    alert: 'One active ride per user',
+    primary: 'View active trip',
+    toTrip: true,
   },
 };
+
+function mapPickupError(error) {
+  const code = error?.code;
+  const msg = error?.message;
+  if (code === ReservationErrorCode.VEHICLE_NOT_FOUND || error?.status === 404) {
+    return { kind: 'notFound', message: msg };
+  }
+  if (code === ReservationErrorCode.VEHICLE_ALREADY_IN_USE) {
+    return { kind: 'inUse', message: msg };
+  }
+  if (code === ReservationErrorCode.VEHICLE_LOW_BATTERY) {
+    return { kind: 'lowBattery', message: msg };
+  }
+  if (code === ReservationErrorCode.VEHICLE_UNDER_MAINTENANCE) {
+    return { kind: 'incident', message: msg };
+  }
+  if (code === ReservationErrorCode.RESERVATION_EXPIRED) {
+    return { kind: 'expired', message: msg };
+  }
+  if (code === ReservationErrorCode.ACTIVE_RESERVATION_EXISTS) {
+    return { kind: 'activeTripOrHold', message: msg };
+  }
+  if (code === ReservationErrorCode.VEHICLE_NOT_AVAILABLE || error?.status === 409) {
+    return { kind: 'conflict', message: msg };
+  }
+  return { kind: 'error', message: msg };
+}
 
 function ErrorMark() {
   return (
@@ -88,13 +103,14 @@ function TripStatusBar({ trip }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  const seconds = Math.max(0, Math.floor((now - trip.startedAt) / 1000));
+  const startedMs = trip?.startedAtMs ?? Date.now();
+  const seconds = Math.max(0, Math.floor((now - startedMs) / 1000));
   const clock = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 
   return (
     <div className="flex shrink-0 items-center gap-2.5 bg-hub-ink px-4 py-3 text-sm leading-[1.4] font-medium text-hub-surface">
       <span className="size-2.5 shrink-0 rounded-full bg-hub-available" />
-      <span className="min-w-0 flex-1 truncate">Trip in progress · {trip.vehicle.code}</span>
+      <span className="min-w-0 flex-1 truncate">Trip in progress · {trip?.vehicle?.code}</span>
       <span className="tabular-nums">{clock}</span>
     </div>
   );
@@ -102,10 +118,22 @@ function TripStatusBar({ trip }) {
 
 export default function UI06PickupPage() {
   const navigate = useNavigate();
-  const [code, setCode] = useState(() => getActiveHold()?.vehicle.code ?? '');
+  const [activeHold, setActiveHold] = useState(() => getActiveHold());
+  const [code, setCode] = useState(() => getActiveHold()?.vehicle?.code ?? '');
   const [formatError, setFormatError] = useState(false);
   const [result, setResult] = useState(null);
   const [verifying, setVerifying] = useState(false);
+
+  useEffect(() => {
+    fetchActiveHold()
+      .then((hold) => {
+        setActiveHold(hold);
+        if (hold?.vehicle?.code) {
+          setCode((prev) => prev || hold.vehicle.code);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const verify = async () => {
     const normalized = code.trim().toUpperCase();
@@ -115,9 +143,21 @@ export default function UI06PickupPage() {
     }
     setVerifying(true);
     try {
-      setResult({ code: normalized, ...(await verifyCode(normalized)) });
-    } catch {
-      setResult({ code: normalized, kind: 'error' });
+      const pickupRes = await pickupVehicle({
+        vehicleCode: normalized,
+        reservationId: activeHold?.id ?? null,
+        destinationHubId: getDropoffHub()?.id ?? activeHold?.destinationHub?.id ?? null,
+      });
+      await refreshActiveTripSummary({ force: true });
+      setResult({
+        code: normalized,
+        kind: pickupRes.mode === 'DIRECT_WALK_UP' ? 'directPickup' : 'reservedPickup',
+        vehicle: pickupRes.vehicle,
+        pickupHub: pickupRes.pickupHub,
+        chargingInterrupted: pickupRes.chargingInterrupted,
+      });
+    } catch (error) {
+      setResult({ code: normalized, ...mapPickupError(error) });
     } finally {
       setVerifying(false);
     }
@@ -162,17 +202,18 @@ export default function UI06PickupPage() {
     );
   }
 
-  const { kind, vehicle, pickupHub } = result;
-  const label = vehicle ? `${vehicleType(vehicle).label} ${vehicle.code}` : '';
+  const { kind, vehicle, pickupHub, chargingInterrupted, message } = result;
+  const label = vehicle ? `${vehicleType(vehicle).label} ${vehicle.code}` : result.code;
   const isSuccess = kind === 'reservedPickup' || kind === 'directPickup';
   const failure = FAILURES[kind];
   const trip = isSuccess ? getActiveTrip() : null;
+  const batterySoc = vehicle?.currentBatterySoc ?? vehicle?.battery ?? 0;
 
   return (
     <>
       <StudentTopBar title="Pickup result" onBack={backToEntry} />
       <div className="flex min-h-0 flex-1 flex-col items-center gap-3 overflow-y-auto px-4 pt-5 pb-4 text-center">
-        {kind === 'error' && <Toast>Connection or server error</Toast>}
+        {kind === 'error' && <Toast>{message || 'Connection or server error'}</Toast>}
 
         {isSuccess ? (
           <>
@@ -185,33 +226,35 @@ export default function UI06PickupPage() {
             <p className="px-3.5 text-sm text-hub-ink-muted">
               {kind === 'reservedPickup'
                 ? `Your reservation was verified. ${label} is ready to ride.`
-                : 'The vehicle was available and your trip has started.'}
+                : `${label} was available and your walk-up trip has started.`}
             </p>
-            <VehicleSummary vehicle={vehicle} tone="available" badge="Available" />
-            <div className="flex w-full flex-col gap-2.5 rounded-[18px] border border-hub-border p-3.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-hub-ink-muted">Pickup hub</span>
-                <span className="leading-[1.3] font-medium text-hub-ink">{pickupHub.name}</span>
-              </div>
-            </div>
-            <div className="flex w-full items-center gap-3 rounded-[20px] border border-hub-reserved p-4 text-left">
-              <Icon name="charger" size={24} />
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <p className="font-display text-base leading-[1.3] font-medium text-hub-ink">Charge if needed</p>
-                <p className="text-xs text-hub-ink-muted">
-                  {vehicle.currentBatterySoc}% battery. For a longer trip, request charging at a hub before the battery runs low.
-                </p>
-              </div>
-            </div>
-            {kind === 'directPickup' && (
-              <div className="flex w-full items-center gap-3 rounded-[20px] border border-hub-primary-deep p-4 text-left">
-                <Icon name="activity" size={24} />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <p className="font-display text-base leading-[1.3] font-medium text-hub-ink">Notifications on</p>
-                  <p className="text-xs text-hub-ink-muted">We’ll notify you if battery drops below {MIN_BATTERY}%.</p>
+            {vehicle && <VehicleSummary vehicle={vehicle} tone="available" badge="In use" />}
+            {pickupHub && (
+              <div className="flex w-full flex-col gap-2.5 rounded-[18px] border border-hub-border p-3.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-hub-ink-muted">Pickup hub</span>
+                  <span className="leading-[1.3] font-medium text-hub-ink">{pickupHub.name}</span>
                 </div>
               </div>
             )}
+            {chargingInterrupted && (
+              <div className="flex w-full items-center gap-3 rounded-[20px] border border-hub-primary-deep p-4 text-left">
+                <Icon name="charger" size={24} />
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <p className="font-display text-base leading-[1.3] font-medium text-hub-ink">Charging stopped for pickup</p>
+                  <p className="text-xs text-hub-ink-muted">Fleet charging was automatically unplugged cleanly for your ride.</p>
+                </div>
+              </div>
+            )}
+            <div className="flex w-full items-center gap-3 rounded-[20px] border border-hub-reserved p-4 text-left">
+              <Icon name="charger" size={24} />
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <p className="font-display text-base leading-[1.3] font-medium text-hub-ink">Battery status</p>
+                <p className="text-xs text-hub-ink-muted">
+                  {batterySoc}% battery. Return the vehicle to a hub when finished or stop by a charger if needed.
+                </p>
+              </div>
+            </div>
             <div className="flex w-[300px] max-w-full flex-col gap-3">
               <Button onClick={() => navigate('/student/trip')}>View active trip</Button>
               <Button variant="secondary" className="!h-11" onClick={() => navigate('/student/search')}>
@@ -223,21 +266,21 @@ export default function UI06PickupPage() {
           <>
             <ErrorMark />
             <h2 className="font-display text-[22px] font-semibold text-hub-unavailable">{failure.title}</h2>
-            <p className="px-3.5 text-sm text-hub-ink-muted">{failure.body(vehicle)}</p>
-            <VehicleSummary
-              vehicle={vehicle}
-              tone={failure.tone ?? 'unavailable'}
-              badge={failure.badge ?? 'Unavailable'}
-              detail={failure.detail(vehicle)}
-            />
+            <p className="px-3.5 text-sm text-hub-ink-muted">{failure.body(message)}</p>
             {failure.alert && (
               <div className="flex w-full flex-col gap-1 rounded-[18px] bg-hub-unavailable-bg p-3.5 text-left">
                 <p className="text-[13px] font-medium text-hub-unavailable">{failure.alert}</p>
-                <p className="text-xs text-hub-ink-muted">Choose a different vehicle or enter another code.</p>
+                <p className="text-xs text-hub-ink-muted">Code entered: {result.code}</p>
               </div>
             )}
             <div className="flex w-[300px] max-w-full flex-col gap-3">
-              <Button onClick={() => (failure.toHub ? navigate(`/student/hub/${pickupHub.id}`) : backToEntry())}>
+              <Button
+                onClick={() => {
+                  if (failure.toTrip) navigate('/student/trip');
+                  else if (failure.toSearch) navigate('/student/search');
+                  else backToEntry();
+                }}
+              >
                 {failure.primary}
               </Button>
               <Button variant="secondary" className="!h-11" onClick={() => navigate('/student/search')}>
@@ -254,7 +297,7 @@ export default function UI06PickupPage() {
             <p className="px-3.5 text-sm text-hub-ink-muted">
               {kind === 'notFound'
                 ? 'Check the code on the vehicle label and enter it again.'
-                : 'The server could not validate this code. Your reservation is unchanged.'}
+                : message || 'The server could not validate this code. Your reservation is unchanged.'}
             </p>
             <div className="flex w-full items-start gap-3 rounded-[18px] bg-hub-map p-3.5 text-left">
               <Icon name="help" size={24} />
@@ -279,6 +322,7 @@ export default function UI06PickupPage() {
           </>
         )}
       </div>
+      {trip && <TripStatusBar trip={trip} />}
     </>
   );
 }
