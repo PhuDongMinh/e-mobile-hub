@@ -4,6 +4,12 @@ export enum HubStatus {
   MAINTENANCE = 'MAINTENANCE'
 }
 
+export enum HubServiceMode {
+  VEHICLE = 'vehicle',
+  PARK = 'park',
+  CHARGE = 'charge'
+}
+
 export enum VehicleCategory {
   E_BIKE = 'E_BIKE',                 // Electric bike
   E_MOPED = 'E_MOPED',               // UPDATE
@@ -68,6 +74,11 @@ export enum ReservationType {
   PRIVATE_CHARGING = 'PRIVATE_CHARGING'  // Booking a charging session for private vehicle
 }
 
+export enum ParkingReservationOrigin {
+  DIRECT_PARKING = 'DIRECT_PARKING',     // Booked from Parking screen (optionally bundled with Charging)
+  CHARGING_BUNDLE = 'CHARGING_BUNDLE'    // Booked directly from Charging screen (hidden companion Parking)
+}
+
 export enum ReservationStatus {
   PENDING = 'PENDING',               // Newly created, waiting for resource confirmation
   CONFIRMED = 'CONFIRMED',           // Successfully reserved
@@ -84,16 +95,13 @@ export enum TripStatus {
 }
 
 export enum ParkingSessionStatus {
-  BOOKED = 'BOOKED',                 // UPDATE
-  HELD = 'HELD',                     // UPDATE
-  PARKED = 'PARKED',                 // UPDATE
-  REJECT = 'REJECT'                  // UPDATE
+  PARKED = 'PARKED',                 // Vehicle physically checked into parking space
+  COMPLETED = 'COMPLETED'            // Vehicle checked out (normal or early exit)
 }
 
 export enum ChargingSessionStatus {
-  CONFIRM = 'CONFIRM',               // UPDATE
-  CHARGING = 'CHARGING',             // UPDATE
-  REJECT = 'REJECT'                  // UPDATE
+  CHARGING = 'CHARGING',             // Actively charging after plug-in
+  COMPLETED = 'COMPLETED'            // Charging stopped / target reached
 }
 
 export enum DispatchOrderStatus {
@@ -106,7 +114,6 @@ export enum DispatchOrderStatus {
 export enum IncidentTargetType {
   VEHICLE = 'VEHICLE',               // Vehicle issue (flat tire, battery fault)
   CHARGING_POINT = 'CHARGING_POINT', // Entire charging point issue (power loss, mainboard)
-  CONNECTOR = 'CONNECTOR',           // A single connector/port of a charging point
   PARKING_SPACE = 'PARKING_SPACE',   // Dock lock or sensor issue
   HUB_FACILITY = 'HUB_FACILITY'      // General hub infrastructure issue (power outage, flood)
 }
@@ -120,13 +127,11 @@ export enum IncidentSeverity {
 
 export enum IncidentStatus {
   REPORTED = 'REPORTED',             // Reported by user/operator
-  INVESTIGATING = 'INVESTIGATING',   // Classified by the System Operator, waiting for dispatch
   ASSIGNED = 'ASSIGNED',             // Assigned to a technician
   IN_PROGRESS = 'IN_PROGRESS',       // Technician is working on it
   RESOLVED = 'RESOLVED',             // Fixed, awaiting operator verification
   CLOSED = 'CLOSED',                 // Ticket closed by operator
-  REJECTED = 'REJECTED',             // False report or spam
-  DISMISSED = 'DISMISSED'            // Closed without repair
+  REJECTED = 'REJECTED'              // False report or spam
 }
 
 export enum SimulationScenarioStatus {

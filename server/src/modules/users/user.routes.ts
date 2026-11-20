@@ -1,9 +1,10 @@
 import { Router } from 'express';
-import { userController } from './user.controller.js';
+import { UserController } from './user.controller.js';
 import { verifyToken, requireRole } from '../../core/auth/auth.middleware.js';
 import { Role } from '@e-mobile-hub/shared/domain/enum';
 
-export const userRoutes = Router();
+export function createUserRoutes(userController: UserController): Router {
+  const userRoutes = Router();
 
 /**
  * @openapi
@@ -222,6 +223,7 @@ userRoutes.get('/', verifyToken, requireRole([Role.SYSTEM_OPERATOR]), userContro
  *                   code: USER_NOT_FOUND
  *                   message: "User not found"
  */
-userRoutes.get('/:id', verifyToken, userController.getUserById);
+  userRoutes.get('/:id', verifyToken, userController.getUserById);
 
-export default userRoutes;
+  return userRoutes;
+}

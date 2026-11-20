@@ -32,18 +32,6 @@ export function save(key, value) {
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-// Updates one record in a stored list and returns the updated record.
-export function updateItem(key, idField, id, patch) {
-  let updated = null;
-  const next = load(key, []).map((item) => {
-    if (item[idField] !== id) return item;
-    updated = { ...item, ...(typeof patch === 'function' ? patch(item) : patch) };
-    return updated;
-  });
-  save(key, next);
-  return updated;
-}
-
 export function clearStudentData() {
   try {
     const prefix = scopedKey('');
@@ -60,19 +48,6 @@ export function newCode(prefix, length = 3) {
   let code = '';
   for (let i = 0; i < length; i += 1) code += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
   return `${prefix}-${code}`;
-}
-
-export class ConnectionError extends Error {
-  constructor() {
-    super('Connection error');
-    this.name = 'ConnectionError';
-  }
-}
-
-// Writes go through this so offline behaves like a failed request (26 Draft Preserved, 21 Technical Error).
-export async function simulateRequest(delay = 250) {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ConnectionError();
-  await new Promise((resolve) => setTimeout(resolve, delay));
 }
 
 // ---------------------------------------------------------------------------

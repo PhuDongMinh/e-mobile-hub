@@ -1,21 +1,47 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Button from '../ui/Button.jsx';
 import Icon from '../ui/Icon.jsx';
-import { HOUR, MINUTE, dayLabel, dayOffset, fmtDuration, fmtTime, startOfDay } from '../../utils/time.js';
+import { validateParkingWindowClient } from '../../services/parkingService.js';
+import {
+  APP_TIME_ZONE,
+  APP_TZ_OFFSET,
+  DAY,
+  HOUR,
+  MINUTE,
+  dayLabel,
+  dayOffset,
+  fmtDuration,
+  fmtTime,
+  getVnClock,
+  getVnDateParts,
+  setVnClock,
+  startOfDay,
+} from '../../utils/time.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = Array.from({ length: 60 }, (_, i) => i);
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 
+function vnMonthStart(value) {
+  const parts = getVnDateParts(value);
+  return new Date(`${parts.year}-${parts.month}-01T00:00:00.000${APP_TZ_OFFSET}`);
+}
+
+function addVnMonths(monthStart, delta) {
+  const parts = getVnDateParts(monthStart);
+  const utc = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1 + delta, 1));
+  return new Date(`${utc.getUTCFullYear()}-${pad(utc.getUTCMonth() + 1)}-01T00:00:00.000${APP_TZ_OFFSET}`);
+}
+
 function Wheel({ label, values, value, onChange }) {
   const ref = useRef(null);
-  // Keep the selected value in the middle of the wheel.
   useEffect(() => {
     const box = ref.current;
     const el = box?.querySelector('[aria-selected="true"]');
     if (box && el) box.scrollTop = el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2;
   }, [value]);
+
   return (
     <div ref={ref} role="listbox" aria-label={label} className="hub-scroll relative h-40 w-11 snap-y overflow-y-auto">
       {values.map((v) => (
@@ -37,18 +63,44 @@ function Wheel({ label, values, value, onChange }) {
 }
 
 function Calendar({ month, selected, isEnabled, onSelect, onMonth, now }) {
-  const first = new Date(month.getFullYear(), month.getMonth(), 1);
-  const lead = (first.getDay() + 6) % 7; // Monday-first
-  const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => new Date(month.getFullYear(), month.getMonth(), i + 1))];
+  const parts = getVnDateParts(month);
+  const year = Number(parts.year);
+  const monthIdx = Number(parts.month) - 1;
+  const lead = (new Date(Date.UTC(year, monthIdx, 1)).getUTCDay() + 6) % 7; // Monday-first
+  const days = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+
+  const cells = [
+    ...Array(lead).fill(null),
+    ...Array.from(
+      { length: days },
+      (_, i) => new Date(`${parts.year}-${parts.month}-${pad(i + 1)}T00:00:00.000${APP_TZ_OFFSET}`)
+    ),
+  ];
+
+  const monthHeading = month.toLocaleDateString('en-GB', {
+    timeZone: APP_TIME_ZONE,
+    month: 'long',
+    year: 'numeric',
+  });
+
   return (
     <div className="flex w-[189px] flex-col gap-1.5">
       <div className="flex items-center justify-between">
-        <button type="button" aria-label="Previous month" className="cursor-pointer px-1 text-base text-hub-ink-muted" onClick={() => onMonth(-1)}>
+        <button
+          type="button"
+          aria-label="Previous month"
+          className="cursor-pointer px-1 text-base text-hub-ink-muted"
+          onClick={() => onMonth(-1)}
+        >
           ‹
         </button>
-        <span className="text-[13px] font-medium text-hub-ink">{month.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</span>
-        <button type="button" aria-label="Next month" className="cursor-pointer px-1 text-base text-hub-ink-muted" onClick={() => onMonth(1)}>
+        <span className="text-[13px] font-medium text-hub-ink">{monthHeading}</span>
+        <button
+          type="button"
+          aria-label="Next month"
+          className="cursor-pointer px-1 text-base text-hub-ink-muted"
+          onClick={() => onMonth(1)}
+        >
           ›
         </button>
       </div>
@@ -63,13 +115,21 @@ function Calendar({ month, selected, isEnabled, onSelect, onMonth, now }) {
           const enabled = isEnabled(d);
           const isSelected = dayOffset(d, selected) === 0;
           const isToday = dayOffset(d, now) === 0;
+          const dayNum = Number(getVnDateParts(d).day);
+          const ariaLabel = d.toLocaleDateString('en-GB', {
+            timeZone: APP_TIME_ZONE,
+            weekday: 'short',
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          });
           return (
             <button
-              key={d.getDate()}
+              key={dayNum}
               type="button"
               disabled={!enabled}
               aria-pressed={isSelected}
-              aria-label={d.toDateString()}
+              aria-label={ariaLabel}
               onClick={() => onSelect(d)}
               className={`mx-auto flex size-[27px] items-center justify-center rounded-lg ${
                 isSelected
@@ -79,7 +139,7 @@ function Calendar({ month, selected, isEnabled, onSelect, onMonth, now }) {
                     : 'text-hub-ink-subtle/70'
               }`}
             >
-              {d.getDate()}
+              {dayNum}
             </button>
           );
         })}
@@ -88,56 +148,115 @@ function Calendar({ month, selected, isEnabled, onSelect, onMonth, now }) {
   );
 }
 
-// Popup — Schedule parking (Start · End · Slot Full · Tomorrow · Tomorrow End).
-// `check(start, end)` returns { ok, message } (parkingService.checkWindow) and drives the availability line.
-export default function SchedulePopup({ open, hubName, initial, maxWindow = 4 * HOUR, check, onCancel, onConfirm }) {
+// Popup — Schedule (Asia/Ho_Chi_Minh calendar/clock + immediate client validation + debounced 300ms async BE availability).
+// Either `checkAsync(start, end, { signal })` -> Promise<{ ok, message }> or sync `check(start, end)` may be passed.
+export default function SchedulePopup({
+  open,
+  title = 'Schedule parking',
+  hubName,
+  initial,
+  maxWindow = 4 * HOUR,
+  check,
+  checkAsync,
+  onCancel,
+  onConfirm,
+}) {
   const now = useMemo(() => Date.now(), [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const [mode, setMode] = useState('start');
   const [start, setStart] = useState(initial.start);
   const [end, setEnd] = useState(initial.end);
-  const [month, setMonth] = useState(() => startOfDay(initial.start));
+  const [month, setMonth] = useState(() => vnMonthStart(initial.start));
+  const [asyncState, setAsyncState] = useState({ status: 'idle', ok: true, message: '' });
 
   useEffect(() => {
     if (!open) return;
     setStart(initial.start);
     setEnd(initial.end);
     setMode('start');
-    setMonth(startOfDay(initial.start));
+    setMonth(vnMonthStart(initial.start));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const clientValidation = useMemo(
+    () => validateParkingWindowClient(start, end, { maxWindow, now: Date.now() }),
+    [start, end, maxWindow]
+  );
+
+  useEffect(() => {
+    if (!open) return undefined;
+    if (!clientValidation.ok) {
+      setAsyncState({ status: 'done', ok: false, message: clientValidation.message });
+      return undefined;
+    }
+
+    if (!checkAsync) {
+      const syncResult = check ? check(start, end) : { ok: true, message: 'Window is valid.' };
+      setAsyncState({ status: 'done', ok: Boolean(syncResult.ok), message: syncResult.message });
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setAsyncState({ status: 'checking', ok: false, message: 'Checking availability…' });
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await checkAsync(start, end, { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setAsyncState({
+            status: 'done',
+            ok: Boolean(res?.ok),
+            message: res?.message || (res?.ok ? 'Available for this window.' : 'Unavailable for this window.'),
+          });
+        }
+      } catch (err) {
+        if (controller.signal.aborted || err?.name === 'AbortError') return;
+        setAsyncState({
+          status: 'error',
+          ok: false,
+          message: err?.message || 'Could not verify availability. Check your connection.',
+        });
+      }
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, start, end, clientValidation, checkAsync, check]);
 
   if (!open) return null;
 
-  const s = new Date(start);
-  const e = new Date(end);
   const duration = end - start;
-  const result = check(start, end);
+  const startClock = getVnClock(start);
+  const endClock = getVnClock(end);
+  const activeClock = mode === 'start' ? startClock : endClock;
 
-  // Moving the start keeps the length of the window.
-  const moveStart = (next) => {
+  const moveStart = (nextStartDate) => {
     const length = Math.max(30 * MINUTE, duration);
-    setStart(next.getTime());
-    setEnd(next.getTime() + length);
+    const nextMs = nextStartDate.getTime();
+    setStart(nextMs);
+    setEnd(nextMs + length);
   };
-  const setDay = (d) => {
-    const next = new Date(d);
-    next.setHours(s.getHours(), s.getMinutes(), 0, 0);
+
+  const setDay = (vnDayDate) => {
+    const next = setVnClock(vnDayDate, startClock.hour, startClock.minute);
     moveStart(next);
   };
+
   const setTime = (h, m) => {
     if (mode === 'start') {
-      const next = new Date(start);
-      next.setHours(h, m, 0, 0);
-      moveStart(next);
-    } else {
-      const next = new Date(start);
-      next.setHours(h, m, 0, 0);
-      if (next <= s) next.setDate(next.getDate() + 1); // an end before the start means the next day
-      setEnd(next.getTime());
+      moveStart(setVnClock(start, h, m));
+      return;
     }
+    let next = setVnClock(start, h, m);
+    if (next.getTime() <= start) {
+      next = new Date(next.getTime() + DAY);
+    }
+    setEnd(next.getTime());
   };
 
-  const active = mode === 'start' ? s : e;
-  const hint = mode === 'start' ? '24-hour clock' : `Max ${fmtTime(start + maxWindow)} (${maxWindow / HOUR} h)`;
+  const hint = mode === 'start' ? '24-hour clock (UTC+7)' : `Max ${fmtTime(start + maxWindow)} (${maxWindow / HOUR} h)`;
+  const isChecking = asyncState.status === 'checking';
+  const canConfirm = clientValidation.ok && !isChecking && asyncState.ok;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center px-4" role="dialog" aria-modal="true" aria-labelledby="schedule-title">
@@ -145,7 +264,7 @@ export default function SchedulePopup({ open, hubName, initial, maxWindow = 4 * 
       <div className="relative flex w-full max-w-[343px] flex-col gap-3 rounded-3xl bg-hub-surface p-4">
         <div className="flex flex-col gap-0.5">
           <h2 id="schedule-title" className="font-display text-base font-semibold text-hub-ink">
-            Schedule parking
+            {title}
           </h2>
           <p className="text-xs text-hub-ink-muted">{hubName} · book up to 1 day ahead</p>
         </div>
@@ -173,11 +292,11 @@ export default function SchedulePopup({ open, hubName, initial, maxWindow = 4 * 
         <div className="flex justify-between gap-2">
           <Calendar
             month={month}
-            selected={s}
+            selected={startOfDay(start)}
             now={now}
             isEnabled={(d) => mode === 'start' && dayOffset(d, now) >= 0 && dayOffset(d, now) <= 1}
             onSelect={setDay}
-            onMonth={(delta) => setMonth(new Date(month.getFullYear(), month.getMonth() + delta, 1))}
+            onMonth={(delta) => setMonth(addVnMonths(month, delta))}
           />
           <div className="flex flex-col items-center gap-1">
             <div className="flex gap-1 text-xs text-hub-ink-muted">
@@ -186,9 +305,9 @@ export default function SchedulePopup({ open, hubName, initial, maxWindow = 4 * 
               <span className="w-11 text-center">Min</span>
             </div>
             <div className="flex items-center gap-1">
-              <Wheel label="Hour" values={HOURS} value={active.getHours()} onChange={(h) => setTime(h, active.getMinutes())} />
+              <Wheel label="Hour" values={HOURS} value={activeClock.hour} onChange={(h) => setTime(h, activeClock.minute)} />
               <span className="w-2 text-center font-display text-lg text-hub-ink">:</span>
-              <Wheel label="Minute" values={MINUTES} value={active.getMinutes()} onChange={(m) => setTime(active.getHours(), m)} />
+              <Wheel label="Minute" values={MINUTES} value={activeClock.minute} onChange={(m) => setTime(activeClock.hour, m)} />
             </div>
             <span className="text-xs text-hub-ink-muted">{hint}</span>
           </div>
@@ -200,16 +319,26 @@ export default function SchedulePopup({ open, hubName, initial, maxWindow = 4 * 
             {dayLabel(start, now)} · {fmtTime(start)} → {fmtTime(end)} · {fmtDuration(duration / MINUTE)}
           </span>
         </div>
-        <p className={`flex items-start gap-1.5 text-xs ${result.ok ? 'text-hub-ink-muted' : 'text-hub-unavailable'}`} role="status">
-          <span className={`mt-1 size-1.5 shrink-0 rounded-full ${result.ok ? 'bg-hub-available' : 'bg-hub-unavailable'}`} />
-          {result.message}
+
+        <p
+          className={`flex items-start gap-1.5 text-xs ${
+            isChecking ? 'text-hub-ink-muted' : asyncState.ok ? 'text-hub-ink-muted' : 'text-hub-unavailable'
+          }`}
+          role="status"
+        >
+          <span
+            className={`mt-1 size-1.5 shrink-0 rounded-full ${
+              isChecking ? 'bg-hub-reserved' : asyncState.ok ? 'bg-hub-available' : 'bg-hub-unavailable'
+            }`}
+          />
+          {asyncState.message}
         </p>
 
         <div className="grid grid-cols-2 gap-2">
           <Button variant="secondary" className="!h-9" onClick={onCancel}>
             Cancel
           </Button>
-          <Button className="!h-9" disabled={!result.ok} onClick={() => onConfirm(start, end)}>
+          <Button className="!h-9" disabled={!canConfirm} onClick={() => onConfirm(start, end)}>
             Confirm
           </Button>
         </div>

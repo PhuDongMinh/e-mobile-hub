@@ -1,7 +1,7 @@
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
-import apiClient from './apiClient.js';
+import apiClient, { SESSION_STORAGE_KEY } from './apiClient.js';
 
-const SESSION_KEY = 'emh.session';
+export const AUTH_SESSION_EVENT = 'emh:auth-session';
 
 export const HOME_BY_ROLE = {
   STUDENT: '/student/search',
@@ -10,12 +10,28 @@ export const HOME_BY_ROLE = {
   MAINTENANCE_STAFF: '/maintenance/tasks',
 };
 
+function persistSession(session) {
+  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AUTH_SESSION_EVENT, { detail: { session } }));
+  }
+}
+
 export async function login(email, password) {
   const { data } = await apiClient(API_V1_ROUTES.AUTH.LOGIN, {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
-  localStorage.setItem(SESSION_KEY, JSON.stringify(data));
+  persistSession(data);
+  return data;
+}
+
+export async function demoLogin(role = 'STUDENT') {
+  const { data } = await apiClient(API_V1_ROUTES.AUTH.DEMO_LOGIN, {
+    method: 'POST',
+    body: JSON.stringify({ role }),
+  });
+  persistSession(data);
   return data;
 }
 
@@ -27,6 +43,15 @@ export async function register(payload) {
   return data;
 }
 
+export async function refreshSession() {
+  const current = getSession();
+  if (!current?.token) return null;
+  const { data: user } = await apiClient(API_V1_ROUTES.AUTH.ME);
+  const next = { ...current, user };
+  persistSession(next);
+  return next;
+}
+
 // Password recovery is out of MVP scope on the server, so this only simulates the request.
 export async function requestPasswordReset(email) {
   return { email, expiresInMinutes: 15 };
@@ -34,7 +59,7 @@ export async function requestPasswordReset(email) {
 
 export function getSession() {
   try {
-    return JSON.parse(localStorage.getItem(SESSION_KEY));
+    return JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY));
   } catch {
     return null;
   }
@@ -42,7 +67,10 @@ export function getSession() {
 
 export function logout() {
   try {
-    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(AUTH_SESSION_EVENT, { detail: { session: null } }));
+    }
   } catch {
     // ignore
   }

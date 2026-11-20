@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import chevronDown from '../../assets/figma/chevron-down.svg';
+import { HubServiceMode } from '@e-mobile-hub/shared/domain/enum';
 import SearchBar from '../../components/SearchBar';
 import HubCard from '../../components/student/HubCard.jsx';
 import HubMap from '../../components/student/HubMap.jsx';
+import SchedulePopup from '../../components/student/SchedulePopup.jsx';
 import StudentTopBar from '../../components/student/StudentTopBar.jsx';
 import Button from '../../components/ui/Button.jsx';
 import FilterChip from '../../components/ui/FilterChip.jsx';
@@ -13,9 +14,9 @@ import {
   countLabel,
   distanceMeters,
   formatDistance,
-  formatUpdated,
   isHubOpen,
-  searchHubs,
+  searchParkingChargingHubs,
+  searchVehicleHubs,
 } from '../../services/hubService.js';
 import {
   getDestination,
@@ -25,101 +26,49 @@ import {
   saveDropoffHub,
   saveStartPoint,
 } from '../../services/reservationService.js';
+import { HOUR, MINUTE, ceilTo, fmtWindow } from '../../utils/time.js';
 
 const MODES = {
-  ride: { chip: 'Ride', title: 'Hubs near', cta: 'Reserve', detailTab: 'vehicles' },
-  park: { chip: 'Park', title: 'Free spaces near', cta: 'Book space', detailTab: 'parking' },
-  charge: { chip: 'Charge', title: 'Chargers near', cta: 'Request charging', detailTab: 'charging' },
+  [HubServiceMode.VEHICLE]: { chip: 'Vehicle', title: 'Hubs near', cta: 'Reserve' },
+  [HubServiceMode.PARK]: { chip: 'Park', title: 'Free spaces near', cta: 'Book' },
+  [HubServiceMode.CHARGE]: { chip: 'Charge', title: 'Chargers near', cta: 'Request' },
 };
 
-const HOUR = 60 * 60 * 1000;
-const DURATIONS = [1, 2, 3, 4];
+const ROUTE_TABS = {
+  pickup: { label: 'Hubs near start point', missing: 'Choose a start point to see hubs near it.' },
+  dropoff: { label: 'Hubs near destination', missing: 'Search a destination to see drop-off hubs near it.' },
+};
 
-function defaultParkWindow(now = new Date()) {
-  const start = new Date(now);
-  start.setMinutes(Math.ceil(start.getMinutes() / 30) * 30, 0, 0);
-  return { start, end: new Date(start.getTime() + 2 * HOUR) };
-}
-
-function startOptions(now = new Date()) {
-  const first = defaultParkWindow(now).start;
-  const last = new Date(now);
-  last.setHours(23, 0, 0, 0);
-  const options = [];
-  for (let t = first.getTime(); t <= last.getTime(); t += HOUR / 2) options.push(new Date(t));
-  return options.length ? options : [first];
-}
-
-const fmtTime = (d) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-
-function timeWindowLabel({ start, end }) {
-  return `Today · ${fmtTime(start)}–${fmtTime(end)}`;
+function defaultScheduleWindow(now = Date.now()) {
+  const start = ceilTo(now + 10 * MINUTE, 15).getTime();
+  return { start, end: start + 2 * HOUR };
 }
 
 function resourcesFor(mode, hub) {
-  if (mode === 'ride') {
-    const v = hub.resources?.vehicles ?? {};
+  if (mode === HubServiceMode.VEHICLE) {
+    const v = hub.vehicles ?? {};
     return [
-      { icon: 'bike', label: countLabel(v['e-bike'] ?? 0, 'e-bike') },
-      { icon: 'bike', label: countLabel(v['e-motorcycle'] ?? v['e-motocycle'] ?? 0, 'e-motorcycle') },
-      { icon: 'bike', label: countLabel(v['e-moped'] ?? 0, 'e-moped') },
+      { icon: 'bike', label: countLabel(v.eBike ?? 0, 'e-bike') },
+      { icon: 'bike', label: countLabel(v.eMotorcycle ?? 0, 'e-motorcycle') },
+      { icon: 'bike', label: countLabel(v.eMoped ?? 0, 'e-moped') },
     ];
   }
-  if (mode === 'park') {
+  if (mode === HubServiceMode.PARK) {
+    const p = hub.parking ?? {};
     return [
-      { icon: 'parking', label: `${hub.parking?.availSpace ?? 0} free` },
-      { icon: 'parking', label: `${hub.parking?.totalSpace ?? hub.totalParkingCapacity ?? 0} total` },
-      { icon: 'reservations', label: isHubOpen(hub) ? 'Open' : 'Closed' },
+      { icon: 'parking', label: `${p.availableWithoutCharger ?? 0} regular free` },
+      { icon: 'charger', label: `${p.availableWithCharger ?? 0} w/ charger` },
+      { icon: 'reservations', label: `${p.totalSpaces ?? hub.totalParkingCapacity ?? 0} total` },
     ];
   }
-  const charging = hub.charging ?? {};
+  const c = hub.charging ?? {};
   return [
-    { icon: 'charger', label: countLabel(charging.availablePorts ?? 0, 'port') },
-    { icon: 'activity', label: `${charging.powerKw ?? 0} kW` },
-    charging.queueLength > 0
-      ? { icon: 'reservations', label: `Queue ${charging.queueLength}` }
-      : { icon: 'reservations', label: charging.status === 'available' ? 'Available' : 'Unavailable' },
+    { icon: 'charger', label: countLabel(c.availableChargers ?? 0, 'charger free', 'chargers free') },
+    { icon: 'activity', label: `${c.maxPowerKw ?? 0} kW max` },
+    { icon: 'reservations', label: isHubOpen(hub) ? 'Open' : 'Closed' },
   ];
 }
 
-function ParkWindowPicker({ value, onChange, onClose }) {
-  const duration = Math.round((value.end - value.start) / HOUR);
-  const apply = (start, hours) => onChange({ start, end: new Date(start.getTime() + hours * HOUR) });
-
-  return (
-    <div className="absolute top-14 left-4 flex w-56 flex-col gap-3 rounded-2xl border border-hub-border bg-hub-surface p-3 text-sm text-hub-ink shadow-hub-pill">
-      <label className="flex flex-col gap-1 font-medium">
-        Start
-        <select
-          className="rounded-lg border border-hub-border bg-hub-surface px-2 py-1.5"
-          value={value.start.getTime()}
-          onChange={(e) => apply(new Date(Number(e.target.value)), duration)}
-        >
-          {startOptions().map((d) => (
-            <option key={d.getTime()} value={d.getTime()}>
-              {fmtTime(d)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="flex flex-col gap-1 font-medium">
-        Duration
-        <div className="flex gap-1.5">
-          {DURATIONS.map((h) => (
-            <FilterChip key={h} active={h === duration} onClick={() => apply(value.start, h)}>
-              {h}h
-            </FilterChip>
-          ))}
-        </div>
-      </div>
-      <Button size="sm" onClick={onClose}>
-        Done
-      </Button>
-    </div>
-  );
-}
-
-// Small inline icons for the route planner rail and the swap button.
 function PinGlyph() {
   return (
     <svg width="12" height="15" viewBox="0 0 24 30" aria-hidden="true" className="text-hub-ink">
@@ -139,12 +88,10 @@ function SwapGlyph() {
   );
 }
 
-// Google-Maps-style pair of inputs (Figma 00A — Homepage / Đặt xe): start point → pickup hubs,
-// destination → drop-off hubs (FR-03, UC-02 "search by location").
 function RoutePlanner({ start, destination, hubs, onStart, onDestination, onClearStart, onClearDestination, onSwap }) {
   return (
     <div className="flex items-center gap-2.5">
-      <div className="flex flex-col items-center gap-[5px] py-0.5" aria-hidden="true">
+      <div className="flex w-5 shrink-0 flex-col items-center gap-[5px] py-0.5" aria-hidden="true">
         <span className="size-3 rounded-full border-[3px] border-hub-primary-deep bg-hub-surface" />
         <span className="size-[3px] rounded-full bg-hub-ink-subtle" />
         <span className="size-[3px] rounded-full bg-hub-ink-subtle" />
@@ -156,8 +103,7 @@ function RoutePlanner({ start, destination, hubs, onStart, onDestination, onClea
           compact
           value={start?.label}
           ariaLabel="Start point"
-          placeholder="Choose start point"
-          listClassName="-left-[22px] -right-[42px]"
+          placeholder="Choose your start point"
           hubs={hubs}
           onLocationSelect={onStart}
           onClear={onClearStart}
@@ -167,10 +113,9 @@ function RoutePlanner({ start, destination, hubs, onStart, onDestination, onClea
           showLocate={false}
           showSubmit
           origin={start}
-          listClassName="-left-[22px] -right-[42px]"
           value={destination?.label}
           ariaLabel="Destination"
-          placeholder="Search your destination"
+          placeholder="Choose your destination"
           hubs={hubs}
           onLocationSelect={onDestination}
           onClear={onClearDestination}
@@ -189,70 +134,130 @@ function RoutePlanner({ start, destination, hubs, onStart, onDestination, onClea
   );
 }
 
-const ROUTE_TABS = {
-  pickup: { label: 'Hubs near start point', missing: 'Choose a start point to see hubs near it.' },
-  dropoff: { label: 'Drop off hubs', missing: 'Search a destination to see drop-off hubs near it.' },
-};
+function ServiceSearchPlanner({ mode, destination, scheduleWindow, hubs, onDestination, onClearDestination, onOpenSchedule, onResetSchedule }) {
+  const placeholder = mode === HubServiceMode.CHARGE ? 'Where do you want to charge?' : 'Where do you want to park?';
+  const scheduleLabel = scheduleWindow ? fmtWindow(scheduleWindow.start, scheduleWindow.end) : 'Now · Tap to pick schedule';
+
+  return (
+    <div className="grid grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2">
+      <div className="flex items-center justify-center" aria-hidden="true">
+        <Icon name="location" size={16} className="text-hub-ink" />
+      </div>
+      <SearchBar
+        compact
+        showLocate
+        showSubmit={false}
+        value={destination?.label}
+        ariaLabel="Destination"
+        placeholder={placeholder}
+        hubs={hubs}
+        onLocationSelect={onDestination}
+        onClear={onClearDestination}
+      />
+
+      <div className="flex items-center justify-center" aria-hidden="true">
+        <Icon name="activity" size={16} className="text-hub-primary-deep" />
+      </div>
+      <div className="flex min-h-10 min-w-0 items-center justify-between gap-2 rounded-full border border-hub-border bg-hub-surface pl-3.5 pr-2 py-1.5">
+        <button
+          type="button"
+          onClick={onOpenSchedule}
+          className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left text-[15px] font-medium"
+        >
+          <span className={`truncate ${scheduleWindow ? 'text-hub-ink' : 'text-hub-offline'}`}>{scheduleLabel}</span>
+          <span className="shrink-0 text-xs font-medium text-hub-primary-deep"></span>
+        </button>
+        {scheduleWindow && (
+          <button
+            type="button"
+            onClick={onResetSchedule}
+            aria-label="Reset schedule to now"
+            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-xs text-hub-ink-muted hover:bg-hub-map"
+          >
+            ×
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 const withShortLabel = (loc) => ({ ...loc, shortLabel: loc.label.split(',')[0] });
 
+function sortHubsByPoint(hubs, point) {
+  if (!point) return [];
+  return [...hubs]
+    .map((hub) => ({
+      hub,
+      meters: distanceMeters(point, { lat: hub.latitude, lng: hub.longitude }),
+    }))
+    .sort((a, b) => a.meters - b.meters);
+}
+
 export default function UI03SearchVehicleHubPage() {
   const navigate = useNavigate();
-  const [mode, setMode] = useState('ride');
+  const [mode, setMode] = useState(HubServiceMode.VEHICLE);
   const [start, setStart] = useState(getStartPoint);
   const [destination, setDestination] = useState(getDestination);
   const [routeTab, setRouteTab] = useState(() => (getStartPoint() || !getDestination() ? 'pickup' : 'dropoff'));
   const [dropoffHubId, setDropoffHubId] = useState(() => getDropoffHub()?.id ?? null);
-  const [parkWindow, setParkWindow] = useState(defaultParkWindow);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [found, setFound] = useState({ hubs: [], dropoffHubs: [] });
+  const [parkChargeWindow, setParkChargeWindow] = useState(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [hubs, setHubs] = useState([]);
   const [status, setStatus] = useState('loading');
   const [selectedHubId, setSelectedHubId] = useState(null);
+  const [collapsedIds, setCollapsedIds] = useState(() => new Set());
+  const [sheetExpanded, setSheetExpanded] = useState(true);
+  const [routeHint, setRouteHint] = useState('');
   const requestId = useRef(0);
   const cardRefs = useRef(new Map());
 
-  const isRide = mode === 'ride';
-  const onDropoffTab = isRide && routeTab === 'dropoff';
-  const hubs = onDropoffTab ? found.dropoffHubs : found.hubs;
-  const origin = isRide ? start : null;
-  const knownHubs = useMemo(
-    () => [...new Map([...found.hubs, ...found.dropoffHubs].map((h) => [h.id, h])).values()],
-    [found],
-  );
-  const anchor = isRide ? (routeTab === 'pickup' ? start : destination) : destination;
+  const isVehicle = mode === HubServiceMode.VEHICLE;
+  const onDropoffTab = isVehicle && routeTab === 'dropoff';
 
-  // One GET /hubs?service=…&lat&lng(&destLat&destLng) per chip / start / destination / parking window
-  // (sequence 8.2.2: findNearbyHubs(location)). Switching the Pick up / Drop off tab does not refetch.
+  // Fetch hubs only on mode change (vehicle uses now) or park/charge schedule change;
+  // all point-to-hub distance calculations happen instantaneously on the client via Haversine.
   const load = useCallback(async () => {
     const id = ++requestId.current;
     setStatus('loading');
     try {
-      const result = await searchHubs({ mode, origin, destination, window: parkWindow });
-      if (id !== requestId.current) return; // a newer request already started
-      setFound(result);
+      const result = isVehicle
+        ? await searchVehicleHubs()
+        : await searchParkingChargingHubs({ mode, window: parkChargeWindow });
+      if (id !== requestId.current) return;
+      setHubs(result.hubs ?? []);
       setStatus('ready');
     } catch {
       if (id === requestId.current) setStatus('error');
     }
-  }, [mode, origin, destination, parkWindow]);
+  }, [isVehicle, mode, parkChargeWindow]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  // The server already sorts by distance when lat/lng are sent; the local
-  // haversine is only a fallback if a hub comes back without distanceM.
-  const nearbyHubs = useMemo(() => {
-    if (!anchor) return [];
-    return hubs.map((hub) => ({
-      hub,
-      meters: hub.distanceM ?? hub.distance ?? distanceMeters(anchor, { lat: hub.latitude, lng: hub.longitude }),
-    }));
-  }, [hubs, anchor]);
+  const hubsNearStart = useMemo(() => sortHubsByPoint(hubs, start), [hubs, start]);
+  const hubsNearDest = useMemo(() => sortHubsByPoint(hubs, destination), [hubs, destination]);
+
+  // Keep drop-off hub synchronized with destination (nearest hub by default if user hasn't overridden)
+  useEffect(() => {
+    if (!isVehicle || !destination) return;
+    if (hubsNearDest.length === 0) return;
+    const exists = dropoffHubId && hubs.some((h) => h.id === dropoffHubId);
+    if (!exists) {
+      const nearest = hubsNearDest[0].hub;
+      setDropoffHubId(nearest.id);
+      saveDropoffHub({ id: nearest.id, name: nearest.name });
+    }
+  }, [isVehicle, destination, hubs, hubsNearDest, dropoffHubId]);
+
+  const nearbyHubs = isVehicle ? (onDropoffTab ? hubsNearDest : hubsNearStart) : hubsNearDest;
+  const anchor = isVehicle ? (routeTab === 'pickup' ? start : destination) : destination;
 
   const pickDropoff = (hub) => {
     setDropoffHubId(hub?.id ?? null);
     saveDropoffHub(hub ? { id: hub.id, name: hub.name } : null);
+    setRouteHint('');
   };
 
   const setStartPoint = (loc) => {
@@ -260,6 +265,7 @@ export default function UI03SearchVehicleHubPage() {
     setStart(next);
     saveStartPoint(next);
     setSelectedHubId(null);
+    setRouteHint('');
     if (next) setRouteTab('pickup');
   };
 
@@ -268,8 +274,9 @@ export default function UI03SearchVehicleHubPage() {
     setDestination(next);
     saveDestination(next);
     setSelectedHubId(null);
-    pickDropoff(null); // a new destination means a new drop-off hub
-    if (next && isRide) setRouteTab('dropoff');
+    setRouteHint('');
+    pickDropoff(null);
+    if (next && isVehicle) setRouteTab('dropoff');
   };
 
   const swapRoute = () => {
@@ -279,40 +286,87 @@ export default function UI03SearchVehicleHubPage() {
     setDestination(nextDestination);
     saveDestination(nextDestination);
     setSelectedHubId(null);
+    setRouteHint('');
     pickDropoff(null);
   };
 
-  const dropoffId = onDropoffTab ? (dropoffHubId ?? nearbyHubs[0]?.hub.id ?? null) : dropoffHubId;
-  const activeHubId = selectedHubId ?? (onDropoffTab ? dropoffId : nearbyHubs[0]?.hub.id) ?? null;
+  const effectiveDropoffId = dropoffHubId ?? hubsNearDest[0]?.hub.id ?? null;
+  const focusHubId = selectedHubId ?? (onDropoffTab ? effectiveDropoffId : nearbyHubs[0]?.hub.id) ?? null;
   const pickedHub = hubs.find((h) => h.id === selectedHubId) ?? null;
 
   const selectFromMap = (hubId) => {
     setSelectedHubId(hubId);
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(hubId);
+      return next;
+    });
+    setSheetExpanded(true);
     requestAnimationFrame(() => cardRefs.current.get(hubId)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
   };
 
-  const openHub = (hub, meters) =>
-    navigate(`/student/hub/${hub.id}?tab=${MODES[mode].detailTab}`, { state: { distance: meters } });
+  const toggleCard = (hubId) => {
+    if (focusHubId === hubId) {
+      setSelectedHubId(hubId);
+      setCollapsedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(hubId)) next.delete(hubId);
+        else next.add(hubId);
+        return next;
+      });
+      return;
+    }
+    setSelectedHubId(hubId);
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(hubId);
+      return next;
+    });
+  };
+
+  const openHub = (hub, meters) => {
+    if (isVehicle) {
+      if (!start || !destination || !effectiveDropoffId) {
+        setSelectedHubId(hub.id);
+        const selector = !destination ? 'input[aria-label="Destination"]' : 'input[aria-label="Start point"]';
+        document.querySelector(selector)?.focus();
+        return;
+      }
+      navigate(`/student/hub/${hub.id}/vehicle`, { state: { distance: meters } });
+      return;
+    }
+
+    const query = new URLSearchParams({ mode });
+    if (parkChargeWindow?.start && parkChargeWindow?.end) {
+      query.set('start', String(parkChargeWindow.start));
+      query.set('end', String(parkChargeWindow.end));
+    }
+    navigate(`/student/hub/${hub.id}/parking-charging?${query}`, { state: { distance: meters } });
+  };
 
   const renderCard = (hub, meters) => {
-    const isDropoff = onDropoffTab && hub.id === dropoffId;
+    const isDropoff = onDropoffTab && hub.id === effectiveDropoffId;
+    const isSelected = onDropoffTab ? isDropoff : hub.id === focusHubId;
+    const isExpanded = hub.id === focusHubId && !collapsedIds.has(hub.id);
+
     return (
       <div key={hub.id} ref={(el) => (el ? cardRefs.current.set(hub.id, el) : cardRefs.current.delete(hub.id))}>
         <HubCard
           name={hub.name}
           distance={meters != null ? formatDistance(meters) : null}
           resources={resourcesFor(mode, hub)}
-          updated={formatUpdated(hub.updatedAt)}
-          ctaLabel={onDropoffTab ? (isDropoff ? 'Drop off here ✓' : 'Drop off here') : MODES[mode].cta}
-          selected={onDropoffTab ? isDropoff : hub.id === activeHubId}
-          onSelect={() => setSelectedHubId(hub.id)}
+          updated="Updated just now"
+          ctaLabel={onDropoffTab ? (isDropoff ? 'Chosen ✓' : 'Choose') : MODES[mode].cta}
+          selected={isSelected}
+          expanded={isExpanded}
+          onSelect={() => toggleCard(hub.id)}
           onCta={() => (onDropoffTab ? pickDropoff(hub) : openHub(hub, meters))}
         />
       </div>
     );
   };
 
-  const listTitle = isRide
+  const listTitle = isVehicle
     ? routeTab === 'pickup'
       ? `Hubs near ${start?.shortLabel}`
       : `Drop-off hubs near ${destination?.shortLabel}`
@@ -322,11 +376,11 @@ export default function UI03SearchVehicleHubPage() {
     <>
       <StudentTopBar />
       <div className="relative z-20 bg-hub-surface px-4 py-2.5">
-        {isRide ? (
+        {isVehicle ? (
           <RoutePlanner
             start={start}
             destination={destination}
-            hubs={knownHubs}
+            hubs={hubs}
             onStart={setStartPoint}
             onDestination={setDestinationPoint}
             onClearStart={() => setStartPoint(null)}
@@ -334,14 +388,19 @@ export default function UI03SearchVehicleHubPage() {
             onSwap={swapRoute}
           />
         ) : (
-          <SearchBar
-            value={destination?.label}
-            onLocationSelect={setDestinationPoint}
-            onClear={() => setDestinationPoint(null)}
-            hubs={knownHubs}
+          <ServiceSearchPlanner
+            mode={mode}
+            destination={destination}
+            scheduleWindow={parkChargeWindow}
+            hubs={hubs}
+            onDestination={setDestinationPoint}
+            onClearDestination={() => setDestinationPoint(null)}
+            onOpenSchedule={() => setScheduleOpen(true)}
+            onResetSchedule={() => setParkChargeWindow(null)}
           />
         )}
       </div>
+
       <div className="flex gap-2 bg-hub-surface px-4 pt-2 pb-3">
         {Object.entries(MODES).map(([key, m]) => (
           <FilterChip
@@ -349,8 +408,9 @@ export default function UI03SearchVehicleHubPage() {
             active={mode === key}
             onClick={() => {
               setMode(key);
-              setPickerOpen(false);
+              setScheduleOpen(false);
               setSelectedHubId(null);
+              setRouteHint('');
             }}
           >
             {m.chip}
@@ -362,40 +422,35 @@ export default function UI03SearchVehicleHubPage() {
         <HubMap
           mode={mode}
           hubs={hubs}
-          selectedHubId={activeHubId}
+          selectedHubId={focusHubId}
           onSelectHub={selectFromMap}
           destination={destination}
-          origin={isRide ? start : null}
+          origin={isVehicle ? start : null}
           focus={anchor}
+        />
+
+        <section
+          className={`absolute inset-x-0 bottom-0 z-10 flex flex-col items-center gap-3 rounded-t-[20px] bg-hub-surface px-4 pt-2.5 pb-4 shadow-hub-sheet transition-[max-height] duration-300 ease-out ${
+            sheetExpanded ? 'max-h-[340px]' : 'max-h-[72px] overflow-hidden'
+          }`}
         >
-          {mode === 'park' && (
-            <>
-              <button
-                type="button"
-                onClick={() => setPickerOpen((open) => !open)}
-                aria-expanded={pickerOpen}
-                className="absolute top-3 left-4 flex items-center gap-2 rounded-full border border-hub-border bg-hub-surface px-3 py-2 text-sm leading-[1.4] font-medium text-hub-ink shadow-hub-pill"
-              >
-                <Icon name="activity" size={16} />
-                {timeWindowLabel(parkWindow)}
-                <img src={chevronDown} alt="" width="12" height="12" className={pickerOpen ? 'rotate-180' : ''} />
-              </button>
-              {pickerOpen && (
-                <ParkWindowPicker value={parkWindow} onChange={setParkWindow} onClose={() => setPickerOpen(false)} />
-              )}
-            </>
-          )}
-          {mode === 'charge' && (
-            <div className="absolute top-3 left-4 flex items-center gap-2 rounded-full border border-hub-border bg-hub-surface px-3 py-2 text-sm leading-[1.4] font-medium text-hub-ink shadow-hub-pill">
-              <Icon name="charger" size={16} />
-              Request once your vehicle is at the hub
+          <button
+            type="button"
+            onClick={() => setSheetExpanded((open) => !open)}
+            aria-label={sheetExpanded ? 'Collapse hub list' : 'Expand hub list'}
+            aria-expanded={sheetExpanded}
+            className="flex w-full cursor-pointer flex-col items-center py-0.5"
+          >
+            <span className="h-1 w-9 shrink-0 rounded-full bg-hub-border" />
+          </button>
+
+          {routeHint && (
+            <div className="w-full shrink-0">
+              <Toast>{routeHint}</Toast>
             </div>
           )}
-        </HubMap>
 
-        <section className="absolute inset-x-0 bottom-0 z-10 flex max-h-[320px] flex-col items-center gap-3 rounded-t-[20px] bg-hub-surface px-4 pt-2.5 pb-4 shadow-hub-sheet">
-          <span className="h-1 w-9 shrink-0 rounded-full bg-hub-border" />
-          {isRide && (start || destination) && status !== 'error' && (
+          {isVehicle && (start || destination) && status !== 'error' && (
             <div className="flex w-full gap-2" role="tablist" aria-label="Route hubs">
               {Object.entries(ROUTE_TABS).map(([key, t]) => (
                 <FilterChip
@@ -411,8 +466,8 @@ export default function UI03SearchVehicleHubPage() {
               ))}
             </div>
           )}
+
           {status === 'error' ? (
-            // §4 "Couldn't load resources" → retry the same request.
             <div className="flex w-full flex-col gap-3 pb-2">
               <Toast>Couldn’t load live hub data</Toast>
               <Button onClick={load}>Try again</Button>
@@ -429,15 +484,15 @@ export default function UI03SearchVehicleHubPage() {
                   </div>
                   {renderCard(pickedHub, null)}
                 </>
-              ) : isRide && (start || destination) ? (
+              ) : isVehicle && (start || destination) ? (
                 <p className="text-sm text-hub-offline">{ROUTE_TABS[routeTab].missing}</p>
               ) : (
                 <>
                   <h2 className="font-display text-base leading-[1.3] font-medium text-hub-ink">Where are you going?</h2>
                   <p className="text-sm text-hub-offline">
-                    {isRide
+                    {isVehicle
                       ? 'Set a start point and a destination to see pickup and drop-off hubs.'
-                      : `Search a destination to see hubs nearby, or tap one of the ${hubs.length} hubs on the map.`}
+                      : `Search a location to see hubs nearby, or tap one of the ${hubs.length} hubs on the map.`}
                   </p>
                 </>
               )}
@@ -446,11 +501,9 @@ export default function UI03SearchVehicleHubPage() {
             <>
               <div className="flex w-full items-center justify-between gap-2">
                 <h2 className="truncate font-display text-base leading-[1.3] font-medium text-hub-ink">{listTitle}</h2>
-                <span className="shrink-0 text-xs text-hub-ink-subtle">
-                  {status === 'loading' ? 'Updating…' : 'Updated just now'}
-                </span>
+                {status === 'loading' && <span className="shrink-0 text-xs text-hub-ink-subtle">Updating…</span>}
               </div>
-              <div className="hub-scroll -mr-2 flex w-full min-h-0 flex-col gap-3 overflow-y-auto pr-2">
+              <div className="hub-scroll -mr-2 flex w-full min-h-0 flex-col gap-3 overflow-y-auto pr-2 pb-12">
                 {nearbyHubs.length === 0 && status === 'ready' && (
                   <p className="text-sm text-hub-offline">No hubs found near this point.</p>
                 )}
@@ -460,6 +513,18 @@ export default function UI03SearchVehicleHubPage() {
           )}
         </section>
       </div>
+
+      <SchedulePopup
+        open={scheduleOpen}
+        title={mode === HubServiceMode.CHARGE ? 'Schedule charging' : 'Schedule parking'}
+        hubName="University Village hubs"
+        initial={parkChargeWindow ?? defaultScheduleWindow()}
+        onCancel={() => setScheduleOpen(false)}
+        onConfirm={(startMs, endMs) => {
+          setParkChargeWindow({ start: startMs, end: endMs });
+          setScheduleOpen(false);
+        }}
+      />
     </>
   );
 }

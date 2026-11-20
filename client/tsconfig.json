@@ -3,6 +3,8 @@
   "compilerOptions": {
     "lib": ["DOM", "DOM.Iterable", "ESNext"],
     "jsx": "react-jsx",
+    "allowJs": true,
+    "checkJs": false,
     "noEmit": true
   },
   "include": ["src/**/*"]

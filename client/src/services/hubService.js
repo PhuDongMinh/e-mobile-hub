@@ -1,4 +1,5 @@
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
+import { toIsoOffsetVn } from '../utils/time.js';
 import apiClient from './apiClient.js';
 
 export const VEHICLE_TYPES = {
@@ -37,12 +38,7 @@ export async function fetchHubResources() {
   return { hubs, vehicles, parking, charging };
 }
 
-const SERVICE_BY_MODE = { ride: 'ride', park: 'parking', charge: 'charging' };
-
-const toLocalIso = (date) => {
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00`;
-};
+const upper = (s) => String(s ?? '').toUpperCase();
 
 export const UNIVERSITY_VILLAGE_BOUNDS = { minLat: 10.84, maxLat: 10.915, minLng: 106.75, maxLng: 106.84 };
 
@@ -54,47 +50,68 @@ export const isInUniversityVillage = (lat, lng) =>
   lng >= UNIVERSITY_VILLAGE_BOUNDS.minLng &&
   lng <= UNIVERSITY_VILLAGE_BOUNDS.maxLng;
 
-export async function searchHubs({ mode, origin, destination, window }) {
-  const params = new URLSearchParams({ service: SERVICE_BY_MODE[mode] });
-  const near = mode === 'ride' ? origin : destination;
-  if (near) {
-    params.set('lat', near.lat);
-    params.set('lng', near.lng);
-  }
-  if (mode === 'ride' && destination) {
-    params.set('destLat', destination.lat);
-    params.set('destLng', destination.lng);
-  }
-  if (mode === 'park' && window) {
-    params.set('startTime', toLocalIso(window.start));
-    params.set('endTime', toLocalIso(window.end));
-  }
-  const res = await apiClient(`${API_V1_ROUTES.HUBS}?${params}`);
-  return { hubs: res.data?.hubs ?? [], dropoffHubs: res.data?.dropoffHubs ?? [] };
+export async function searchVehicleHubs() {
+  const res = await apiClient(API_V1_ROUTES.HUBS_API.SEARCH_VEHICLE);
+  return { hubs: res.data?.hubs ?? [] };
 }
 
-const upper = (s) => String(s ?? '').toUpperCase();
-
-export async function fetchHubDetail(hubId) {
-  const base = `${API_V1_ROUTES.HUBS}/${encodeURIComponent(hubId)}`;
-  const [hub, vehicles, parking, charging] = await Promise.all([
-    apiClient(base),
-    apiClient(`${base}/vehicles`),
-    apiClient(`${base}/parking`),
-    apiClient(`${base}/charging`),
-  ]);
+export async function searchParkingChargingHubs({ mode = 'park', window = null } = {}) {
+  const params = new URLSearchParams({ service: mode === 'charge' ? 'charge' : 'park' });
+  if (window?.start && window?.end) {
+    params.set('startTime', toIsoOffsetVn(window.start));
+    params.set('endTime', toIsoOffsetVn(window.end));
+  }
+  const res = await apiClient(`${API_V1_ROUTES.HUBS_API.SEARCH_PARKING_CHARGING}?${params}`);
   return {
-    hub: hub.data,
-    vehicles: (vehicles.data?.vehicles ?? []).map((v) => ({ ...v, status: upper(v.status) })),
-    parking: (parking.data?.slots ?? []).map((p) => ({ ...p, status: upper(p.status) })),
-    charging: (charging.data?.slots ?? []).map((c) => ({ ...c, status: upper(c.status) })),
+    hubs: res.data?.hubs ?? [],
+    timeWindow: res.data?.timeWindow ?? null,
   };
 }
 
-// Bookable state of one hub's bays (only free bays are listed by the server), statuses uppercased.
-export async function fetchHubParking(hubId) {
-  const res = await apiClient(API_V1_ROUTES.HUB_RESOURCES.PARKING(hubId));
-  return (res.data?.slots ?? []).map((p) => ({ ...p, hubId, status: upper(p.status) }));
+export async function fetchHubVehiclesDetail(hubId) {
+  const res = await apiClient(API_V1_ROUTES.HUBS_API.VEHICLES(hubId));
+  return {
+    hub: res.data?.hub ?? null,
+    vehicles: (res.data?.vehicles ?? []).map((v) => ({
+      ...v,
+      status: upper(v.status),
+      type: v.type ?? v.category ?? v.vehicleTypeName,
+    })),
+  };
+}
+
+export async function fetchHubParkingChargingDetail(hubId, window = null) {
+  const params = new URLSearchParams();
+  if (window?.start && window?.end) {
+    params.set('startTime', toIsoOffsetVn(window.start));
+    params.set('endTime', toIsoOffsetVn(window.end));
+  }
+  const qs = params.toString();
+  const url = `${API_V1_ROUTES.HUBS_API.PARKING_CHARGING(hubId)}${qs ? `?${qs}` : ''}`;
+  const res = await apiClient(url);
+  const data = res.data ?? {};
+  return {
+    hub: data.hub ?? null,
+    timeWindow: data.timeWindow ?? null,
+    parkingSummary: data.parkingSummary ?? null,
+    parkingSpaces: (data.parkingSpaces ?? []).map((p) => ({ ...p, status: upper(p.status) })),
+    chargingSummary: data.chargingSummary ?? null,
+    chargers: (data.chargers ?? []).map((c) => ({ ...c, status: upper(c.status) })),
+  };
+}
+
+export async function fetchVehicleDetail(vehicleId, destinationHubId = null) {
+  const params = new URLSearchParams();
+  if (destinationHubId) params.set('destinationHubId', destinationHubId);
+  const qs = params.toString();
+  const res = await apiClient(`${API_V1_ROUTES.VEHICLES_API.DETAIL(vehicleId)}${qs ? `?${qs}` : ''}`);
+  const vehicle = res.data ?? null;
+  if (!vehicle) return null;
+  return {
+    ...vehicle,
+    status: upper(vehicle.status),
+    type: vehicle.type ?? vehicle.category ?? vehicle.vehicleTypeName,
+  };
 }
 
 export function distanceMeters(from, to) {
@@ -107,14 +124,6 @@ export function distanceMeters(from, to) {
 
 export function formatDistance(meters) {
   return meters < 1000 ? `${Math.round(meters / 10) * 10}m` : `${(meters / 1000).toFixed(1)}km`;
-}
-
-export function formatUpdated(date) {
-  const minutes = Math.floor((Date.now() - new Date(date).getTime()) / 60000);
-  if (!Number.isFinite(minutes) || minutes < 1) return 'Updated just now';
-  if (minutes < 60) return `Updated ${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `Updated ${hours}h ago` : `Updated ${Math.floor(hours / 24)}d ago`;
 }
 
 export function countLabel(count, singular, plural = `${singular}s`) {

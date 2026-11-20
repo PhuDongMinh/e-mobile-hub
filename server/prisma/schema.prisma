@@ -5,6 +5,7 @@ datasource db {
 generator client {
   provider   = "prisma-client-js"
   engineType = "library"
+  output     = "../src/generated/prisma"
 }
 
 // ==========================================
@@ -16,7 +17,6 @@ enum Role {
   SYSTEM_OPERATOR
   HUB_OPERATOR
   MAINTENANCE_STAFF
-  ADMIN
 }
 
 enum UserStatus {
@@ -45,21 +45,6 @@ enum VehicleStatus {
   MAINTENANCE
   RELOCATING
   UNAVAILABLE
-  DECOMMISSIONED
-}
-
-enum ConnectorType {
-  AC_STANDARD_PLUG
-  TYPE_2
-  DC_FAST
-}
-
-enum ConnectorStatus {
-  AVAILABLE
-  OCCUPIED
-  CHARGING
-  RESERVED
-  FAULTED
 }
 
 enum SpaceAllocationType {
@@ -92,6 +77,11 @@ enum ReservationType {
   PRIVATE_CHARGING
 }
 
+enum ParkingReservationOrigin {
+  DIRECT_PARKING
+  CHARGING_BUNDLE
+}
+
 enum ReservationStatus {
   PENDING
   CONFIRMED
@@ -105,24 +95,20 @@ enum TripStatus {
   ONGOING
   COMPLETED
   CANCELLED
-  INCIDENT
 }
 
 enum ParkingSessionStatus {
-  ACTIVE
+  PARKED
   COMPLETED
-  OVERSTAY
 }
 
 enum ChargingSessionStatus {
   CHARGING
   COMPLETED
-  INTERRUPTED
 }
 
 enum DispatchOrderStatus {
   PENDING
-  ASSIGNED
   IN_TRANSIT
   COMPLETED
   CANCELLED
@@ -131,7 +117,6 @@ enum DispatchOrderStatus {
 enum IncidentTargetType {
   VEHICLE
   CHARGING_POINT
-  CONNECTOR
   PARKING_SPACE
   HUB_FACILITY
 }
@@ -145,13 +130,11 @@ enum IncidentSeverity {
 
 enum IncidentStatus {
   REPORTED
-  INVESTIGATING
   ASSIGNED
   IN_PROGRESS
   RESOLVED
   CLOSED
   REJECTED
-  DISMISSED
 }
 
 enum MaintenanceTaskStatus {
@@ -160,13 +143,12 @@ enum MaintenanceTaskStatus {
   IN_PROGRESS
   BLOCKED
   COMPLETED
-  CANCELLED
 }
 
 enum MaintenanceBlockReason {
-  WAITING_PARTS
-  WAITING_SPECIALIST
-  WEATHER
+  MISSING_PARTS
+  NO_ACCESS
+  SAFETY_RISK
   OTHER
 }
 
@@ -191,8 +173,9 @@ model User {
   role         Role       @default(STUDENT)
   managedHubId String?    @map("managed_hub_id")
   status       UserStatus @default(ACTIVE)
-  createdAt    DateTime   @default(now()) @map("created_at")
-  updatedAt    DateTime   @updatedAt @map("updated_at")
+  blockedUntil DateTime?  @map("blocked_until") @db.Timestamptz(3)
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   managedHub               Hub?                  @relation("HubManager", fields: [managedHubId], references: [id])
@@ -219,8 +202,8 @@ model Hub {
   address              String?
   totalParkingCapacity Int       @default(0) @map("total_parking_capacity")
   status               HubStatus @default(ACTIVE)
-  createdAt            DateTime  @default(now()) @map("created_at")
-  updatedAt            DateTime  @updatedAt @map("updated_at")
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   managers                User[]                @relation("HubManager")
@@ -248,15 +231,14 @@ model Hub {
 // ==========================================
 
 model VehicleType {
-  id                      String          @id @default(uuid())
-  name                    String
-  category                VehicleCategory @default(E_BIKE)
-  batteryCapacityKwh      Float           @map("battery_capacity_kwh")
-  maxRangeKm              Float           @map("max_range_km")
-  compatibleConnectorType ConnectorType   @default(AC_STANDARD_PLUG) @map("compatible_connector_type")
-  maxChargingPowerKw      Float           @map("max_charging_power_kw")
-  createdAt               DateTime        @default(now()) @map("created_at")
-  updatedAt               DateTime        @updatedAt @map("updated_at")
+  id                 String          @id @default(uuid())
+  name               String
+  category           VehicleCategory @default(E_BIKE)
+  batteryCapacityKwh Float           @map("battery_capacity_kwh")
+  maxRangeKm         Float           @map("max_range_km")
+  maxChargingPowerKw Float           @map("max_charging_power_kw")
+  createdAt          DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   vehicles Vehicle[]
@@ -274,8 +256,8 @@ model Vehicle {
   status                VehicleStatus @default(AVAILABLE)
   currentBatterySoc     Float         @default(100.0) @map("current_battery_soc")
   totalDistanceKm       Float         @default(0.0) @map("total_distance_km")
-  createdAt             DateTime      @default(now()) @map("created_at")
-  updatedAt             DateTime      @updatedAt @map("updated_at")
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   vehicleType          VehicleType           @relation(fields: [vehicleTypeId], references: [id])
@@ -298,13 +280,13 @@ model ParkingSpace {
   allocationType     SpaceAllocationType @default(SHARED_ONLY) @map("allocation_type")
   allowedVehicleType VehicleCategory     @default(E_MOTORCYCLE) @map("allowed_vehicle_type")
   status             ParkingSpaceStatus  @default(AVAILABLE)
-  createdAt          DateTime            @default(now()) @map("created_at")
-  updatedAt          DateTime            @updatedAt @map("updated_at")
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   hub                 Hub                  @relation(fields: [hubId], references: [id])
+  chargingPoint       ChargingPoint?
   parkedVehicle       Vehicle?             @relation("CurrentVehicleParkingSpace")
-  chargingConnectors  ChargingConnector[]
   parkingReservations ParkingReservation[]
   startTrips          Trip[]               @relation("StartParkingSpaceTrips")
   endTrips            Trip[]               @relation("EndParkingSpaceTrips")
@@ -315,43 +297,24 @@ model ParkingSpace {
 }
 
 model ChargingPoint {
-  id         String              @id @default(uuid())
-  hubId      String              @map("hub_id")
-  code       String
-  model      String?
-  maxPowerKw Float               @map("max_power_kw")
-  status     ChargingPointStatus @default(OPERATIONAL)
-  createdAt  DateTime            @default(now()) @map("created_at")
-  updatedAt  DateTime            @updatedAt @map("updated_at")
+  id             String              @id @default(uuid())
+  hubId          String              @map("hub_id")
+  parkingSpaceId String?             @unique @map("parking_space_id")
+  code           String
+  model          String?
+  maxPowerKw     Float               @map("max_power_kw")
+  status         ChargingPointStatus @default(OPERATIONAL)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
-  hub        Hub                 @relation(fields: [hubId], references: [id])
-  connectors ChargingConnector[]
-  incidents  Incident[]
+  hub                  Hub                   @relation(fields: [hubId], references: [id])
+  parkingSpace         ParkingSpace?         @relation(fields: [parkingSpaceId], references: [id])
+  chargingReservations ChargingReservation[]
+  incidents            Incident[]
 
   @@unique([hubId, code])
   @@map("charging_points")
-}
-
-model ChargingConnector {
-  id               String          @id @default(uuid())
-  chargingPointId  String          @map("charging_point_id")
-  parkingSpaceId   String?         @map("parking_space_id")
-  connectorNumber  Int             @map("connector_number")
-  connectorType    ConnectorType   @default(AC_STANDARD_PLUG) @map("connector_type")
-  maxOutputPowerKw Float           @map("max_output_power_kw")
-  status           ConnectorStatus @default(AVAILABLE)
-  createdAt        DateTime        @default(now()) @map("created_at")
-  updatedAt        DateTime        @updatedAt @map("updated_at")
-
-  // Relations
-  chargingPoint ChargingPoint         @relation(fields: [chargingPointId], references: [id], onDelete: Cascade)
-  parkingSpace  ParkingSpace?         @relation(fields: [parkingSpaceId], references: [id])
-  reservations  ChargingReservation[]
-  incidents     Incident[]
-
-  @@unique([chargingPointId, connectorNumber])
-  @@map("charging_connectors")
 }
 
 // ==========================================
@@ -365,10 +328,10 @@ model VehicleReservation {
   pickupHubId      String            @map("pickup_hub_id")
   destinationHubId String            @map("destination_hub_id")
   status           ReservationStatus @default(PENDING)
-  startTime        DateTime          @map("start_time")
-  endTime          DateTime          @map("end_time")
-  createdAt        DateTime          @default(now()) @map("created_at")
-  updatedAt        DateTime          @updatedAt @map("updated_at")
+  startTime        DateTime          @map("start_time") @db.Timestamptz(3)
+  endTime          DateTime          @map("end_time") @db.Timestamptz(3)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   user           User    @relation(fields: [userId], references: [id])
@@ -381,48 +344,72 @@ model VehicleReservation {
 }
 
 model ParkingReservation {
-  id              String            @id @default(uuid())
-  userId          String            @map("user_id")
-  hubId           String            @map("hub_id")
-  parkingSpaceId  String            @map("parking_space_id")
-  vehicleCategory VehicleCategory   @map("vehicle_category")
-  status          ReservationStatus @default(PENDING)
-  startTime       DateTime          @map("start_time")
-  endTime         DateTime          @map("end_time")
-  createdAt       DateTime          @default(now()) @map("created_at")
-  updatedAt       DateTime          @updatedAt @map("updated_at")
+  id                String                   @id @default(uuid())
+  bookingCode       String?                  @unique @map("booking_code")
+  userId            String                   @map("user_id")
+  hubId             String                   @map("hub_id")
+  parkingSpaceId    String                   @map("parking_space_id")
+  vehicleCategory   VehicleCategory          @map("vehicle_category")
+  status            ReservationStatus        @default(CONFIRMED)
+  chargingRequested Boolean                  @default(false) @map("charging_requested")
+  origin            ParkingReservationOrigin @default(DIRECT_PARKING)
+  startTime         DateTime                 @map("start_time") @db.Timestamptz(3)
+  endTime           DateTime                 @map("end_time") @db.Timestamptz(3)
+  cancelledAt       DateTime?                @map("cancelled_at") @db.Timestamptz(3)
+  timezoneOffset    String?                  @map("timezone_offset")
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
-  user         User            @relation(fields: [userId], references: [id])
-  hub          Hub             @relation(fields: [hubId], references: [id])
-  parkingSpace ParkingSpace    @relation(fields: [parkingSpaceId], references: [id])
-  session      ParkingSession?
+  user                 User                  @relation(fields: [userId], references: [id])
+  hub                  Hub                   @relation(fields: [hubId], references: [id])
+  parkingSpace         ParkingSpace          @relation(fields: [parkingSpaceId], references: [id])
+  session              ParkingSession?
+  chargingReservations ChargingReservation[]
 
+  @@index([hubId, status, startTime, endTime])
+  @@index([parkingSpaceId, status, startTime, endTime])
+  @@index([userId, status, updatedAt])
   @@map("parking_reservations")
 }
 
 model ChargingReservation {
-  id               String            @id @default(uuid())
-  userId           String?           @map("user_id")
-  vehicleId        String?           @map("vehicle_id")
-  hubId            String            @map("hub_id")
-  connectorId      String            @map("connector_id")
-  appliedPolicyId  String?           @map("applied_policy_id")
-  allocatedPowerKw Float             @default(0.0) @map("allocated_power_kw")
-  status           ReservationStatus @default(PENDING)
-  startTime        DateTime          @map("start_time")
-  endTime          DateTime          @map("end_time")
-  createdAt        DateTime          @default(now()) @map("created_at")
-  updatedAt        DateTime          @updatedAt @map("updated_at")
+  id                   String            @id @default(uuid())
+  bookingCode          String?           @unique @map("booking_code")
+  userId               String?           @map("user_id")
+  vehicleId            String?           @map("vehicle_id")
+  parkingReservationId String?           @map("parking_reservation_id")
+  hubId                String            @map("hub_id")
+  chargingPointId      String            @map("charging_point_id")
+  appliedPolicyId      String?           @map("applied_policy_id")
+  source               String            @default("MY_EV")
+  vehicleLabel         String?           @map("vehicle_label")
+  port                 Int?
+  batteryStart         Int?              @map("battery_start")
+  targetBattery        Int?              @map("target_battery")
+  leaveBy              String?           @map("leave_by")
+  allocatedPowerKw     Float             @default(0.0) @map("allocated_power_kw")
+  status               ReservationStatus @default(CONFIRMED)
+  startTime            DateTime          @map("start_time") @db.Timestamptz(3)
+  endTime              DateTime          @map("end_time") @db.Timestamptz(3)
+  cancelledAt          DateTime?         @map("cancelled_at") @db.Timestamptz(3)
+  timezoneOffset       String?           @map("timezone_offset")
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
-  user          User?                @relation(fields: [userId], references: [id])
-  vehicle       Vehicle?             @relation(fields: [vehicleId], references: [id])
-  hub           Hub                  @relation(fields: [hubId], references: [id])
-  connector     ChargingConnector    @relation(fields: [connectorId], references: [id])
-  appliedPolicy SmartChargingPolicy? @relation(fields: [appliedPolicyId], references: [id])
-  session       ChargingSession?
+  user               User?                @relation(fields: [userId], references: [id])
+  vehicle            Vehicle?             @relation(fields: [vehicleId], references: [id])
+  parkingReservation ParkingReservation?  @relation(fields: [parkingReservationId], references: [id])
+  hub                Hub                  @relation(fields: [hubId], references: [id])
+  chargingPoint      ChargingPoint        @relation(fields: [chargingPointId], references: [id])
+  appliedPolicy      SmartChargingPolicy? @relation(fields: [appliedPolicyId], references: [id])
+  session            ChargingSession?
 
+  @@index([chargingPointId, status, startTime, endTime])
+  @@index([hubId, source, status])
+  @@index([parkingReservationId, status])
+  @@index([userId, status, updatedAt])
   @@map("charging_reservations")
 }
 
@@ -432,8 +419,8 @@ model SmartChargingPolicy {
   name       String
   parameters Json
   isActive   Boolean  @default(true) @map("is_active")
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   hub                  Hub?                  @relation(fields: [hubId], references: [id])
@@ -444,25 +431,25 @@ model SmartChargingPolicy {
 
 model Trip {
   id                  String     @id @default(uuid())
-  userId              String?    @map("user_id")
-  vehicleId           String?    @map("vehicle_id")
+  userId              String     @map("user_id")
+  vehicleId           String     @map("vehicle_id")
   reservationId       String     @unique @map("reservation_id")
   startHubId          String     @map("start_hub_id")
   startParkingSpaceId String     @map("start_parking_space_id")
-  startTime           DateTime   @default(now()) @map("start_time")
+  startTime           DateTime   @default(now()) @map("start_time") @db.Timestamptz(3)
   startBatterySoc     Float      @map("start_battery_soc")
   endHubId            String?    @map("end_hub_id")
   endParkingSpaceId   String?    @map("end_parking_space_id")
-  endTime             DateTime?  @map("end_time")
+  endTime             DateTime?  @map("end_time") @db.Timestamptz(3)
   endBatterySoc       Float?     @map("end_battery_soc")
   distanceKm          Float      @default(0.0) @map("distance_km")
   status              TripStatus @default(ONGOING)
-  createdAt           DateTime   @default(now()) @map("created_at")
-  updatedAt           DateTime   @updatedAt @map("updated_at")
+  createdAt           DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
-  user              User?              @relation(fields: [userId], references: [id])
-  vehicle           Vehicle?           @relation(fields: [vehicleId], references: [id])
+  user              User               @relation(fields: [userId], references: [id])
+  vehicle           Vehicle            @relation(fields: [vehicleId], references: [id])
   reservation       VehicleReservation @relation(fields: [reservationId], references: [id])
   startHub          Hub                @relation("StartHubTrips", fields: [startHubId], references: [id])
   endHub            Hub?               @relation("EndHubTrips", fields: [endHubId], references: [id])
@@ -475,11 +462,11 @@ model Trip {
 model ParkingSession {
   id                   String               @id @default(uuid())
   parkingReservationId String               @unique @map("parking_reservation_id")
-  checkInAt            DateTime             @default(now()) @map("check_in_at")
-  checkOutAt           DateTime?            @map("check_out_at")
-  status               ParkingSessionStatus @default(ACTIVE)
-  createdAt            DateTime             @default(now()) @map("created_at")
-  updatedAt            DateTime             @updatedAt @map("updated_at")
+  checkInAt            DateTime             @default(now()) @map("check_in_at") @db.Timestamptz(3)
+  checkOutAt           DateTime?            @map("check_out_at") @db.Timestamptz(3)
+  status               ParkingSessionStatus @default(PARKED)
+  createdAt            DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   reservation ParkingReservation @relation(fields: [parkingReservationId], references: [id])
@@ -490,12 +477,14 @@ model ParkingSession {
 model ChargingSession {
   id                    String                @id @default(uuid())
   chargingReservationId String                @unique @map("charging_reservation_id")
-  checkInAt             DateTime              @default(now()) @map("check_in_at")
-  checkOutAt            DateTime?             @map("check_out_at")
+  startedAt             DateTime              @default(now()) @map("started_at") @db.Timestamptz(3)
+  endedAt               DateTime?             @map("ended_at") @db.Timestamptz(3)
+  currentBattery        Int?                  @map("current_battery")
+  finalBattery          Int?                  @map("final_battery")
   totalEnergyKwh        Float                 @default(0.0) @map("total_energy_kwh")
   status                ChargingSessionStatus @default(CHARGING)
-  createdAt             DateTime              @default(now()) @map("created_at")
-  updatedAt             DateTime              @updatedAt @map("updated_at")
+  createdAt             DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   reservation ChargingReservation @relation(fields: [chargingReservationId], references: [id])
@@ -515,12 +504,12 @@ model DispatchOrder {
   createdBy          String              @map("created_by")
   assignedTo         String?             @map("assigned_to")
   status             DispatchOrderStatus @default(PENDING)
-  scheduledDeparture DateTime            @map("scheduled_departure")
-  actualDeparture    DateTime?           @map("actual_departure")
-  completedAt        DateTime?           @map("completed_at")
+  scheduledDeparture DateTime            @map("scheduled_departure") @db.Timestamptz(3)
+  actualDeparture    DateTime?           @map("actual_departure") @db.Timestamptz(3)
+  completedAt        DateTime?           @map("completed_at") @db.Timestamptz(3)
   notes              String?
-  createdAt          DateTime            @default(now()) @map("created_at")
-  updatedAt          DateTime            @updatedAt @map("updated_at")
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   fromHub  Hub                 @relation("FromHubOrders", fields: [fromHubId], references: [id])
@@ -536,7 +525,7 @@ model DispatchOrderItem {
   id              String   @id @default(uuid())
   dispatchOrderId String   @map("dispatch_order_id")
   vehicleId       String   @map("vehicle_id")
-  createdAt       DateTime @default(now()) @map("created_at")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   // Relations
   dispatchOrder DispatchOrder @relation(fields: [dispatchOrderId], references: [id], onDelete: Cascade)
@@ -555,29 +544,27 @@ model Incident {
   targetType       IncidentTargetType @map("target_type")
   vehicleId        String?            @map("vehicle_id")
   chargingPointId  String?            @map("charging_point_id")
-  connectorId      String?            @map("connector_id")
   parkingSpaceId   String?            @map("parking_space_id")
   title            String
   description      String
   images           Json?
   severity         IncidentSeverity   @default(MEDIUM)
   status           IncidentStatus     @default(REPORTED)
-  reportedAt       DateTime           @default(now()) @map("reported_at")
-  assignedAt       DateTime?          @map("assigned_at")
-  startedAt        DateTime?          @map("started_at")
-  resolvedAt       DateTime?          @map("resolved_at")
+  reportedAt       DateTime           @default(now()) @map("reported_at") @db.Timestamptz(3)
+  assignedAt       DateTime?          @map("assigned_at") @db.Timestamptz(3)
+  startedAt        DateTime?          @map("started_at") @db.Timestamptz(3)
+  resolvedAt       DateTime?          @map("resolved_at") @db.Timestamptz(3)
   resolutionResult String?            @map("resolution_result")
-  createdAt        DateTime           @default(now()) @map("created_at")
-  updatedAt        DateTime           @updatedAt @map("updated_at")
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
-  hub              Hub                @relation(fields: [hubId], references: [id])
-  reporter         User               @relation("ReportedIncidents", fields: [reporterId], references: [id])
-  assignee         User?              @relation("AssignedIncidents", fields: [assignedTo], references: [id])
-  vehicle          Vehicle?           @relation(fields: [vehicleId], references: [id])
-  chargingPoint    ChargingPoint?     @relation(fields: [chargingPointId], references: [id])
-  connector        ChargingConnector? @relation(fields: [connectorId], references: [id])
-  parkingSpace     ParkingSpace?      @relation(fields: [parkingSpaceId], references: [id])
+  hub              Hub               @relation(fields: [hubId], references: [id])
+  reporter         User              @relation("ReportedIncidents", fields: [reporterId], references: [id])
+  assignee         User?             @relation("AssignedIncidents", fields: [assignedTo], references: [id])
+  vehicle          Vehicle?          @relation(fields: [vehicleId], references: [id])
+  chargingPoint    ChargingPoint?    @relation(fields: [chargingPointId], references: [id])
+  parkingSpace     ParkingSpace?     @relation(fields: [parkingSpaceId], references: [id])
   maintenanceTasks MaintenanceTask[]
 
   @@map("incidents")
@@ -593,15 +580,15 @@ model MaintenanceTask {
   status      MaintenanceTaskStatus @default(ASSIGNED)
   assignedTo  String                @map("assigned_to")
   assignedBy  String                @map("assigned_by")
-  assignedAt  DateTime              @default(now()) @map("assigned_at")
-  acceptedAt  DateTime?             @map("accepted_at")
-  startedAt   DateTime?             @map("started_at")
-  completedAt DateTime?             @map("completed_at")
+  assignedAt  DateTime              @default(now()) @map("assigned_at") @db.Timestamptz(3)
+  acceptedAt  DateTime?             @map("accepted_at") @db.Timestamptz(3)
+  startedAt   DateTime?             @map("started_at") @db.Timestamptz(3)
+  completedAt DateTime?             @map("completed_at") @db.Timestamptz(3)
   block       Json?
   result      Json?
-  activity    Json?
-  createdAt   DateTime              @default(now()) @map("created_at")
-  updatedAt   DateTime              @updatedAt @map("updated_at")
+  activity    Json                  @default("[]")
+  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   incident   Incident @relation(fields: [incidentId], references: [id])
@@ -613,12 +600,10 @@ model MaintenanceTask {
 }
 
 model MaintenanceTeam {
-  id        String   @id @default(uuid())
+  id        String @id @default(uuid())
   name      String
-  hubIds    Json     @map("hub_ids")
-  memberIds Json     @map("member_ids")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  hubIds    Json   @map("hub_ids")
+  memberIds Json   @map("member_ids")
 
   @@map("maintenance_teams")
 }
@@ -632,12 +617,12 @@ model SimulationScenario {
   code              String                   @unique
   name              String
   createdBy         String                   @map("created_by")
-  baselineTimestamp DateTime                 @map("baseline_timestamp")
+  baselineTimestamp DateTime                 @map("baseline_timestamp") @db.Timestamptz(3)
   status            SimulationScenarioStatus @default(DRAFT)
   parameters        Json
   results           Json?
-  createdAt         DateTime                 @default(now()) @map("created_at")
-  updatedAt         DateTime                 @updatedAt @map("updated_at")
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relations
   creator User @relation(fields: [createdBy], references: [id])
@@ -649,7 +634,7 @@ model VehicleTelemetryLog {
   id                String   @id @default(uuid())
   vehicleId         String   @map("vehicle_id")
   tripId            String?  @map("trip_id")
-  timestamp         DateTime @default(now())
+  timestamp         DateTime @default(now()) @db.Timestamptz(3)
   latitude          Float
   longitude         Float
   speedKmh          Float    @default(0.0) @map("speed_kmh")
@@ -666,7 +651,7 @@ model VehicleTelemetryLog {
 model HubStateLog {
   id                     String   @id @default(uuid())
   hubId                  String   @map("hub_id")
-  timestamp              DateTime @default(now())
+  timestamp              DateTime @default(now()) @db.Timestamptz(3)
   occupiedParkingSlots   Int      @default(0) @map("occupied_parking_slots")
   availableVehiclesCount Int      @default(0) @map("available_vehicles_count")
   activeChargingPowerKw  Float    @default(0.0) @map("active_charging_power_kw")

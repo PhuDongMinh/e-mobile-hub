@@ -8,6 +8,8 @@ import UI01ForgotPasswordPage from '../pages/auth/UI01ForgotPasswordPage.jsx';
 import UI02RegisterPage from '../pages/auth/UI02RegisterPage.jsx';
 import UI03SearchVehicleHubPage from '../pages/student/UI03SearchVehicleHubPage.jsx';
 import UI03HubDetailPage from '../pages/student/UI03HubDetailPage.jsx';
+import UI03HubVehiclePage from '../pages/student/UI03HubVehiclePage.jsx';
+import UI03HubParkingChargingPage from '../pages/student/UI03HubParkingChargingPage.jsx';
 import UI04VehicleDetailReservePage from '../pages/student/UI04VehicleDetailReservePage.jsx';
 import UI04ReservationHoldPage from '../pages/student/UI04ReservationHoldPage.jsx';
 import UI05MyReservationsPage from '../pages/student/UI05MyReservationsPage.jsx';
@@ -46,6 +48,8 @@ export default function AppRouter() {
 
       <Route path="/student" element={<StudentLayout />}>
         <Route path="search" element={<UI03SearchVehicleHubPage />} />
+        <Route path="hub/:id/vehicle" element={<UI03HubVehiclePage />} />
+        <Route path="hub/:id/parking-charging" element={<UI03HubParkingChargingPage />} />
         <Route path="hub/:id" element={<UI03HubDetailPage />} />
         <Route path="vehicle/:id" element={<UI04VehicleDetailReservePage />} />
         <Route path="reservations" element={<UI05MyReservationsPage />} />

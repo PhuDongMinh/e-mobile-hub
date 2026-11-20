@@ -49,13 +49,6 @@ export class ConflictError extends AppError {
   }
 }
 
-// Error 422
-export class UnprocessableError extends AppError {
-  constructor(message: string, errorCode: ErrorCode, details?: unknown) {
-    super(message, 422, errorCode, details);
-  }
-}
-
 // Error 503
 export class ServiceUnavailableError extends AppError {
   constructor(message: string, errorCode: ErrorCode, details?: unknown) {

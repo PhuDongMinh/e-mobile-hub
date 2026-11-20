@@ -1,87 +1,64 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { NoteCard, PageBody, PageHeading } from '../../components/student/Blocks.jsx';
+import SchedulePopup from '../../components/student/SchedulePopup.jsx';
 import StudentTopBar from '../../components/student/StudentTopBar.jsx';
 import Button from '../../components/ui/Button.jsx';
-import FilterChip from '../../components/ui/FilterChip.jsx';
 import Icon from '../../components/ui/Icon.jsx';
 import SelectField from '../../components/ui/SelectField.jsx';
 import TextField from '../../components/ui/TextField.jsx';
 import Toast from '../../components/ui/Toast.jsx';
 import {
+  PORT_HOLD_MINUTES,
   PortTakenError,
-  TARGET_BATTERY,
-  chargingContext,
-  openSessions,
-  previewCharging,
+  checkChargingAvailability,
   submitCharging,
 } from '../../services/chargingService.js';
-import { fetchHubResources } from '../../services/hubService.js';
-import { bookingStatus, getBooking } from '../../services/parkingService.js';
-import { useNow } from '../../services/studentStore.js';
-import { tripBattery, vehicleLabel } from '../../services/tripService.js';
-import { fmtTime, timeToday } from '../../utils/time.js';
+import { fetchHubs } from '../../services/hubService.js';
+import { HOUR, MINUTE, ceilTo, fmtTime, fmtWindow, fmtWindowArrow } from '../../utils/time.js';
 
-function NotAtHub({ onBack }) {
-  const navigate = useNavigate();
-  return (
-    <>
-      <StudentTopBar title="Request charging" onBack={onBack} />
-      <PageBody>
-        <PageHeading title="Request charging" />
-        <div className="flex flex-col items-center gap-3 rounded-[20px] bg-hub-map px-5 py-8 text-center">
-          <span className="flex size-14 items-center justify-center rounded-full bg-hub-surface text-hub-ink">
-            <Icon name="charger" size={26} />
-          </span>
-          <p className="font-display text-lg leading-[1.25] font-semibold text-hub-ink">Your vehicle isn’t at a hub yet</p>
-          <p className="text-[13px] leading-[1.5] text-hub-ink-muted">
-            Charging requests open once your vehicle checks in, so the queue uses your real battery level. Planning ahead? Book an EV space with
-            charging.
-          </p>
-        </div>
-        <Button className="!h-[42px]" onClick={() => navigate('/student/parking?charging=1')}>
-          Book an EV space with charging
-        </Button>
-        <Button variant="secondary" className="!h-[42px]" onClick={() => navigate('/student/search')}>
-          Back to Explore
-        </Button>
-      </PageBody>
-    </>
-  );
-}
+const VEHICLE_CATEGORIES = [
+  { value: 'E_MOTORCYCLE', label: 'E-motorcycle' },
+  { value: 'E_BIKE', label: 'E-bike' },
+  { value: 'E_MOPED', label: 'E-moped' },
+];
 
-// 24 — Charging Request (Default · Validation Error · From Booking · Not At Hub).
+const defaultWindow = () => {
+  const start = ceilTo(Date.now() + 10 * MINUTE, 15).getTime();
+  return { start, end: start + 2 * HOUR };
+};
+
+// UI-09 — Charging Request (Pure Use Case A CHARGING_BUNDLE: Hub -> Window -> Charger [0] recommendation + override).
 export default function UI09ChargingRequestPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const now = useNow(30 * 1000);
-  const [openedAt] = useState(Date.now);
-
-  // The vehicle that can charge: a parked private EV (booking checked in) or the shared vehicle of the trip.
-  const context = useMemo(() => {
-    const ctx = chargingContext();
-    const fromParam = params.get('booking') ? getBooking(params.get('booking')) : null;
-    const booking = fromParam && bookingStatus(fromParam) === 'PARKED' ? fromParam : ctx.booking;
-    return { booking, trip: ctx.trip };
-  }, [params]);
-
-  const [source, setSource] = useState(context.booking ? 'MY_EV' : 'HUB_VEHICLE');
-  const [data, setData] = useState(null);
+  const [hubs, setHubs] = useState([]);
   const [status, setStatus] = useState('loading');
-  const [hubId, setHubId] = useState(
-    params.get('hubId') ?? context.trip?.destinationHub?.id ?? context.trip?.pickupHub.id ?? context.booking?.hubId ?? '',
-  );
-  const [battery, setBattery] = useState(context.booking?.batteryNow != null ? String(context.booking.batteryNow) : '');
-  const [leaveBy, setLeaveBy] = useState(context.booking?.leaveBy ?? '');
+  const [hubId, setHubId] = useState(params.get('hubId') ?? '');
+  const [chargerId, setChargerId] = useState(params.get('chargerId') ?? '');
+  const [recommendedChargerId, setRecommendedChargerId] = useState('');
+  const [window, setWindow] = useState(() => {
+    const startRaw = Number(params.get('start'));
+    const endRaw = Number(params.get('end'));
+    if (Number.isFinite(startRaw) && Number.isFinite(endRaw) && endRaw > startRaw) {
+      return { start: startRaw, end: endRaw };
+    }
+    return defaultWindow();
+  });
+  const [vehicleCategory, setVehicleCategory] = useState('E_MOTORCYCLE');
+  const [vehicleLabel, setVehicleLabel] = useState('');
+  const [availability, setAvailability] = useState({ status: 'idle', data: null, error: null });
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [connectionError, setConnectionError] = useState(false);
+  const [submitError, setSubmitError] = useState(null);
 
   const load = useCallback(async () => {
     setStatus('loading');
     try {
-      const resources = await fetchHubResources();
-      setData({ hubs: resources.hubs, chargers: resources.charging });
+      const list = await fetchHubs();
+      setHubs(list);
+      setHubId((current) => current || list[0]?.id || 'hub-1');
       setStatus('ready');
     } catch {
       setStatus('error');
@@ -92,64 +69,105 @@ export default function UI09ChargingRequestPage() {
     load();
   }, [load]);
 
-  if (!context.booking && !context.trip) return <NotAtHub onBack={() => navigate(-1)} />;
+  // Live Postgres availability & auto-select [0] as Recommendation whenever hubId or window changes.
+  useEffect(() => {
+    if (!hubId || !window) {
+      setAvailability({ status: 'idle', data: null, error: null });
+      setRecommendedChargerId('');
+      return undefined;
+    }
 
-  const isMyEv = source === 'MY_EV';
-  const activeHubId = isMyEv ? context.booking.hubId : hubId || data?.hubs[0]?.id;
-  const hub = data?.hubs.find((h) => h.id === activeHubId) ?? null;
-  const vehicleText = isMyEv ? `Your EV · space ${context.booking.slotNumber}` : vehicleLabel(context.trip.vehicle);
-  const batteryValue = isMyEv ? (battery === '' ? null : Number(battery)) : tripBattery(context.trip, now);
-  const leave = timeToday(leaveBy, now);
+    const controller = new AbortController();
+    setAvailability({ status: 'loading', data: null, error: null });
 
-  const batteryError =
-    batteryValue == null || !Number.isInteger(batteryValue) || batteryValue < 0 || batteryValue > 100
-      ? 'Enter your battery level (0–100%).'
-      : batteryValue >= TARGET_BATTERY
-        ? `Charging is offered below ${TARGET_BATTERY}%.`
-        : null;
-  const leaveError = !leave ? 'Enter the time you plan to leave.' : leave <= now ? 'Choose a leave-by time later than now.' : null;
-  const errors = submitted ? { battery: batteryError, leaveBy: leaveError } : {};
-  const valid = !batteryError && !leaveError;
+    checkChargingAvailability(
+      { hubId, start: window.start, end: window.end },
+      { signal: controller.signal }
+    )
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setAvailability({ status: 'ready', data, error: null });
+        if (data?.isAvailable) {
+          const firstId = data.availableChargers?.[0]?.id ?? data.charger?.id ?? '';
+          setRecommendedChargerId(firstId);
+          setChargerId((current) => {
+            const requestedId = params.get('chargerId');
+            const keepParam =
+              requestedId &&
+              current === requestedId &&
+              data.availableChargers?.some((c) => c.id === current);
+            return keepParam ? current : firstId;
+          });
+        } else {
+          setRecommendedChargerId('');
+          setChargerId('');
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || err?.name === 'AbortError') return;
+        setAvailability({
+          status: 'error',
+          data: null,
+          error: err?.message || 'Could not check charger availability.',
+        });
+      });
 
-  // One open request per vehicle.
-  const existing = openSessions(now).find((s) => (isMyEv ? s.bookingCode === context.booking.code : s.vehicleLabel === vehicleText && !s.bookingCode));
-  const preview =
-    hub && valid ? previewCharging({ hub, chargers: data.chargers, battery: batteryValue, leaveBy, preferredChargerId: params.get('chargerId'), now }) : null;
-  const fromBooking = isMyEv && context.booking.needCharging;
+    return () => controller.abort();
+  }, [hubId, window?.start, window?.end]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const hub = hubs.find((h) => h.id === hubId) ?? null;
+
+  const chargerOptions = useMemo(() => {
+    if (!availability.data?.isAvailable) return [];
+    const list = availability.data.availableChargers ?? (availability.data.charger ? [availability.data.charger] : []);
+    return list.map((c, idx) => ({
+      value: c.id,
+      label: `${c.code} · Bay ${c.slotNumber} (${c.maxPowerKw}kW)${idx === 0 ? ' (Recommended)' : ''}`,
+      charger: c,
+    }));
+  }, [availability.data]);
+
+  const selectedCharger = useMemo(
+    () => chargerOptions.find((o) => o.value === chargerId)?.charger ?? null,
+    [chargerOptions, chargerId]
+  );
+
+  const availLoading = availability.status === 'loading';
+  const availFailed = availability.status === 'ready' && availability.data?.isAvailable === false;
+  const availOk = availability.status === 'ready' && availability.data?.isAvailable === true;
+  const nearbyHubs = availFailed ? availability.data?.alternatives?.nearbyHubs ?? [] : [];
+
+  const switchHub = (nextHubId) => {
+    setHubId(nextHubId);
+    setChargerId('');
+    setRecommendedChargerId('');
+    setSubmitError(null);
+  };
 
   const submit = async () => {
     setSubmitted(true);
-    setConnectionError(false);
-    if (!valid || !hub || existing) return;
+    setSubmitError(null);
+    if (!hub || !window || !availOk || !chargerId) return;
+
     setSubmitting(true);
     try {
-      const session = await submitCharging({
-        hub,
-        hubs: data.hubs,
-        chargers: data.chargers,
-        source,
-        vehicleLabel: vehicleText,
-        bookingCode: isMyEv ? context.booking.code : null,
-        battery: batteryValue,
-        leaveBy,
-        preferredChargerId: params.get('chargerId'),
+      const res = await submitCharging({
+        hubId: hub.id,
+        start: window.start,
+        end: window.end,
+        chargerId,
+        vehicleCategory,
+        vehicleLabel,
       });
-      if (session.status === 'REJECTED') {
-        navigate(`/student/charging/${session.id}`, { replace: true });
-        return;
-      }
       navigate('/student/result', {
         replace: true,
         state: {
           kind: 'charging',
           outcome: 'success',
-          heading: 'Charging request submitted',
-          body:
-            session.status === 'CONFIRMED'
-              ? `Charger ${session.chargerCode} is confirmed for ${fmtTime(session.assignedAt)}.`
-              : `You are number ${session.queuePosition} at Charger ${session.chargerCode} · estimated start ${fmtTime(session.queuedUntil)}.`,
-          note: 'You can review the details at any time.',
-          primary: { label: 'View charging session', to: `/student/charging/${session.id}` },
+          heading: 'Charging reserved',
+          body: `Charger ${res.chargerCode} (Bay ${res.slotNumber}) at ${res.hubName} · ${fmtWindow(window.start, window.end).replace(/ \d+ \w+ ·/, ' ·')}.`,
+          note: `Companion parking bay ${res.slotNumber} (${res.parkingBookingCode}) is included automatically. Plug in by ${fmtTime(res.arriveBy)}.`,
+          primary: { label: 'View charging session', to: `/student/charging/${res.sessionId}` },
         },
       });
     } catch (error) {
@@ -159,118 +177,171 @@ export default function UI09ChargingRequestPage() {
             kind: 'charging',
             outcome: 'failure',
             heading: 'Charging port unavailable',
-            body: 'Another student selected this port at the same time.',
-            note: 'Refresh availability and choose another option.',
-            primary: { label: 'Choose another port', to: `/student/hub/${hub.id}?tab=charging` },
+            body: error.message || 'Another student reserved this charger at the same time.',
+            note: 'Choose another charger or time window and try again.',
+            primary: { label: 'Try another charger', to: `/student/charging?hubId=${hubId}` },
           },
         });
       } else {
-        setConnectionError(true);
+        setSubmitError(error?.message || 'Connection error. Your request wasn’t sent — try again.');
       }
     } finally {
       setSubmitting(false);
     }
   };
 
+  if (status === 'error' || status === 'loading') {
+    return (
+      <>
+        <StudentTopBar title="Request charging" onBack={() => navigate(-1)} />
+        <PageBody>
+          <PageHeading title="Reserve EV charging" />
+          {status === 'error' ? (
+            <>
+              <Toast>Couldn’t load hubs</Toast>
+              <Button onClick={load}>Try again</Button>
+            </>
+          ) : (
+            <p className="text-sm text-hub-ink-muted">Loading hubs…</p>
+          )}
+        </PageBody>
+      </>
+    );
+  }
+
   return (
     <>
       <StudentTopBar title="Request charging" onBack={() => navigate(-1)} />
       <PageBody>
         <PageHeading
-          title="Request charging"
-          subtitle="Your vehicle is at the hub. We assign the port by battery level and leave time."
+          title="Reserve EV charging"
+          subtitle="Pick a hub and schedule. Your companion EV parking bay is bundled automatically."
         />
-        {connectionError && <Toast>Connection error. Your request wasn’t sent — try again.</Toast>}
-        {status === 'error' && (
-          <>
-            <Toast>Couldn’t load charging ports</Toast>
-            <Button size="sm" onClick={load}>
-              Try again
-            </Button>
-          </>
+
+        {submitError && (
+          <NoteCard tone="warning" title="Could not submit request">
+            {submitError}
+          </NoteCard>
         )}
 
-        <div className="flex flex-col gap-1 rounded-[20px] border border-hub-primary-deep bg-[#eefbec] px-4 py-3">
-          <p className="text-sm font-medium text-hub-primary-deep">
-            {isMyEv
-              ? `From booking ${context.booking.code} · checked in ${fmtTime(context.booking.checkedInAt)}`
-              : `Checked in at ${hub?.name ?? 'the hub'} · ${fmtTime(openedAt)}`}
-          </p>
-          <p className="text-xs text-hub-ink-muted">
-            {isMyEv
-              ? `Space ${context.booking.slotNumber} at ${context.booking.hubName}${fromBooking ? ' · you asked for charging.' : '.'}`
-              : `${vehicleText} is at the hub.`}
-          </p>
-        </div>
-
-        {data && (
-          <SelectField
-            label="HUB"
-            value={activeHubId}
-            disabled={isMyEv}
-            onChange={(e) => setHubId(e.target.value)}
-            options={data.hubs.map((h) => ({ value: h.id, label: h.id === activeHubId ? `${h.name} · you’re here` : h.name }))}
-          />
-        )}
+        <SelectField
+          label="HUB"
+          value={hubId}
+          onChange={(e) => switchHub(e.target.value)}
+          options={hubs.map((h) => ({ value: h.id, label: h.name }))}
+        />
 
         <div className="flex flex-col gap-1.5">
-          <span className="text-xs leading-[1.3] font-medium text-hub-ink-muted">VEHICLE SOURCE</span>
-          <div className="flex gap-2">
-            <FilterChip active={!isMyEv} disabled={!context.trip} className="disabled:cursor-not-allowed disabled:opacity-50" onClick={() => setSource('HUB_VEHICLE')}>
-              Hub vehicle
-            </FilterChip>
-            <FilterChip active={isMyEv} disabled={!context.booking} className="disabled:cursor-not-allowed disabled:opacity-50" onClick={() => setSource('MY_EV')}>
-              My EV
-            </FilterChip>
-          </div>
+          <span className="text-xs leading-[1.3] font-medium text-hub-ink-muted">DATE &amp; TIME</span>
+          <button
+            type="button"
+            onClick={() => setPickerOpen(true)}
+            className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl bg-hub-surface px-3.5 py-3.5 text-left ${
+              availFailed ? 'border-2 border-hub-reserved' : 'border border-hub-border'
+            }`}
+          >
+            <Icon name="reservations" size={18} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate text-base text-hub-ink">
+              {window ? fmtWindowArrow(window.start, window.end) : 'Choose a start and end time'}
+            </span>
+            <span className="text-lg text-hub-ink-muted" aria-hidden="true">
+              ›
+            </span>
+          </button>
+          <p
+            className={`flex items-center gap-1.5 text-xs ${
+              availLoading ? 'text-hub-ink-muted' : availOk ? 'text-hub-ink-muted' : 'text-hub-unavailable'
+            }`}
+            role="status"
+          >
+            <span
+              className={`size-1.5 shrink-0 rounded-full ${
+                availLoading ? 'bg-hub-reserved' : availOk ? 'bg-hub-available' : 'bg-hub-unavailable'
+              }`}
+            />
+            {availLoading
+              ? 'Checking charger availability…'
+              : availability.data?.message || availability.error || ''}
+          </p>
         </div>
 
-        {isMyEv ? (
-          <TextField
-            label="BATTERY NOW"
-            inputMode="numeric"
-            placeholder="Battery %"
-            value={battery}
-            error={errors.battery}
-            onChange={(e) => setBattery(e.target.value.replace(/[^\d]/g, '').slice(0, 3))}
+        <SelectField
+          label="CHARGER (AUTO-RECOMMENDED)"
+          placeholder={chargerOptions.length ? 'Select a charger' : 'No chargers free for this window'}
+          value={chargerId}
+          disabled={!chargerOptions.length || availLoading}
+          error={submitted && !chargerId ? 'Select an available charger.' : undefined}
+          onChange={(e) => setChargerId(e.target.value)}
+          options={chargerOptions.map((o) => ({ value: o.value, label: o.label }))}
+        />
+        {recommendedChargerId && chargerId && chargerId !== recommendedChargerId && selectedCharger && (
+          <p className="-mt-2 text-xs text-hub-ink-muted">
+            Selected {selectedCharger.code} · Bay {selectedCharger.slotNumber} ({selectedCharger.maxPowerKw}kW).
+          </p>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <SelectField
+            label="VEHICLE TYPE"
+            value={vehicleCategory}
+            onChange={(e) => setVehicleCategory(e.target.value)}
+            options={VEHICLE_CATEGORIES}
           />
-        ) : (
-          <TextField label="VEHICLE" readOnly value={`${context.trip.vehicle.code} · battery ${batteryValue}% (auto)`} error={errors.battery} />
-        )}
-        {isMyEv && context.booking.batteryNow != null && !errors.battery && (
-          <p className="-mt-2 text-xs text-hub-ink-muted">Filled in from your booking — update it if it has changed.</p>
+          <TextField
+            label="VEHICLE LABEL (OPT.)"
+            placeholder="e.g. 59-X1 123.45"
+            value={vehicleLabel}
+            onChange={(e) => setVehicleLabel(e.target.value)}
+          />
+        </div>
+
+        {availOk && selectedCharger && (
+          <NoteCard tone="success" title={`Charger ${selectedCharger.code} · Bay ${selectedCharger.slotNumber}`}>
+            {`${selectedCharger.maxPowerKw}kW port at ${hub?.name}.\nCompanion EV parking bay is included. Plug in within ${PORT_HOLD_MINUTES} minutes of ${fmtTime(window.start)}.`}
+          </NoteCard>
         )}
 
-        <TextField label="LEAVE BY" type="time" value={leaveBy} error={errors.leaveBy} onChange={(e) => setLeaveBy(e.target.value)} />
+        {availFailed && (
+          <NoteCard tone="warning" title="No charging ports free here">
+            {availability.data?.message}
+          </NoteCard>
+        )}
 
-        {existing ? (
-          <>
-            <NoteCard tone="warning" title="You already have a charging request">
-              {`Charger ${existing.chargerCode} at ${existing.hubName}. Cancel it before sending a new one.`}
-            </NoteCard>
-            <Button className="!h-10" onClick={() => navigate(`/student/charging/${existing.id}`)}>
-              View charging session
-            </Button>
-          </>
+        {availFailed && nearbyHubs.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            {nearbyHubs.map((alt) => (
+              <Button key={alt.hubId} variant="secondary" className="!h-10" onClick={() => switchHub(alt.hubId)}>
+                Switch to {alt.hubName} ({alt.details})
+              </Button>
+            ))}
+          </div>
         ) : (
-          <>
-            {submitted && !valid ? (
-              <NoteCard title="Complete required fields">
-                {batteryError ? 'Enter your battery level so we can rank your request.' : 'Enter the time you plan to leave.'}
-              </NoteCard>
-            ) : (
-              preview && (
-                <NoteCard tone={preview.state === 'REJECTED' ? 'danger' : 'neutral'} title={preview.title}>
-                  {preview.description}
-                </NoteCard>
-              )
-            )}
-            <Button className="!h-10" loading={submitting} disabled={status !== 'ready'} onClick={submit}>
-              {fromBooking ? 'Confirm charging' : 'Submit charging request'}
-            </Button>
-          </>
+          <Button
+            className="!h-10"
+            loading={submitting}
+            disabled={availLoading || !availOk || !chargerId}
+            onClick={submit}
+          >
+            Confirm charging
+          </Button>
         )}
       </PageBody>
+
+      <SchedulePopup
+        open={pickerOpen}
+        title="Schedule charging"
+        hubName={hub?.name ?? ''}
+        initial={window}
+        checkAsync={async (start, end, { signal }) => {
+          const res = await checkChargingAvailability({ hubId, start, end }, { signal });
+          return { ok: Boolean(res?.isAvailable), message: res?.message };
+        }}
+        onCancel={() => setPickerOpen(false)}
+        onConfirm={(start, end) => {
+          setWindow({ start, end });
+          setPickerOpen(false);
+        }}
+      />
     </>
   );
 }

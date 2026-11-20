@@ -41,7 +41,41 @@ export const config = {
     type: process.env.DATABASE_TYPE || 'mock',
     url: process.env.DATABASE_URL,
   },
+  parkingPolicy: {
+    minDurationMinutes: 30,
+    maxDurationHours: 4,
+    maxChargerBayParkingHours: 4,
+    arriveGraceMinutes: 15,
+    earlyCheckInMinutes: 0,
+    freeCancellationHours: 1,
+    clockToleranceSeconds: 60,
+    maxExtensionHours: 2,
+    advanceCapacityRatio: 0.5,
+    advanceQuotaRatio: 0.5,
+    minAdvanceQuotaSlots: 1,
+  },
+  noShowPolicy: {
+    maxNoShowsAllowed: 3,
+    penaltyWindowDays: 15,
+    penaltyDurationDays: 7,
+  },
+  chargingPolicy: {
+    targetBattery: 80,
+    priorityBattery: 30,
+    minDurationMinutes: 30,
+    maxDurationHours: 4,
+    portHoldMinutes: 15,
+    clockToleranceSeconds: 60,
+    leavingSoonThresholdHours: 2,
+    simulatedPlugInSeconds: 30,
+    simulatedSecondsPerPercent: 6,
+    sweeperIntervalMs: 60_000,
+  },
 };
+
+export const parkingPolicy = config.parkingPolicy;
+export const noShowPolicy = config.noShowPolicy;
+export const chargingPolicy = config.chargingPolicy;
 
 export type AppConfig = typeof config;
 export default config;

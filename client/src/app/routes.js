@@ -5,6 +5,8 @@ export const APP_ROUTES = {
   HOME: '/',
   SEARCH: '/student/search',
   STUDENT_HUB_DETAIL: '/student/hub/:id',
+  STUDENT_HUB_VEHICLE: '/student/hub/:id/vehicle',
+  STUDENT_HUB_PARKING_CHARGING: '/student/hub/:id/parking-charging',
   VEHICLE_DETAIL: '/student/vehicle/:id',
   RESERVATIONS: '/student/reservations',
   RESERVATION_HOLD: '/student/reservations/active',

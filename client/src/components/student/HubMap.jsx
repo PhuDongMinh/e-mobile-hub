@@ -11,6 +11,7 @@ import pinRideSelected from '../../assets/figma/map-pin-ride-selected.svg';
 import pinRide from '../../assets/figma/map-pin-ride.svg';
 
 const PINS = {
+  vehicle: { default: pinRide, selected: pinRideSelected },
   ride: { default: pinRide, selected: pinRideSelected },
   park: { default: pinPark, selected: pinParkSelected },
   charge: { default: pinCharge, selected: pinChargeSelected },

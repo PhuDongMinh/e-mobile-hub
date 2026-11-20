@@ -1,14 +1,13 @@
 import bcrypt from 'bcrypt';
 import { Role, UserStatus } from '@e-mobile-hub/shared/domain/enum';
-import { IUserRepository } from './repository/user.repo.js';
-import { userMockRepository } from './repository/user.mock.repo.js';
+import type { IUserRepository } from './repository/user.repo.js';
 import { CreateStaffRequestDto } from './user.dto.js';
 import { User } from './user.model.js';
-import { UserErrorCode, AuthErrorCode } from '@e-mobile-hub/shared/domain/error-codes'; 
+import { UserErrorCode, AuthErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { BadRequestError, ConflictError, NotFoundError } from '../../core/errors/app.error.js';
 
 export class UserService {
-  constructor(private readonly userRepo: IUserRepository = userMockRepository) {}
+  constructor(private readonly userRepo: IUserRepository) {}
 
   async createStaffAccount(dto: CreateStaffRequestDto): Promise<Omit<User, 'passwordHash'>> {
     const { email, password, fullName, role, managedHubId, phoneNumber } = dto;
@@ -74,5 +73,3 @@ export class UserService {
     return safeUser;
   }
 }
-
-export const userService = new UserService();

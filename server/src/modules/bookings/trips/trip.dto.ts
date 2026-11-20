@@ -43,6 +43,18 @@ export interface ConfirmReturnRequestDto {
   returnHubId: string;
   parkingSlot?: string;
   parkingSpaceId?: string;
+  endBatterySoc?: number;
+}
+
+export interface TripAutoChargingSummaryDto {
+  triggered: boolean;
+  sessionId?: string | null;
+  chargerCode?: string | null;
+  slotNumber?: string | null;
+  scheduledStartTime?: string | null;
+  endBatterySoc: number;
+  thresholdPercent: number;
+  appliedPolicyName?: string | null;
 }
 
 export interface TripSummaryResponseDto {
@@ -79,5 +91,6 @@ export interface TripSummaryResponseDto {
   batteryUsed: number;
   startedAt: number;
   endedAt: number;
+  autoCharging?: TripAutoChargingSummaryDto;
 }
 

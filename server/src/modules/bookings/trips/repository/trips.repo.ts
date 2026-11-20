@@ -1,9 +1,46 @@
+import { TripStatus } from '@e-mobile-hub/shared/domain/enum';
 import { IBaseRepository } from '../../../../core/interfaces/base.repository.js';
+import { Hub } from '../../../hubs/hub.model.js';
+import { ParkingSpace } from '../../../parking/parking.model.js';
+import { Vehicle, VehicleReservation, VehicleType } from '../../../vehicles/vehicle.model.js';
 import { Trip } from '../trip.model.js';
+
+export interface TripRecord extends Trip {
+  vehicle?: (Vehicle & { vehicleType?: VehicleType | null | undefined }) | null | undefined;
+  startHub?: Hub | null | undefined;
+  endHub?: Hub | null | undefined;
+  endParkingSpace?: ParkingSpace | null | undefined;
+  reservation?:
+    | (VehicleReservation & { destinationHub?: Hub | null | undefined })
+    | null
+    | undefined;
+}
+
+export interface ConfirmReturnTxParams {
+  tripId: string;
+  reservationId: string;
+  vehicleId: string;
+  returnHubId: string;
+  preferredSpaceId?: string | undefined;
+  endTime: Date;
+  distanceKm: number;
+  endBatterySoc: number;
+}
 
 export interface ITripRepository extends IBaseRepository<Trip> {
   findByUserId(userId: string): Promise<Trip[]>;
-  findActiveByUserId(userId: string): Promise<Trip | null>;
+  findActiveByUserId(userId: string): Promise<TripRecord | null>;
   findByReservationId(reservationId: string): Promise<Trip | null>;
+  findByIdDetailed(tripId: string): Promise<TripRecord | null>;
+  listDetailed(filter?: {
+    userId?: string | undefined;
+    status?: TripStatus | undefined;
+  }): Promise<TripRecord[]>;
+  findHubById(hubId: string): Promise<Hub | null>;
+  listActiveHubs(): Promise<Hub[]>;
+  findAvailableReturnSpaces(hubId: string): Promise<ParkingSpace[]>;
+  confirmReturnTx(params: ConfirmReturnTxParams): Promise<{
+    trip: TripRecord;
+    assignedSpace: ParkingSpace;
+  }>;
 }
-

@@ -8,23 +8,53 @@ import Icon from '../../components/ui/Icon.jsx';
 import SelectField from '../../components/ui/SelectField.jsx';
 import TextField from '../../components/ui/TextField.jsx';
 import Toast from '../../components/ui/Toast.jsx';
-import { distanceMeters, fetchHubParking, fetchHubResources } from '../../services/hubService.js';
+import { distanceMeters, fetchHubs } from '../../services/hubService.js';
 import {
   ARRIVE_GRACE,
   FREE_CANCEL_BEFORE,
+  MIN_WINDOW,
   SlotTakenError,
-  checkWindow,
+  checkParkingAvailability,
   createBooking,
+  createBundledParkingCharging,
   eligibleSlots,
+  fetchParkingSlots,
+  prepareChargingBooking,
+  slotKind,
   slotTitle,
-  suggestAlternatives,
 } from '../../services/parkingService.js';
-import { ceilTo, dayOffset, fmtDayMonth, fmtTime, fmtWindow, fmtWindowArrow, HOUR, MINUTE, timeToday } from '../../utils/time.js';
+import { DAY, HOUR, MINUTE, ceilTo, dayOffset, fmtTime, fmtWindow, fmtWindowArrow, setVnClock } from '../../utils/time.js';
+
+const VEHICLE_CATEGORIES = [
+  { value: 'E_MOTORCYCLE', label: 'E-motorcycle' },
+  { value: 'E_BIKE', label: 'E-bike' },
+  { value: 'E_MOPED', label: 'E-moped' },
+];
 
 const defaultWindow = () => {
-  const start = ceilTo(Date.now() + 5 * MINUTE, 15).getTime();
+  const start = ceilTo(Date.now() + 10 * MINUTE, 15).getTime();
   return { start, end: start + 2 * HOUR };
 };
+
+function initialWindowFromParams(params) {
+  const startRaw = Number(params.get('start'));
+  const endRaw = Number(params.get('end'));
+  if (Number.isFinite(startRaw) && Number.isFinite(endRaw) && endRaw > startRaw) {
+    return { start: startRaw, end: endRaw };
+  }
+  return params.get('slotId') ? defaultWindow() : null;
+}
+
+function resolveTimeInWindow(hhmm, rangeStartMs) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm ?? '').trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h > 23 || m > 59) return null;
+  let ts = setVnClock(rangeStartMs, h, m).getTime();
+  if (ts < rangeStartMs) ts += DAY;
+  return ts;
+}
 
 function Switch({ checked, onChange, label }) {
   return (
@@ -41,31 +71,34 @@ function Switch({ checked, onChange, label }) {
   );
 }
 
-// 23 — Reserve Parking (Default · Validation Error · Time Slot Full · Tomorrow · Need Charging · Cannot Book).
+// UI-08 — Reserve Parking (PostgreSQL availability, auto-recommendation [0] + dropdown override, Use Case B bundling).
 export default function UI08ParkingReservationPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [data, setData] = useState(null); // { hubs, chargers, parking (all bays, raw) }
-  const [slots, setSlots] = useState([]); // bookable bays of the selected hub (with descriptions)
+  const [hubs, setHubs] = useState([]);
+  const [slots, setSlots] = useState([]);
   const [status, setStatus] = useState('loading');
   const [hubId, setHubId] = useState(params.get('hubId') ?? '');
   const [slotId, setSlotId] = useState(params.get('slotId') ?? '');
-  // A window is suggested when the student arrives from a specific bay; otherwise they pick one.
-  const [window, setWindow] = useState(() => (params.get('slotId') ? defaultWindow() : null));
+  const [recommendedId, setRecommendedId] = useState('');
+  const [window, setWindow] = useState(() => initialWindowFromParams(params));
   const [needCharging, setNeedCharging] = useState(params.get('charging') === '1');
-  const [battery, setBattery] = useState('');
-  const [leaveBy, setLeaveBy] = useState('');
+  const [chgStartStr, setChgStartStr] = useState('');
+  const [chgEndStr, setChgEndStr] = useState('');
+  const [vehicleCategory, setVehicleCategory] = useState('E_MOTORCYCLE');
+  const [vehicleLabel, setVehicleLabel] = useState('');
+  const [availability, setAvailability] = useState({ status: 'idle', data: null, error: null });
   const [submitted, setSubmitted] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [connectionError, setConnectionError] = useState(false);
+  const [submitError, setSubmitError] = useState(null);
 
   const load = useCallback(async () => {
     setStatus('loading');
     try {
-      const resources = await fetchHubResources();
-      setData({ hubs: resources.hubs, chargers: resources.charging, parking: resources.parking });
-      setHubId((current) => current || resources.hubs[0]?.id || '');
+      const list = await fetchHubs();
+      setHubs(list);
+      setHubId((current) => current || list[0]?.id || 'hub-1');
       setStatus('ready');
     } catch {
       setStatus('error');
@@ -76,109 +109,259 @@ export default function UI08ParkingReservationPage() {
     load();
   }, [load]);
 
-  // Bays of the selected hub.
+  // Fetch plain parking slots metadata from PostgreSQL whenever hub changes.
   useEffect(() => {
     if (!hubId) return undefined;
-    let alive = true;
-    fetchHubParking(hubId)
+    const controller = new AbortController();
+    fetchParkingSlots(hubId, { includeCharging: false, signal: controller.signal })
       .then((list) => {
-        if (!alive) return;
-        setSlots(list);
-        setSlotId((current) => (eligibleSlots(list).some((s) => s.id === current) ? current : ''));
+        if (!controller.signal.aborted) setSlots(list);
       })
-      .catch(() => alive && setStatus('error'));
-    return () => {
-      alive = false;
-    };
+      .catch((err) => {
+        if (err?.name !== 'AbortError') setSlots([]);
+      });
+    return () => controller.abort();
   }, [hubId]);
 
-  const hub = data?.hubs.find((h) => h.id === hubId) ?? null;
-  const bookable = eligibleSlots(slots);
-  const slot = bookable.find((s) => s.id === slotId) ?? null;
-  const hubHasChargers = Boolean(data?.chargers.some((c) => c.hubId === hubId));
-  const check = useMemo(
-    () => (slot && window ? checkWindow({ hubId, slot, slots, start: window.start, end: window.end }) : null),
-    [hubId, slot, slots, window],
-  );
+  // Auto-fill Charging Window equal to Parking Window whenever window changes or Need Charging toggles on.
+  useEffect(() => {
+    if (!window) {
+      setChgStartStr('');
+      setChgEndStr('');
+      return;
+    }
+    setChgStartStr(fmtTime(window.start));
+    setChgEndStr(fmtTime(window.end));
+  }, [window?.start, window?.end, needCharging]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The nearest other hub with a bookable bay ("Try Dorm B Hub" / "Try another hub").
-  const otherHub = useMemo(() => {
-    if (!data || !hub) return null;
-    return (
-      data.hubs
-        .filter((h) => h.id !== hub.id && data.parking.some((p) => p.hubId === h.id && p.status === 'AVAILABLE' && p.allocationType !== 'SHARED_ONLY'))
-        .map((h) => ({ h, d: distanceMeters({ lat: hub.latitude, lng: hub.longitude }, { lat: h.latitude, lng: h.longitude }) }))
-        .sort((a, b) => a.d - b.d)[0]?.h ?? null
-    );
-  }, [data, hub]);
+  // Live availability & auto-recommendation [0] when Hub, Window, or NeedCharging changes.
+  useEffect(() => {
+    if (!hubId || !window) {
+      setAvailability({ status: 'idle', data: null, error: null });
+      setRecommendedId('');
+      return undefined;
+    }
+    const controller = new AbortController();
+    setAvailability({ status: 'loading', data: null, error: null });
 
-  const batteryValue = battery === '' ? null : Number(battery);
+    const run = async () => {
+      try {
+        if (needCharging) {
+          const data = await prepareChargingBooking(
+            { hubId, start: window.start, end: window.end },
+            { signal: controller.signal }
+          );
+          if (controller.signal.aborted) return;
+          setAvailability({ status: 'ready', data, error: null });
+          if (data?.isAvailable) {
+            const firstId = data.availableCandidates?.[0]?.slot?.id ?? data.resolvedSlot?.id ?? '';
+            setRecommendedId(firstId);
+            setSlotId((current) => {
+              const requestedStillFree =
+                params.get('slotId') &&
+                current === params.get('slotId') &&
+                data.availableCandidates?.some((c) => c.slot?.id === current);
+              return requestedStillFree ? current : firstId;
+            });
+          } else {
+            setRecommendedId('');
+            setSlotId('');
+          }
+        } else {
+          const data = await checkParkingAvailability(
+            { hubId, start: window.start, end: window.end },
+            { signal: controller.signal }
+          );
+          if (controller.signal.aborted) return;
+          setAvailability({ status: 'ready', data, error: null });
+          if (data?.isAvailable) {
+            const firstId = data.availableSlots?.[0]?.id ?? data.slot?.id ?? '';
+            setRecommendedId(firstId);
+            setSlotId((current) => {
+              const requestedStillFree =
+                params.get('slotId') &&
+                current === params.get('slotId') &&
+                data.availableSlots?.some((s) => s.id === current);
+              return requestedStillFree ? current : firstId;
+            });
+          } else {
+            setRecommendedId('');
+            setSlotId('');
+          }
+        }
+      } catch (err) {
+        if (controller.signal.aborted || err?.name === 'AbortError') return;
+        setAvailability({ status: 'error', data: null, error: err?.message || 'Failed to check availability' });
+      }
+    };
+
+    run();
+    return () => controller.abort();
+  }, [hubId, window?.start, window?.end, needCharging]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const hub = hubs.find((h) => h.id === hubId) ?? null;
+
+  // Build dropdown options depending on whether window & needCharging are active.
+  const spaceOptions = useMemo(() => {
+    if (needCharging) {
+      const candidates = availability.data?.isAvailable ? availability.data.availableCandidates ?? [] : [];
+      return candidates.map((c, idx) => ({
+        value: c.slot.id,
+        label: `${c.slot.slotNumber} · ${c.charger.code} (${c.charger.maxPowerKw}kW)${idx === 0 ? ' (Recommended)' : ''}`,
+        candidate: c,
+      }));
+    }
+    if (window && availability.data?.isAvailable && Array.isArray(availability.data.availableSlots)) {
+      return availability.data.availableSlots.map((s, idx) => ({
+        value: s.id,
+        label: slotTitle(s, { recommended: idx === 0 }),
+        slot: s,
+      }));
+    }
+    return eligibleSlots(slots).map((s) => ({
+      value: s.id,
+      label: slotTitle(s),
+      slot: s,
+    }));
+  }, [needCharging, window, availability.data, slots]);
+
+  const selectedCandidate = useMemo(() => {
+    if (!needCharging) return null;
+    const found = spaceOptions.find((opt) => opt.value === slotId)?.candidate;
+    if (found) return found;
+    if (availability.data?.isAvailable && availability.data.resolvedSlot) {
+      return { slot: availability.data.resolvedSlot, charger: availability.data.resolvedCharger };
+    }
+    return null;
+  }, [needCharging, spaceOptions, slotId, availability.data]);
+
+  const selectedPlainSlot = useMemo(() => {
+    if (needCharging) return null;
+    return spaceOptions.find((opt) => opt.value === slotId)?.slot ?? null;
+  }, [needCharging, spaceOptions, slotId]);
+
+  const chargingWindow = useMemo(() => {
+    if (!needCharging || !window) return null;
+    const cs = resolveTimeInWindow(chgStartStr, window.start);
+    const ce = resolveTimeInWindow(chgEndStr, window.start);
+    return { start: cs, end: ce };
+  }, [needCharging, window, chgStartStr, chgEndStr]);
+
+  const chargingWindowError = useMemo(() => {
+    if (!needCharging || !window) return null;
+    if (!chargingWindow?.start || !chargingWindow?.end) return 'Enter HH:MM charging start and end times.';
+    if (chargingWindow.end <= chargingWindow.start) return 'Charging end must be after start.';
+    if (chargingWindow.end - chargingWindow.start < MIN_WINDOW) return 'Charging window must be at least 30 minutes.';
+    if (chargingWindow.start < window.start || chargingWindow.end > window.end) {
+      return 'Charging window must stay within your parking time.';
+    }
+    return null;
+  }, [needCharging, window, chargingWindow]);
+
+  // Nearest alternative hubs when current hub is full.
+  const nearbyAlternatives = useMemo(() => {
+    if (needCharging && availability.data?.isAvailable === false) {
+      return availability.data.nearbyAlternatives ?? [];
+    }
+    if (!needCharging && availability.data?.isAvailable === false && hub) {
+      return hubs
+        .filter((h) => h.id !== hub.id)
+        .map((h) => ({
+          hubId: h.id,
+          hubName: h.name,
+          distance:
+            typeof hub.latitude === 'number' && typeof h.latitude === 'number'
+              ? distanceMeters({ lat: hub.latitude, lng: hub.longitude }, { lat: h.latitude, lng: h.longitude })
+              : 0,
+        }))
+        .sort((a, b) => a.distance - b.distance);
+    }
+    return [];
+  }, [needCharging, availability.data, hub, hubs]);
+
   const errors = {
-    slot: submitted && !slot ? 'Parking space is required.' : null,
     window: submitted && !window ? 'Select a start and an end time.' : null,
-    battery:
-      submitted && needCharging && (batteryValue == null || !Number.isInteger(batteryValue) || batteryValue < 0 || batteryValue > 100)
-        ? 'Enter your battery level (0–100%).'
-        : null,
-    leaveBy: submitted && needCharging && !timeToday(leaveBy) ? 'Enter a time like 17:30.' : null,
+    slot: submitted && window && !slotId ? (needCharging ? 'No charging bay available.' : 'Parking space is required.') : null,
+    charging: submitted && needCharging ? chargingWindowError : null,
   };
   const hasErrors = Object.values(errors).some(Boolean);
-  const conflict = check?.kind === 'conflict';
-  const advanceFull = check?.kind === 'advanceFull' || check?.kind === 'paused';
-  const suggestions = conflict ? suggestAlternatives({ hubId, slot, slots, start: window.start, end: window.end }) : null;
+  const availLoading = availability.status === 'loading';
+  const availFailed = availability.status === 'ready' && availability.data?.isAvailable === false;
+  const availOk = availability.status === 'ready' && availability.data?.isAvailable === true;
 
   const switchHub = (id) => {
     setHubId(id);
     setSlotId('');
+    setRecommendedId('');
+    setSubmitError(null);
   };
 
   const submit = async () => {
     setSubmitted(true);
-    setConnectionError(false);
-    const missing =
-      !slot ||
-      !window ||
-      (needCharging && (batteryValue == null || !Number.isInteger(batteryValue) || batteryValue < 0 || batteryValue > 100 || !timeToday(leaveBy)));
-    if (missing || !check?.ok) return;
+    setSubmitError(null);
+    if (!hub || !window || !slotId || !availOk || chargingWindowError) return;
+
     setSubmitting(true);
     try {
-      const booking = await createBooking({
-        hub,
-        slot,
-        slots,
-        start: window.start,
-        end: window.end,
-        needCharging: needCharging && hubHasChargers,
-        batteryNow: needCharging ? batteryValue : null,
-        leaveBy: needCharging ? leaveBy : null,
-      });
-      navigate('/student/result', {
-        replace: true,
-        state: {
-          kind: 'parking',
-          outcome: 'success',
-          heading: 'Parking reserved',
-          body: `Space ${booking.slotNumber} at ${booking.hubName} · ${fmtWindow(booking.start, booking.end).replace(/ \d+ \w+ ·/, ' ·')}.`,
-          note: `Arrive by ${fmtTime(booking.start + ARRIVE_GRACE)} — the space is held for 15 minutes. Free cancellation until ${fmtTime(
-            booking.start - FREE_CANCEL_BEFORE,
-          )}.`,
-          primary: { label: 'View reservation', to: `/student/parking/${booking.code}` },
-        },
-      });
+      if (needCharging) {
+        const res = await createBundledParkingCharging({
+          hubId: hub.id,
+          slotId: selectedCandidate?.slot?.id ?? slotId,
+          chargerId: selectedCandidate?.charger?.id,
+          parkingStart: window.start,
+          parkingEnd: window.end,
+          chargingStart: chargingWindow.start,
+          chargingEnd: chargingWindow.end,
+          vehicleCategory,
+          vehicleLabel,
+        });
+        navigate('/student/result', {
+          replace: true,
+          state: {
+            kind: 'parking',
+            outcome: 'success',
+            heading: 'Parking & charging reserved',
+            body: `Space ${res.slotNumber} + Charger ${res.chargerCode} at ${res.hubName} · ${fmtWindow(window.start, window.end).replace(/ \d+ \w+ ·/, ' ·')}.`,
+            note: `Both ${res.parkingBookingCode} and charging ${res.sessionId} are confirmed. Arrive by ${fmtTime(res.arriveBy)}.`,
+            primary: { label: 'View reservation', to: `/student/parking/${res.parkingBookingCode}` },
+          },
+        });
+      } else {
+        const booking = await createBooking({
+          hubId: hub.id,
+          slotId,
+          start: window.start,
+          end: window.end,
+          vehicleCategory,
+        });
+        navigate('/student/result', {
+          replace: true,
+          state: {
+            kind: 'parking',
+            outcome: 'success',
+            heading: 'Parking reserved',
+            body: `Space ${booking.slotNumber} at ${booking.hubName} · ${fmtWindow(booking.start, booking.end).replace(/ \d+ \w+ ·/, ' ·')}.`,
+            note: `Arrive by ${fmtTime(booking.arriveBy ?? booking.start + ARRIVE_GRACE)} — held for 15 minutes. Free cancellation until ${fmtTime(
+              booking.freeCancellationUntil ?? booking.start - FREE_CANCEL_BEFORE
+            )}.`,
+            primary: { label: 'View reservation', to: `/student/parking/${booking.code}` },
+          },
+        });
+      }
     } catch (error) {
       if (error instanceof SlotTakenError) {
         navigate('/student/result', {
           state: {
             kind: 'parking',
             outcome: 'failure',
-            heading: 'Space just taken',
-            body: 'This parking space was reserved by another student.',
-            note: 'Refresh availability and choose another option.',
-            primary: { label: 'View available spaces', to: `/student/hub/${hubId}?tab=parking` },
+            heading: needCharging ? 'Charging bay unavailable' : 'Space just taken',
+            body: error.message || 'This bay was reserved by another student.',
+            note: 'Choose another available time or space and try again.',
+            primary: { label: 'Reserve another space', to: `/student/parking?hubId=${hubId}` },
           },
         });
       } else {
-        setConnectionError(true);
+        setSubmitError(error?.message || 'Could not complete reservation. Please try again.');
       }
     } finally {
       setSubmitting(false);
@@ -193,7 +376,7 @@ export default function UI08ParkingReservationPage() {
           <PageHeading title="Reserve a parking space" />
           {status === 'error' ? (
             <>
-              <Toast>Couldn’t load hubs and parking spaces</Toast>
+              <Toast>Couldn’t load hubs</Toast>
               <Button onClick={load}>Try again</Button>
             </>
           ) : (
@@ -204,86 +387,56 @@ export default function UI08ParkingReservationPage() {
     );
   }
 
-  // Summary card + actions below the form, by state.
   let summary;
   let actions;
-  if (hasErrors || (submitted && (!slot || !window))) {
+  if (submitError) {
+    summary = (
+      <NoteCard tone="warning" title="Reservation not allowed">
+        {submitError}
+      </NoteCard>
+    );
+  } else if (availFailed) {
+    summary = (
+      <NoteCard tone="warning" title={needCharging ? 'No charging bay available' : 'Unavailable for this window'}>
+        {availability.data?.message}
+      </NoteCard>
+    );
+    if (nearbyAlternatives.length > 0) {
+      actions = (
+        <>
+          {nearbyAlternatives.slice(0, 2).map((alt) => (
+            <Button key={alt.hubId} variant="secondary" className="!h-10" onClick={() => switchHub(alt.hubId)}>
+              Try {alt.hubName}
+              {alt.availablePorts ? ` (${alt.availablePorts} free)` : ''}
+            </Button>
+          ))}
+        </>
+      );
+    }
+  } else if (availOk && window && !chargingWindowError) {
+    const tomorrow = dayOffset(window.start) === 1;
+    if (needCharging && selectedCandidate) {
+      summary = (
+        <NoteCard title={`EV Bay ${selectedCandidate.slot.slotNumber} + ${selectedCandidate.charger.code}`}>
+          {`${hub?.name} · ${fmtWindow(window.start, window.end)}\nCharging ${chgStartStr}–${chgEndStr} · ${selectedCandidate.charger.maxPowerKw}kW\nBoth parking and charging confirm immediately when you reserve.`}
+        </NoteCard>
+      );
+    } else if (selectedPlainSlot) {
+      summary = (
+        <NoteCard title={tomorrow ? `Advance booking · ${hub?.name}` : `${hub?.name} · Space ${selectedPlainSlot.slotNumber}`}>
+          {`${fmtWindow(window.start, window.end)} · arrive by ${fmtTime(window.start + ARRIVE_GRACE)}\nFree cancellation until ${fmtTime(
+            window.start - FREE_CANCEL_BEFORE
+          )}`}
+        </NoteCard>
+      );
+    }
+  } else if (submitted && hasErrors) {
     summary = (
       <NoteCard title="Complete required fields">
-        {!slot || !window ? 'Choose a parking space and a time window.' : 'Enter your battery level and leave-by time.'}
-      </NoteCard>
-    );
-  } else if (conflict) {
-    const lines = [];
-    if (suggestions.otherSlot) lines.push(`${suggestions.otherSlot.slotNumber} is free for ${fmtTime(window.start)}–${fmtTime(window.end)}.`);
-    if (suggestions.shorter) lines.push(`Or keep ${slot.slotNumber} for ${fmtTime(suggestions.shorter.start)}–${fmtTime(suggestions.shorter.end)}.`);
-    if (!lines.length) lines.push('No other space here is free for this window.');
-    summary = (
-      <NoteCard tone="warning" title={`${slot.slotNumber} isn’t free for this window`}>
-        {lines.join('\n')}
-      </NoteCard>
-    );
-    actions = (
-      <>
-        {suggestions.otherSlot && (
-          <Button className="!h-10" onClick={() => setSlotId(suggestions.otherSlot.id)}>
-            Switch to {suggestions.otherSlot.slotNumber}
-          </Button>
-        )}
-        {suggestions.shorter && (
-          <Button variant={suggestions.otherSlot ? 'secondary' : 'primary'} className="!h-10" onClick={() => setWindow(suggestions.shorter)}>
-            Keep {slot.slotNumber} for {fmtTime(suggestions.shorter.start)}–{fmtTime(suggestions.shorter.end)}
-          </Button>
-        )}
-        {otherHub && (
-          <Button variant="secondary" className="!h-10" onClick={() => switchHub(otherHub.id)}>
-            Try {otherHub.name}
-          </Button>
-        )}
-      </>
-    );
-  } else if (advanceFull) {
-    const toToday = () => {
-      const w = defaultWindow();
-      setWindow({ start: w.start, end: w.start + (window.end - window.start) });
-    };
-    summary = (
-      <NoteCard tone="warning" title="Can’t book tomorrow here">
-        {check.kind === 'paused'
-          ? check.message
-          : `All advance spaces at ${hub.name} for ${fmtDayMonth(window.start)} are taken. Half the spaces are kept for same-day parking.`}
-      </NoteCard>
-    );
-    actions = (
-      <>
-        <Button className="!h-10" onClick={toToday}>
-          Book for today instead
-        </Button>
-        {otherHub && check.kind === 'advanceFull' && (
-          <Button variant="secondary" className="!h-10" onClick={() => switchHub(otherHub.id)}>
-            Try another hub
-          </Button>
-        )}
-      </>
-    );
-  } else if (check?.ok) {
-    const tomorrow = dayOffset(window.start) === 1;
-    summary = (
-      <NoteCard title={tomorrow ? `Advance booking · ${hub.name}` : `${hub.name} · Space ${slot.slotNumber}`}>
-        {`${fmtWindow(window.start, window.end)} · arrive by ${fmtTime(window.start + ARRIVE_GRACE)}\nFree cancellation until ${fmtTime(
-          window.start - FREE_CANCEL_BEFORE,
-        )}`}
-        {needCharging && hubHasChargers ? `\nCharging request is created when your vehicle checks in.` : ''}
+        {errors.charging || errors.window || errors.slot}
       </NoteCard>
     );
   }
-
-  const helper = check && (
-    <p className={`flex items-center gap-1.5 text-xs ${check.ok ? 'text-hub-ink-muted' : 'text-hub-unavailable'}`} role="status">
-      <span className={`size-1.5 shrink-0 rounded-full ${check.ok ? 'bg-hub-available' : 'bg-hub-unavailable'}`} />
-      {check.message}
-    </p>
-  );
 
   return (
     <>
@@ -294,24 +447,16 @@ export default function UI08ParkingReservationPage() {
           subtitle={
             submitted && hasErrors
               ? 'Fix the highlighted fields before reserving.'
-              : hubHasChargers
-                ? 'Choose a hub, a space and a time. EV spaces can add charging.'
-                : 'Choose a hub, a space and a time. You can book up to 1 day ahead.'
+              : 'Choose a hub and time window. The best free bay is picked for you.'
           }
           subtitleTone={submitted && hasErrors ? 'danger' : 'muted'}
         />
-        {connectionError && <Toast>Connection error. Your choices are kept — try again.</Toast>}
-
-        <SelectField label="HUB" value={hubId} onChange={(e) => switchHub(e.target.value)} options={data.hubs.map((h) => ({ value: h.id, label: h.name }))} />
 
         <SelectField
-          label="PARKING SPACE"
-          placeholder={bookable.length ? 'Select a parking space' : 'No bookable spaces at this hub'}
-          value={slotId}
-          disabled={!bookable.length}
-          error={errors.slot}
-          onChange={(e) => setSlotId(e.target.value)}
-          options={bookable.map((s) => ({ value: s.id, label: slotTitle(s) }))}
+          label="HUB"
+          value={hubId}
+          onChange={(e) => switchHub(e.target.value)}
+          options={hubs.map((h) => ({ value: h.id, label: h.name }))}
         />
 
         <div className="flex flex-col gap-1.5">
@@ -320,7 +465,7 @@ export default function UI08ParkingReservationPage() {
             type="button"
             onClick={() => setPickerOpen(true)}
             className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl bg-hub-surface px-3.5 py-3.5 text-left ${
-              errors.window || (check && !check.ok) ? 'border-2 border-hub-reserved' : 'border border-hub-border'
+              errors.window || availFailed ? 'border-2 border-hub-reserved' : 'border border-hub-border'
             }`}
           >
             <Icon name="reservations" size={18} className="shrink-0" />
@@ -332,58 +477,122 @@ export default function UI08ParkingReservationPage() {
             </span>
           </button>
           {errors.window && <p className="text-xs font-medium text-hub-unavailable">{errors.window}</p>}
-          {helper}
-          {conflict && <p className="text-xs text-hub-reserved">Pick another space or another window.</p>}
+          {window && (
+            <p
+              className={`flex items-center gap-1.5 text-xs ${
+                availLoading ? 'text-hub-ink-muted' : availOk ? 'text-hub-ink-muted' : 'text-hub-unavailable'
+              }`}
+              role="status"
+            >
+              <span
+                className={`size-1.5 shrink-0 rounded-full ${
+                  availLoading ? 'bg-hub-reserved' : availOk ? 'bg-hub-available' : 'bg-hub-unavailable'
+                }`}
+              />
+              {availLoading
+                ? 'Checking live availability…'
+                : availability.data?.message || availability.error || ''}
+            </p>
+          )}
         </div>
 
-        {hubHasChargers && (
-          <section className="flex flex-col gap-3 rounded-[20px] border border-hub-border p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex flex-col gap-1">
-                <p className="text-sm font-medium text-hub-ink">Need charging</p>
-                <p className="text-xs text-hub-ink-muted">We create your charging request when the vehicle checks in.</p>
-              </div>
-              <Switch checked={needCharging} onChange={setNeedCharging} label="Need charging" />
+        <SelectField
+          label={needCharging ? 'CHARGING BAY (AUTO-RECOMMENDED)' : 'PARKING SPACE (AUTO-RECOMMENDED)'}
+          placeholder={
+            !window && needCharging
+              ? 'Select Date & Time first'
+              : spaceOptions.length
+                ? 'Select a space'
+                : 'No spaces available for this window'
+          }
+          value={slotId}
+          disabled={!spaceOptions.length || availLoading}
+          error={errors.slot}
+          onChange={(e) => setSlotId(e.target.value)}
+          options={spaceOptions.map((o) => ({ value: o.value, label: o.label }))}
+        />
+        {recommendedId && slotId && slotId !== recommendedId && (
+          <p className="-mt-2 text-xs text-hub-ink-muted">
+            Switched from default recommendation · {needCharging ? `Charger ${selectedCandidate?.charger?.code}` : slotKind(selectedPlainSlot)}.
+          </p>
+        )}
+
+        <section className="flex flex-col gap-3 rounded-[20px] border border-hub-border p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex flex-col gap-1">
+              <p className="text-sm font-medium text-hub-ink">Need charging</p>
+              <p className="text-xs text-hub-ink-muted">
+                Reserves an EV charging bay and confirms your charger immediately.
+              </p>
             </div>
-            {needCharging && (
+            <Switch checked={needCharging} onChange={setNeedCharging} label="Need charging" />
+          </div>
+
+          {needCharging && (
+            <div className="flex flex-col gap-3 pt-1">
               <div className="grid grid-cols-2 gap-3">
                 <TextField
-                  label="BATTERY NOW"
-                  inputMode="numeric"
-                  placeholder="Battery %"
-                  value={battery}
-                  error={errors.battery}
-                  onChange={(e) => setBattery(e.target.value.replace(/[^\d]/g, '').slice(0, 3))}
+                  label="CHARGING START"
+                  type="time"
+                  value={chgStartStr}
+                  disabled={!window}
+                  onChange={(e) => setChgStartStr(e.target.value)}
                 />
                 <TextField
-                  label="LEAVE BY"
+                  label="CHARGING END"
                   type="time"
-                  value={leaveBy}
-                  error={errors.leaveBy}
-                  onChange={(e) => setLeaveBy(e.target.value)}
+                  value={chgEndStr}
+                  disabled={!window}
+                  onChange={(e) => setChgEndStr(e.target.value)}
                 />
               </div>
-            )}
-          </section>
-        )}
+              {chargingWindowError && (
+                <p className="-mt-1 text-xs font-medium text-hub-unavailable">{chargingWindowError}</p>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <SelectField
+                  label="VEHICLE TYPE"
+                  value={vehicleCategory}
+                  onChange={(e) => setVehicleCategory(e.target.value)}
+                  options={VEHICLE_CATEGORIES}
+                />
+                <TextField
+                  label="VEHICLE LABEL (OPT.)"
+                  placeholder="e.g. 59-X1 123.45"
+                  value={vehicleLabel}
+                  onChange={(e) => setVehicleLabel(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+        </section>
 
         {summary}
         {actions ?? (
-          <Button className="!h-10" loading={submitting} disabled={Boolean(check && !check.ok)} onClick={submit}>
-            Reserve parking
+          <Button
+            className="!h-10"
+            loading={submitting}
+            disabled={availLoading || availFailed || Boolean(chargingWindowError)}
+            onClick={submit}
+          >
+            {needCharging ? 'Reserve parking & charging' : 'Reserve parking'}
           </Button>
         )}
       </PageBody>
 
       <SchedulePopup
         open={pickerOpen}
+        title={needCharging ? 'Schedule parking & charging' : 'Schedule parking'}
         hubName={hub?.name ?? ''}
         initial={window ?? defaultWindow()}
-        check={(start, end) =>
-          slot
-            ? checkWindow({ hubId, slot, slots, start, end })
-            : { ok: end > start, message: 'Choose a parking space to check availability.' }
-        }
+        checkAsync={async (start, end, { signal }) => {
+          if (needCharging) {
+            const res = await prepareChargingBooking({ hubId, start, end }, { signal });
+            return { ok: Boolean(res?.isAvailable), message: res?.message };
+          }
+          const res = await checkParkingAvailability({ hubId, start, end }, { signal });
+          return { ok: Boolean(res?.isAvailable), message: res?.message };
+        }}
         onCancel={() => setPickerOpen(false)}
         onConfirm={(start, end) => {
           setWindow({ start, end });

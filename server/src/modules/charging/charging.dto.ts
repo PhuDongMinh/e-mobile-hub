@@ -1,31 +1,273 @@
-export type ChargingPriority = 'fifo' | 'battery_first' | 'departure_first';
+import {
+  ChargingSessionStatus,
+  ParkingReservationOrigin,
+  VehicleCategory,
+} from '@e-mobile-hub/shared/domain/enum';
 
-export interface ChargingPolicyParameters {
-  startTime: string; // HH:mm
-  endTime: string; // HH:mm
-  days: string[]; // Mon..Sun
-  priority: ChargingPriority;
-  minimumVehicleBatteryPercent: number;
-  maximumConcurrentSessions: number;
+export type {
+  PaginatedResultDto,
+  PaginationMetaDto,
+} from '../../core/utils/pagination.util.js';
+export type {
+  ChargingPriority,
+  ChargingPolicyParameters,
+  ChargingPolicyListItemDto,
+  ChargingPolicyDetailDto,
+  ChargingPolicyInputDto,
+  ChargingPolicyStatusDto,
+} from './charging-policy.dto.js';
+
+export type ChargingFlowDisplayStatus =
+  | ChargingSessionStatus
+  | 'PENDING'
+  | 'CONFIRMED'
+  | 'CANCELLED'
+  | 'EXPIRED';
+
+export interface NearbyAlternativeDto {
+  hubId: string;
+  hubName: string;
+  availablePorts: number;
+  distanceMeters: number | null | undefined;
+  details: string;
 }
 
-export interface ChargingPolicyListItemDto {
+export interface ChargerOptionDto {
   id: string;
-  name: string;
-  isActive: boolean;
+  code: string;
+  maxPowerKw: number;
+  port: number;
+  parkingSpaceId: string;
+  slotNumber: string;
+}
+
+export interface ChargingAvailabilityQueryDto {
+  hubId: string;
   startTime: string;
   endTime: string;
+  chargerId?: string | undefined;
+  bookingCode?: string | undefined;
+  excludeBookingCode?: string | undefined;
 }
 
-export interface ChargingPolicyDetailDto extends ChargingPolicyParameters {
-  id: string;
-  name: string;
-  isActive: boolean;
+export interface ChargingAvailableSuccessDto {
+  isAvailable: true;
+  message: string;
+  availablePorts: number;
+  charger: ChargerOptionDto;
+  availableChargers: ChargerOptionDto[];
 }
 
-export type ChargingPolicyInputDto = Partial<ChargingPolicyParameters & { name: string }>;
+export interface ChargingUnavailableDto {
+  isAvailable: false;
+  message: string;
+  availablePorts: 0;
+  alternatives: {
+    otherCharger: ChargerOptionDto | null;
+    nearbyHubs: NearbyAlternativeDto[];
+  };
+}
 
-export interface ChargingPolicyStatusDto {
+export type ChargingAvailabilityResponseDto =
+  | ChargingAvailableSuccessDto
+  | ChargingUnavailableDto;
+
+export interface SubmitChargingRequestDto {
+  hubId: string;
+  startTime: string;
+  endTime: string;
+  /**
+   * Optional existing ParkingReservation code (e.g. re-booking charging on a charger-equipped bay PK-XXXX).
+   * If provided for a bay without a mounted charger, the request is rejected.
+   */
+  bookingCode?: string | null | undefined;
+  /**
+   * Set true (or provide parkingStartTime/parkingEndTime) for Use Case B: Parking -> Need Charging -> Charging.
+   * Allows charging [startTime, endTime] to be a >=30m sub-window inside [parkingStartTime, parkingEndTime].
+   */
+  fromParkingFlow?: boolean | undefined;
+  parkingStartTime?: string | undefined;
+  parkingEndTime?: string | undefined;
+  slotId?: string | undefined;
+  chargerId?: string | undefined;
+  vehicleCategory?: VehicleCategory | undefined;
+  vehicleLabel?: string | undefined;
+  timezoneOffset?: string | undefined;
+}
+
+export interface SubmitChargingResponseDto {
+  sessionId: string; // ChargingReservation.bookingCode (CHG-XXXX)
+  reservationId: string;
+  parkingReservationId: string;
+  parkingBookingCode: string;
+  origin: ParkingReservationOrigin;
+  status: 'CONFIRMED';
+  hubId: string;
+  hubName: string;
+  chargerId: string;
+  chargerCode: string;
+  port: number;
+  slotId: string;
+  slotNumber: string;
+  startTime: string;
+  endTime: string;
+  arriveBy: string;
+  parkingStartTime: string;
+  parkingEndTime: string;
+}
+
+export interface ChargingSessionDetailDto {
+  id: string; // ChargingReservation.bookingCode (CHG-XXXX) or id
+  reservationId: string;
+  parkingReservationId?: string | null | undefined;
+  parkingBookingCode?: string | null | undefined;
+  origin?: ParkingReservationOrigin | undefined;
+  chargingSessionId?: string | null | undefined;
+  status: ChargingFlowDisplayStatus;
+  source: string;
+  hubId: string;
+  hubName: string;
+  chargerId?: string | null | undefined;
+  chargerCode: string;
+  port?: number | null | undefined;
+  slotId?: string | null | undefined;
+  slotNumber?: string | null | undefined;
+  vehicleLabel: string;
+  battery?: {
+    current: number | null;
+    start: number | null;
+    target: number | null;
+    statusText: string;
+  } | null | undefined;
+  schedule: {
+    startTime: string;
+    endTime: string;
+    holdUntil?: string | undefined;
+    startedAt?: string | undefined;
+    endedAt?: string | undefined;
+    parkingStartTime?: string | undefined;
+    parkingEndTime?: string | undefined;
+  };
+  noteCard: {
+    tone: 'success' | 'neutral' | 'danger';
+    title: string;
+    description: string;
+  };
+  totalEnergyKwh?: number | null | undefined;
+}
+
+export interface ChargingSessionListItemDto {
   id: string;
-  isActive: boolean;
+  reservationId: string;
+  parkingReservationId?: string | null | undefined;
+  parkingBookingCode?: string | null | undefined;
+  origin?: ParkingReservationOrigin | undefined;
+  chargingSessionId?: string | null | undefined;
+  userId?: string | null | undefined;
+  hubId: string;
+  hubName: string;
+  chargerId: string;
+  chargerCode: string;
+  port?: number | null | undefined;
+  slotId?: string | null | undefined;
+  slotNumber?: string | null | undefined;
+  source: string;
+  vehicleLabel: string;
+  status: ChargingFlowDisplayStatus;
+  startTime: string;
+  endTime: string;
+  startedAt?: string | null | undefined;
+  endedAt?: string | null | undefined;
+  cancelledAt?: string | null | undefined;
+  totalEnergyKwh?: number | null | undefined;
+  batteryStart?: number | null | undefined;
+  currentBattery?: number | null | undefined;
+  targetBattery?: number | null | undefined;
+  finalBattery?: number | null | undefined;
+}
+
+export interface StopChargingResponseDto {
+  sessionId: string;
+  status: 'COMPLETED';
+  origin?: ParkingReservationOrigin | undefined;
+  parkingReleased: boolean;
+  finalBattery?: number | null | undefined;
+  chargedDurationMinutes: number;
+  totalEnergyKwh: number;
+  endedAt: string;
+}
+
+export interface CancelChargingResponseDto {
+  sessionId: string;
+  status: 'CANCELLED';
+  origin?: ParkingReservationOrigin | undefined;
+  parkingCancelled: boolean;
+  cancelledAt: string;
+  message: string;
+}
+
+export interface SweepChargingResponseDto {
+  expiredHoldCount: number;
+  autoCompletedCount: number;
+  releasedChargerIds: string[];
+}
+
+export interface RescheduleChargingDto {
+  startTime: string;
+  endTime: string;
+  chargerId?: string | undefined;
+}
+
+export interface CreateFleetChargingRequestDto {
+  vehicleId: string;
+  hubId: string;
+  batterySoc?: number | undefined;
+  targetBattery?: number | undefined;
+  force?: boolean | undefined;
+}
+
+export interface FleetPlugInRequestDto {
+  chargerId?: string | undefined;
+}
+
+export interface FleetStopRequestDto {
+  finalBattery?: number | undefined;
+}
+
+export interface FleetQueueItemDto {
+  sessionId: string; // bookingCode e.g. FLT-XXXX or CHG-XXXX
+  reservationId: string;
+  vehicleId: string;
+  vehicleCode: string;
+  hubId: string;
+  hubName: string;
+  chargerId: string;
+  chargerCode: string;
+  slotId?: string | null | undefined;
+  slotNumber?: string | null | undefined;
+  status: ChargingFlowDisplayStatus;
+  batteryStart: number;
+  currentBattery: number;
+  targetBattery: number;
+  appliedPolicyId?: string | null | undefined;
+  priorityScore: number;
+  priorityReason: string;
+  scheduledStartTime?: string | undefined;
+  createdAt: string;
+  startedAt?: string | null | undefined;
+}
+
+export interface FleetQueueResponseDto {
+  hubId: string;
+  appliedPolicy: {
+    id: string;
+    name: string;
+    priority: string;
+    minimumVehicleBatteryPercent: number;
+    maximumConcurrentSessions: number;
+  };
+  activeChargingCount: number;
+  maximumConcurrentSessions: number;
+  canStartMoreSessions: boolean;
+  items: FleetQueueItemDto[];
 }

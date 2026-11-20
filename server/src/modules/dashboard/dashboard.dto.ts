@@ -1,4 +1,4 @@
-import type { HubStatus } from '@prisma/client';
+import { HubStatus } from '@e-mobile-hub/shared/domain/enum';
 
 export interface HubActivitySummaryDto {
   hubId: string;

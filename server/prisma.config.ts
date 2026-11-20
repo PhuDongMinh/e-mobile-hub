@@ -26,11 +26,16 @@ for (const key of Object.keys(process.env)) {
   }
 }
 
+const generateFallbackUrl =
+  process.argv.includes("generate")
+    ? "postgresql://postgres:postgres@localhost:5432/emobility"
+    : undefined;
+
 export default defineConfig({
   migrations: {
     seed: "tsx prisma/seed.ts",
   },
   datasource: {
-    url: env("DATABASE_URL"),
+    url: process.env.DATABASE_URL || generateFallbackUrl || env("DATABASE_URL"),
   },
 });
