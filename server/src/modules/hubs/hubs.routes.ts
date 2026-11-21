@@ -160,6 +160,25 @@ export function createHubsRoutes(hubsController: HubsController): Router {
     requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
     hubsController.updateHubChargingPoint
   );
+  // ADDED: UI-12 Create Hub, Update Hub, and Add Charging Point at Hub
+  hubsRoutes.post(
+    '/',
+    verifyToken,
+    requireRole([Role.SYSTEM_OPERATOR]),
+    hubsController.createHub
+  );
+  hubsRoutes.patch(
+    '/:hubId',
+    verifyToken,
+    requireRole([Role.SYSTEM_OPERATOR]),
+    hubsController.updateHub
+  );
+  hubsRoutes.post(
+    '/:hubId/resources/charging-points',
+    verifyToken,
+    requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
+    hubsController.createHubChargingPoint
+  );
 
   return hubsRoutes;
 }

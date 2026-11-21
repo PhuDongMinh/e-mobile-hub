@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import {
   IncidentSeverity,
+  IncidentStatus,
   IncidentTargetType,
   Role,
 } from '@e-mobile-hub/shared/domain/enum';
@@ -16,7 +17,11 @@ import {
   NotFoundError,
 } from '../../core/errors/app.error.js';
 import { eventBus } from '../../core/events/EventBus.js';
-import { CreateIncidentRequestDto, IncidentResponseDto } from './incident.dto.js';
+import {
+  CreateIncidentRequestDto,
+  IncidentResponseDto,
+  UpdateIncidentRequestDto,
+} from './incident.dto.js';
 import {
   IIncidentRepository,
   IncidentRecord,
@@ -59,6 +64,11 @@ function toIncidentResponseDto(record: IncidentRecord): IncidentResponseDto {
     createdAt: new Date(record.createdAt).toISOString(),
     resolvedAt: record.resolvedAt ? new Date(record.resolvedAt).toISOString() : null,
     resolutionResult: record.resolutionResult ?? null,
+    // ADDED: Expose UI-14 triage/assignment metadata
+    assignedTo: record.assignedTo ?? null,
+    assignedAt: record.assignedAt ? new Date(record.assignedAt).toISOString() : null,
+    incidentStatus: record.status,
+    maintenanceTaskId: record.maintenanceTaskId ?? null,
   };
 }
 
@@ -188,5 +198,123 @@ export class IncidentService {
       actor.role === Role.HUB_OPERATOR ? actor.managedHubId || requestedHubId : requestedHubId;
     const records = await this.repo.listAll(scopedHubId || undefined);
     return records.map(toIncidentResponseDto);
+  }
+
+  // ADDED: UI-14 Get single incident by ID or code
+  async getIncidentById(
+    idOrCode: string,
+    actor: AuthUserPayload
+  ): Promise<IncidentResponseDto> {
+    if (!this.repo.findByIdOrCode) {
+      throw new NotFoundError(
+        `Incident '${idOrCode}' not found.`,
+        IncidentErrorCode.EQUIPMENT_NOT_FOUND
+      );
+    }
+    const record = await this.repo.findByIdOrCode(idOrCode);
+    if (!record) {
+      throw new NotFoundError(
+        `Incident '${idOrCode}' not found.`,
+        IncidentErrorCode.EQUIPMENT_NOT_FOUND
+      );
+    }
+    if (
+      actor.role === Role.HUB_OPERATOR &&
+      actor.managedHubId &&
+      record.hubId !== actor.managedHubId
+    ) {
+      throw new ForbiddenError(
+        'Hub Operators can only access incidents of their managed hub.',
+        SystemErrorCode.FORBIDDEN
+      );
+    }
+    return toIncidentResponseDto(record);
+  }
+
+  // ADDED: UI-14 Triage / Dispatch to Maintenance / Dismiss or Resolve Incident
+  async updateIncident(
+    idOrCode: string,
+    dto: UpdateIncidentRequestDto,
+    actor: AuthUserPayload,
+    now: Date = new Date()
+  ): Promise<IncidentResponseDto> {
+    if (
+      actor.role !== Role.SYSTEM_OPERATOR &&
+      actor.role !== Role.HUB_OPERATOR
+    ) {
+      throw new ForbiddenError(
+        'Only System or Hub Operators can update incidents.',
+        SystemErrorCode.FORBIDDEN
+      );
+    }
+
+    if (!this.repo.updateIncidentTx) {
+      throw new NotFoundError(
+        `Incident '${idOrCode}' not found.`,
+        IncidentErrorCode.EQUIPMENT_NOT_FOUND
+      );
+    }
+
+    let normalizedSeverity: IncidentSeverity | undefined;
+    if (dto.severity !== undefined) {
+      const sev = String(dto.severity).trim().toUpperCase();
+      if (!VALID_SEVERITIES.has(sev)) {
+        throw new BadRequestError(
+          'Invalid incident severity.',
+          IncidentErrorCode.INVALID_INCIDENT_PAYLOAD
+        );
+      }
+      normalizedSeverity = sev as IncidentSeverity;
+    }
+
+    const rawStatus = dto.incidentStatus ?? dto.status;
+    let normalizedStatus: string | undefined;
+    if (rawStatus !== undefined) {
+      const st = String(rawStatus).trim().toUpperCase();
+      if (st === 'DISMISSED') {
+        normalizedStatus = IncidentStatus.REJECTED;
+      } else if (!Object.values(IncidentStatus).includes(st as IncidentStatus)) {
+        throw new BadRequestError(
+          `Invalid incident status '${rawStatus}'.`,
+          IncidentErrorCode.INVALID_INCIDENT_PAYLOAD
+        );
+      } else {
+        normalizedStatus = st;
+      }
+    } else if (dto.assignedTo || dto.teamId) {
+      normalizedStatus = IncidentStatus.ASSIGNED;
+    }
+
+    const resolutionText =
+      dto.resolutionResult ?? dto.reason ?? dto.note ?? undefined;
+
+    const updated = await this.repo.updateIncidentTx({
+      idOrCode,
+      ...(normalizedSeverity !== undefined
+        ? { severity: normalizedSeverity }
+        : {}),
+      ...(normalizedStatus !== undefined ? { status: normalizedStatus } : {}),
+      ...(dto.assignedTo !== undefined || dto.teamId !== undefined
+        ? { assignedTo: dto.assignedTo ?? dto.teamId ?? 'user-maintenance-1' }
+        : {}),
+      ...(resolutionText !== undefined
+        ? { resolutionResult: resolutionText }
+        : {}),
+      actorId: actor.id,
+      actorName: actor.fullName || 'System Operator',
+      now,
+    });
+
+    if (!updated) {
+      throw new NotFoundError(
+        `Incident '${idOrCode}' not found.`,
+        IncidentErrorCode.EQUIPMENT_NOT_FOUND
+      );
+    }
+
+    const response = toIncidentResponseDto(updated);
+    eventBus?.emit?.('incident:updated', response);
+    eventBus?.emit?.('hub.resourcesUpdated', { hubId: updated.hubId });
+    return response;
   }
 }

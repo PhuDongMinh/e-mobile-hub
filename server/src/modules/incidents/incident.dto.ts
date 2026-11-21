@@ -35,4 +35,21 @@ export interface IncidentResponseDto {
   createdAt: string;
   resolvedAt?: string | null;
   resolutionResult?: string | null;
+  // ADDED: Assigned technician / status fields for UI-14 Incident Management
+  assignedTo?: string | null;
+  assignedAt?: string | null;
+  incidentStatus?: IncidentStatus | string;
+  maintenanceTaskId?: string | null;
+}
+
+// ADDED: UI-14 Update / Triage / Dispatch / Dismiss incident payload
+export interface UpdateIncidentRequestDto {
+  severity?: IncidentSeverity | string;
+  status?: IncidentStatus | string;
+  incidentStatus?: IncidentStatus | string;
+  assignedTo?: string | null;
+  teamId?: string | null;
+  resolutionResult?: string | null;
+  reason?: string | null;
+  note?: string | null;
 }

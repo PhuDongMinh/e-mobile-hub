@@ -37,4 +37,9 @@ export interface IHubRepository extends IBaseRepository<Hub> {
     pointId: string,
     data: Partial<ChargingPoint>
   ): Promise<ChargingPoint | null>;
+  // ADDED: Create a charging point at a hub in PostgreSQL (UI-12)
+  createChargingPointAtHub?(
+    hubId: string,
+    data: Partial<ChargingPoint>
+  ): Promise<ChargingPoint>;
 }

@@ -8,7 +8,7 @@ import { configureSocket } from './realtime/socket.js';
 import { registerRealtimeHandlers } from './realtime/registerHandlers.js';
 import { eventBus } from './core/events/EventBus.js';
 import adminRoutes from './modules/admin/admin.routes.js';
-// CHANGED: Import dashboardRoutes and dispatchRoutes from composition-root (PostgreSQL / Prisma)
+// CHANGED: Import dashboardRoutes, dispatchRoutes, and maintenanceRoutes from composition-root (PostgreSQL / Prisma)
 import {
   authRoutes,
   chargingRoutes,
@@ -16,12 +16,14 @@ import {
   dispatchRoutes,
   hubsRoutes,
   incidentRoutes,
+  maintenanceRoutes,
   parkingRoutes,
   tripsRoutes,
   userRoutes,
   vehicleRoutes,
 } from './composition-root.js';
-import maintenanceRoutes from './modules/maintenance/maintenance.routes.js';
+// ADDED: Import simulationRoutes (UI-16)
+import simulationRoutes from './modules/simulation/simulation.routes.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -31,7 +33,8 @@ export function createApp() {
   app.use(cors());
   app.use(express.json());
 
-  initializeState();
+  // CHANGED: Lazy-initialize fallback state once per process instead of duplicating initialization
+  globalThis.__EMH_STATE__ = initializeState();
 
   // Swagger Documentation Endpoints
   app.use(
@@ -78,6 +81,9 @@ export function createApp() {
   v1Router.use('/dispatch-orders', dispatchRoutes);
   v1Router.use('/dispatch', dispatchRoutes);
   v1Router.use('/incidents', incidentRoutes);
+  // ADDED: Mount UI-16 Simulation routes
+  v1Router.use('/simulations', simulationRoutes);
+  v1Router.use('/simulation', simulationRoutes);
 
   v1Router.get('/maintenance', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.maintenance ?? [] });
@@ -104,7 +110,7 @@ export function createApp() {
     },
   });
 
-  globalThis.__EMH_STATE__ = initializeState();
+  // CHANGED:Removed duplicate initializeState() call since it is already assigned above
   globalThis.__EMH_EVENT_BUS__ = eventBus;
 
   configureSocket(io);
