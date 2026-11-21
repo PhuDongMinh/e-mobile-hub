@@ -34,6 +34,15 @@ import { VehiclePrismaRepository } from './modules/vehicles/repository/vehicle.p
 import { VehicleController } from './modules/vehicles/vehicle.controller.js';
 import { createVehicleRoutes } from './modules/vehicles/vehicle.routes.js';
 import { VehicleService } from './modules/vehicles/vehicle.service.js';
+// ADDED: Import PostgreSQL dashboard & dispatch repositories, services, controllers, and routes
+import { DashboardController } from './modules/dashboard/dashboard.controller.js';
+import { DashboardPrismaRepository } from './modules/dashboard/dashboard.repository.js';
+import { createDashboardRoutes } from './modules/dashboard/dashboard.routes.js';
+import { DashboardService } from './modules/dashboard/dashboard.service.js';
+import { DispatchController } from './modules/dispatch/dispatch.controller.js';
+import { createDispatchRoutes } from './modules/dispatch/dispatch.routes.js';
+import { DispatchService } from './modules/dispatch/dispatch.service.js';
+import { DispatchPrismaRepository } from './modules/dispatch/repository/dispatch.prisma.repo.js';
 
 /**
  * Centralized Pure DI Composition Root.
@@ -50,6 +59,9 @@ const chargingRepository = new ChargingPrismaRepository();
 const chargingPolicyRepository = new ChargingPolicyPrismaRepository();
 const tripRepository = new TripPrismaRepository();
 const incidentRepository = new IncidentPrismaRepository();
+// ADDED: Instantiate PostgreSQL dashboard & dispatch repositories
+const dashboardRepository = new DashboardPrismaRepository();
+const dispatchRepository = new DispatchPrismaRepository();
 
 // 2. Domain Services
 export const authService = new AuthService(userRepository);
@@ -65,6 +77,9 @@ export const chargingService = new ChargingService(
 export const chargingPolicyService = new ChargingPolicyService(chargingPolicyRepository);
 export const vehicleService = new VehicleService(vehicleRepository, chargingService);
 export const tripsService = new TripsService(tripRepository, chargingService);
+// ADDED: Instantiate dashboardService and dispatchService with Prisma repositories
+export const dashboardService = new DashboardService(dashboardRepository);
+export const dispatchService = new DispatchService(dispatchRepository);
 
 // 3. Controllers
 export const authController = new AuthController(authService);
@@ -76,6 +91,9 @@ export const parkingController = new ParkingController(parkingService);
 export const chargingController = new ChargingController(chargingService);
 export const chargingPolicyController = new ChargingPolicyController(chargingPolicyService);
 export const incidentController = new IncidentController(incidentService);
+// ADDED: Instantiate dashboardController and dispatchController
+export const dashboardController = new DashboardController(dashboardService);
+export const dispatchController = new DispatchController(dispatchService);
 
 // 4. Background Workers
 export const parkingSweeperWorker = new ParkingSweeperWorker(parkingService);
@@ -93,3 +111,6 @@ export const chargingRoutes = createChargingRoutes(
   chargingController
 );
 export const incidentRoutes = createIncidentRoutes(incidentController);
+// ADDED: Export PostgreSQL-wired dashboardRoutes and dispatchRoutes
+export const dashboardRoutes = createDashboardRoutes(dashboardController);
+export const dispatchRoutes = createDispatchRoutes(dispatchController);

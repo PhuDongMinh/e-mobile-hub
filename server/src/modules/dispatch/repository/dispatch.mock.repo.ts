@@ -151,6 +151,21 @@ export class DispatchMockRepository implements IDispatchRepository {
   async findUserById(userId: string): Promise<User | null> {
     return state.users.find((u) => u.id === userId) || null;
   }
+
+  // ADDED: Support replacing order items when Hub Operator custom-picks vehicles and listing users
+  async replaceOrderItems(
+    dispatchOrderId: string,
+    vehicleIds: string[]
+  ): Promise<DispatchOrderItem[]> {
+    state.dispatchOrderItems = (state.dispatchOrderItems || []).filter(
+      (item) => item.dispatchOrderId !== dispatchOrderId
+    );
+    return this.createOrderItems(dispatchOrderId, vehicleIds);
+  }
+
+  async findAllUsers(): Promise<User[]> {
+    return state.users || [];
+  }
 }
 
 export const dispatchMockRepository = new DispatchMockRepository();

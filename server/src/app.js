@@ -8,10 +8,12 @@ import { configureSocket } from './realtime/socket.js';
 import { registerRealtimeHandlers } from './realtime/registerHandlers.js';
 import { eventBus } from './core/events/EventBus.js';
 import adminRoutes from './modules/admin/admin.routes.js';
-import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
+// CHANGED: Import dashboardRoutes and dispatchRoutes from composition-root (PostgreSQL / Prisma)
 import {
   authRoutes,
   chargingRoutes,
+  dashboardRoutes,
+  dispatchRoutes,
   hubsRoutes,
   incidentRoutes,
   parkingRoutes,
@@ -19,7 +21,6 @@ import {
   userRoutes,
   vehicleRoutes,
 } from './composition-root.js';
-import dispatchRoutes from './modules/dispatch/dispatch.routes.js';
 import maintenanceRoutes from './modules/maintenance/maintenance.routes.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
