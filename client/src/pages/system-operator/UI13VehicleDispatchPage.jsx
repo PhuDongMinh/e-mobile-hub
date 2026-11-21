@@ -2,15 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import SoIcon from '../../components/operator/SoIcon.jsx';
 import { Button, Card, Confirm, Drawer, Field, PageHeader, Segmented, Table, Tabs, Tag, Toast, inputClass } from '../../components/operator/NetworkParts.jsx';
-import { useNetwork } from '../../services/networkService.js';
+// CHANGED: Import refreshNetwork & real Dispatch API helpers
+import { refreshNetwork, useNetwork } from '../../services/networkService.js';
 import { HUB as HO_HUB_INFO } from '../../services/hoStore.js';
-import { act, nextOrderCode, useSoStore } from '../../services/soStore.js';
+import { act, createDispatchOrderApi, dispatchOrderActionApi, nextOrderCode, useSoStore } from '../../services/soStore.js';
 
 const HO_HUB = HO_HUB_INFO.id;
 
 // Forecast placeholder until a demand model exists: each hub should hold 40 % of its fleet for the next 3 h.
 const TARGET_SHARE = 0.4;
-const TRACK = 520;
 
 const ORDER_STATUS = {
   awaiting: ['neutral', 'Awaiting hub'],
@@ -85,13 +85,20 @@ function OrderDrawer({ hubs, prefill, onClose, onSent }) {
     if (!kinds.includes(kind) && kinds.length) setKind(kinds[0]);
   }, [fromId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const send = () => {
-    const code = nextOrderCode();
-    act({ module: 'Redistribution', action: 'Sent redistribution order', target: code, detail: `${from.code} → ${to.code} · ${qty} ${kind}` }, (s) => {
-      s.seq.order += 1;
-      s.orders.unshift({ code, fromId, toId, kind, qty, moved: 0, status: 'awaiting', operator: from.operator, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), history: [{ at: new Date().toISOString(), text: `Sent to ${from.operator ?? from.code} for acceptance` }] });
-    });
-    onSent(`${code} sent — awaiting ${from.operator ?? from.code}`);
+  // CHANGED: Wire create order to POST /api/v1/dispatch-orders with optimistic fallback
+  const send = async () => {
+    try {
+      const created = await createDispatchOrderApi({ fromId, toId, kind, qty });
+      await refreshNetwork();
+      onSent(`${created.code} sent — awaiting ${from.operator ?? from.code}`);
+    } catch {
+      const code = nextOrderCode();
+      act({ module: 'Redistribution', action: 'Sent redistribution order', target: code, detail: `${from.code} → ${to.code} · ${qty} ${kind}` }, (s) => {
+        s.seq.order += 1;
+        s.orders.unshift({ code, fromId, toId, kind, qty, moved: 0, status: 'awaiting', operator: from.operator, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), history: [{ at: new Date().toISOString(), text: `Sent to ${from.operator ?? from.code} for acceptance` }] });
+      });
+      onSent(`${code} sent — awaiting ${from.operator ?? from.code}`);
+    }
   };
 
   const select = (value, onChange) => (
@@ -175,13 +182,35 @@ function OrderDetail({ order, hubs, onClose, onDone }) {
   const [confirm, setConfirm] = useState(null);
   const from = hubs.find((h) => h.id === order.fromId);
   const to = hubs.find((h) => h.id === order.toId);
-  const update = (status, text, extra = {}, action = text) => {
+  // CHANGED: Wire order status transitions to PostgreSQL /api/v1/dispatch-orders/:id/* endpoints
+  const update = async (status, text, extra = {}, action = text) => {
+    const apiMap = {
+      accepted: ['accept', {}],
+      rejected: ['reject', { reason: text }],
+      transit: ['dispatch', {}],
+      completed: ['complete', { deliveredCount: extra.moved ?? order.qty }],
+      partial: ['complete', { deliveredCount: extra.moved ?? partialMoved, shortReason: text }],
+      cancelled: ['cancel', { reason: text }],
+    };
+    const apiCall = apiMap[status];
+    setConfirm(null);
+    if (apiCall) {
+      try {
+        await dispatchOrderActionApi(order.id ?? order.code, apiCall[0], apiCall[1]);
+        await refreshNetwork();
+        onDone(`${order.code} · ${text}`);
+        return;
+      } catch {
+        // Fallback to local state if API unreachable
+      }
+    }
     act({ module: 'Redistribution', action, target: order.code, detail: `${from?.code} → ${to?.code}` }, (s) => {
       const o = s.orders.find((x) => x.code === order.code);
-      Object.assign(o, { status, updatedAt: new Date().toISOString(), ...extra });
-      o.history.push({ at: new Date().toISOString(), text });
+      if (o) {
+        Object.assign(o, { status, updatedAt: new Date().toISOString(), ...extra });
+        o.history.push({ at: new Date().toISOString(), text });
+      }
     });
-    setConfirm(null);
     onDone(`${order.code} · ${text}`);
   };
   const [tone, label] = ORDER_STATUS[order.status];
@@ -190,7 +219,7 @@ function OrderDetail({ order, hubs, onClose, onDone }) {
   return (
     <Drawer
       title={order.code}
-      subtitle={`${short(from)} → ${short(to)} · ${order.qty} ${order.kind}`}
+      subtitle={`${from ? short(from) : order.fromHubName ?? order.fromId} → ${to ? short(to) : order.toHubName ?? order.toId} · ${order.qty} ${order.kind}`}
       onClose={onClose}
       footer={
         <>
@@ -302,13 +331,25 @@ export default function UI13VehicleDispatchPage() {
   }, [params, setParams]);
 
   const balances = useMemo(() => (network ? network.hubs.map(balanceOf).filter(Boolean).sort((a, b) => b.delta - a.delta) : []), [network]);
-  const pairs = useMemo(() => suggestPairs(balances), [balances]);
+  // CHANGED: Prefer live Backend suggestedPairs when available, fallback to local greedy pairing
+  const pairs = useMemo(() => {
+    if (network?.suggestedPairs?.length) {
+      const mapped = network.suggestedPairs
+        .map((p) => ({
+          from: network.hubs.find((h) => h.id === p.fromHubId || h.code === p.fromHubCode),
+          to: network.hubs.find((h) => h.id === p.toHubId || h.code === p.toHubCode),
+          qty: Math.max(1, Number(p.suggestedQty ?? p.qty ?? 1)),
+        }))
+        .filter((p) => p.from && p.to);
+      if (mapped.length) return mapped;
+    }
+    return suggestPairs(balances);
+  }, [network, balances]);
 
   if (!network) return <p className="text-[13px] text-so-text-muted">Loading network…</p>;
 
   const hubById = Object.fromEntries(network.hubs.map((h) => [h.id, h]));
   const maxAbs = Math.max(1, ...balances.map((b) => Math.abs(b.delta)));
-  const scale = (TRACK / 2 - 45) / maxAbs;
   const count = (t) => orders.filter((o) => TAB_OF[o.status] === t).length;
   const tabs = [
     { id: 'all', label: 'All today', count: orders.length },
@@ -338,14 +379,15 @@ export default function UI13VehicleDispatchPage() {
         }
       />
 
-      <Card className="flex overflow-hidden">
+      {/* CHANGED: Responsive flex-col -> xl:flex-row and fluid % bar track so Hub Balance never overflows horizontally */}
+      <Card className="flex flex-col overflow-hidden xl:flex-row">
         <div className="flex min-w-0 flex-1 flex-col gap-1 px-4 py-3">
-          <div className="flex items-center pb-2">
+          <div className="flex flex-wrap items-center gap-2 pb-2">
             <div className="min-w-0 flex-1">
               <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">Hub balance</h3>
               <p className="text-xs text-so-text-muted">Vehicles above or below what each hub needs for the next 3 h</p>
             </div>
-            <div className="flex gap-3.5 text-xs text-so-text-secondary">
+            <div className="flex shrink-0 gap-3.5 text-xs text-so-text-secondary">
               <span className="flex items-center gap-1.5">
                 <span className="size-2.5 rounded-[2px] bg-so-warning" /> Short
               </span>
@@ -355,27 +397,27 @@ export default function UI13VehicleDispatchPage() {
             </div>
           </div>
           {balances.map(({ hub, delta }) => {
-            const w = Math.round(Math.abs(delta) * scale);
+            const pctWidth = Math.min(38, Math.round((Math.abs(delta) / maxAbs) * 38));
             return (
               <div key={hub.id} className="flex h-[26px] items-center gap-3">
-                <span className="w-[150px] shrink-0 truncate text-right text-[13px]">{hub.name}</span>
-                <div className="relative h-6 shrink-0" style={{ width: TRACK }}>
-                  <span className="absolute top-0 h-6 w-px bg-so-border-strong" style={{ left: TRACK / 2 }} />
+                <span className="w-[130px] shrink-0 truncate text-right text-[13px] sm:w-[150px]">{hub.name}</span>
+                <div className="relative h-6 min-w-0 flex-1">
+                  <span className="absolute top-0 left-1/2 h-6 w-px bg-so-border-strong" />
                   {delta === 0 ? (
-                    <span className="absolute top-1 text-xs text-so-text-muted" style={{ left: TRACK / 2 + 8 }}>
+                    <span className="absolute top-1 left-[calc(50%+8px)] text-xs text-so-text-muted">
                       balanced
                     </span>
                   ) : delta > 0 ? (
                     <>
-                      <span className="absolute top-[5px] h-3.5 rounded-[3px] bg-so-border-strong" style={{ left: TRACK / 2 + 1, width: w }} />
-                      <span className="absolute top-0.5 font-display text-[13px] font-semibold" style={{ left: TRACK / 2 + w + 7 }}>
+                      <span className="absolute top-[5px] left-[calc(50%+1px)] h-3.5 rounded-[3px] bg-so-border-strong" style={{ width: `${pctWidth}%` }} />
+                      <span className="absolute top-0.5 pl-1.5 font-display text-[13px] font-semibold" style={{ left: `calc(50% + ${pctWidth}%)` }}>
                         +{delta}
                       </span>
                     </>
                   ) : (
                     <>
-                      <span className="absolute top-[5px] h-3.5 rounded-[3px] bg-so-warning" style={{ left: TRACK / 2 - w, width: w }} />
-                      <span className="absolute top-0.5 -translate-x-full pr-1.5 font-display text-[13px] font-semibold text-so-warning" style={{ left: TRACK / 2 - w }}>
+                      <span className="absolute top-[5px] h-3.5 rounded-[3px] bg-so-warning" style={{ left: `calc(50% - ${pctWidth}%)`, width: `${pctWidth}%` }} />
+                      <span className="absolute top-0.5 -translate-x-full pr-1.5 font-display text-[13px] font-semibold text-so-warning" style={{ left: `calc(50% - ${pctWidth}%)` }}>
                         −{-delta}
                       </span>
                     </>
@@ -385,7 +427,7 @@ export default function UI13VehicleDispatchPage() {
             );
           })}
         </div>
-        <div className="flex w-[340px] shrink-0 flex-col gap-2.5 border-l border-so-border px-4 py-3.5">
+        <div className="flex w-full shrink-0 flex-col gap-2.5 border-t border-so-border px-4 py-3.5 xl:w-[340px] xl:border-t-0 xl:border-l">
           <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">Suggested pairs</h3>
           {pairs.length === 0 && <p className="text-[13px] text-so-text-muted">No hub is short — nothing to move.</p>}
           {pairs.map((p) => (

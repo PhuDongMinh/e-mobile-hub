@@ -2,11 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
 import apiClient from './apiClient.js';
 import { fetchHubResources } from './hubService.js';
-import { getSoState, useSoStore } from './soStore.js';
+// CHANGED: Import hydrateOrdersFromApi so live dispatch orders from PostgreSQL populate soStore automatically
+import { getSoState, hydrateOrdersFromApi, useSoStore } from './soStore.js';
 
 const fetchIncidents = async () => {
   const data = (await apiClient(API_V1_ROUTES.INCIDENTS)).data ?? [];
   return Array.isArray(data) ? data : data.items ?? [];
+};
+
+// ADDED: Fetch live dispatch orders, hubBalances, and suggestedPairs from PostgreSQL
+const fetchDispatchData = async () => {
+  const res = await apiClient('/api/v1/dispatch-orders');
+  return res?.data ?? null;
 };
 
 // The 8 hubs of the Figma SO screens. Used when the API is unreachable so the SO pages still
@@ -62,13 +69,24 @@ function demoResources() {
 
 async function loadBase() {
   try {
-    const [raw, incidents] = await Promise.all([fetchHubResources(), fetchIncidents().catch(() => [])]);
+    // CHANGED: Fetch dispatch orders + live hubBalances/suggestedPairs alongside hub resources & incidents
+    const [raw, incidents, dispatchData] = await Promise.all([
+      fetchHubResources(),
+      fetchIncidents().catch(() => []),
+      fetchDispatchData().catch(() => null),
+    ]);
+    if (dispatchData?.items) {
+      hydrateOrdersFromApi(dispatchData.items);
+    }
+    const balanceByHub = Object.fromEntries((dispatchData?.hubBalances ?? []).map((b) => [b.hubId, b]));
     const hubs = raw.hubs
       .map((hub, i) => ({
         id: hub.id ?? hub.hubId,
         name: hub.name,
         address: hub.address ?? '',
-        operator: hub.hubOperatorName ?? null,
+        operator: balanceByHub[hub.id ?? hub.hubId]?.hubOperatorName ?? hub.hubOperatorName ?? null,
+        totalParkingCapacity: hub.totalParkingCapacity ?? 20,
+        balance: balanceByHub[hub.id ?? hub.hubId] ?? null,
         lat: Number(hub.location?.latitude ?? hub.latitude),
         lng: Number(hub.location?.longitude ?? hub.longitude),
         status: upper(hub.status) === 'INACTIVE' ? 'DEACTIVATED' : 'ACTIVE',
@@ -80,14 +98,18 @@ async function loadBase() {
     return {
       source: 'live',
       hubs,
+      hubBalances: dispatchData?.hubBalances ?? [],
+      suggestedPairs: dispatchData?.suggestedPairs ?? [],
       vehicles: raw.vehicles.map((v) => ({ id: v.id, code: v.code ?? v.id, hubId: v.currentHubId, kind: VEHICLE_KINDS[v.vehicleTypeId] ?? 'Vehicle', status: upper(v.status), battery: v.currentBatterySoc ?? null })),
       parking: raw.parking.map((p) => ({ id: p.id, code: p.slotNumber ?? p.id, hubId: p.hubId, status: upper(p.status), allowed: p.allowedVehicleType ?? '' })),
       charging: raw.charging.map((c) => ({ id: c.id, code: c.code ?? c.id, hubId: c.hubId, power: c.maxPowerKw ?? null, connector: c.model ?? '', status: upper(c.status), busy: false })),
-      incidents: incidents.map((i) => ({ id: i.code ?? i.id, hubId: i.hubId, title: i.title, targetType: i.targetType, targetCode: i.targetId ?? '', reporter: i.reporterId ?? '', description: i.description ?? '', reportedAt: i.reportedAt ?? i.createdAt, status: upper(i.status ?? i.incidentStatus) })),
+      incidents: incidents.map((i) => ({ id: i.code ?? i.id, uuid: i.id, hubId: i.hubId, title: i.title, targetType: i.targetType, targetCode: i.equipmentCode ?? i.targetId ?? '', reporter: i.reporterId ?? '', description: i.description ?? '', severity: upper(i.severity || 'MEDIUM'), reportedAt: i.reportedAt ?? i.createdAt, status: upper(i.status ?? i.incidentStatus) })),
     };
   } catch {
     return {
       source: 'demo',
+      hubBalances: [],
+      suggestedPairs: [],
       hubs: DEMO_HUBS.map((h, i) => ({ id: h.id, name: h.name, address: h.address, operator: h.operator, lat: h.lat, lng: h.lng, status: 'ACTIVE', createdAt: '2026-03-03', order: i })),
       ...demoResources(),
     };
@@ -125,6 +147,8 @@ export function buildNetwork(base, store) {
   return {
     source: base.source,
     hubs,
+    hubBalances: base.hubBalances ?? [],
+    suggestedPairs: base.suggestedPairs ?? [],
     vehicles: base.vehicles,
     parking: base.parking,
     charging,

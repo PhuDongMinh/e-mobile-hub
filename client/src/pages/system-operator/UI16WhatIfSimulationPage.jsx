@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import NetworkMap from '../../components/operator/NetworkMap.jsx';
 import { Button, Card, KpiStrip } from '../../components/operator/NetworkParts.jsx';
 import { fetchNetworkSnapshot } from '../../services/networkService.js';
-import { act } from '../../services/soStore.js';
+// CHANGED: Import simulation persistence API helpers
+import { act, createSimulationApi, fetchSimulationsApi } from '../../services/soStore.js';
 import {
   DEFAULT_POLICY,
   EVENT_TYPES,
@@ -70,7 +71,8 @@ function ConfigureStep({ snapshot, sessions, onReview, onReplay }) {
   };
 
   return (
-    <div className="grid grid-cols-[1fr_360px] gap-4">
+    // CHANGED: responsive grid so saved sessions stack cleanly on narrower screens
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_340px]">
       <Card className="p-6">
         <h2 className="font-display text-[22px] font-semibold">New simulation</h2>
         <p className="mt-1 text-[13px] text-so-text-muted">
@@ -289,6 +291,7 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
   const finished = status === 'completed' || status === 'stopped';
   useEffect(() => {
     if (!finished || replayOf) return;
+    const result = partialTotals(run, limit);
     saveSession({
       id: sessionId.current,
       name: config.name,
@@ -300,8 +303,23 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
       snapshot,
       createdAt: Date.now(),
     });
+    // ADDED: Persist completed/stopped simulation scenario to PostgreSQL via POST /api/v1/simulations
+    createSimulationApi({
+      name: config.name,
+      days: config.days,
+      policyId: config.policy.id,
+      masterSeed: String(dataset.masterSeed),
+      status: status === 'completed' ? 'COMPLETED' : 'STOPPED',
+      hoursCompleted: limit,
+      summary: {
+        trips: result.trips,
+        shortageHours: result.shortageHours,
+        incidents: result.incidents,
+        peakUtil: result.peakUtil,
+      },
+    }).catch(() => {});
     act({ module: 'Simulation', action: status === 'completed' ? 'Completed simulation' : 'Stopped simulation early', target: sessionId.current, detail: `${config.name} · ${limit} of ${config.days * 24} h · seed ${formatSeed(dataset.masterSeed)}` });
-  }, [finished, status, replayOf, config, dataset, snapshot, limit]);
+  }, [finished, status, replayOf, config, dataset, snapshot, limit, run]);
 
   const seek = useCallback((t) => {
     timeRef.current = t;
@@ -352,7 +370,8 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-3">
+      {/* CHANGED: allow header wrap so actions never overflow */}
+      <div className="flex flex-wrap items-center gap-3">
         <h2 className="font-display text-[26px] font-semibold">{config.name}</h2>
         <span className={`rounded-md px-2 py-0.5 text-[13px] font-medium tabular-nums ${pill[0]}`}>● {pill[1]}</span>
         <span className="text-[13px] text-so-text-muted">
@@ -386,8 +405,9 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
         ]}
       />
 
-      <div className="grid grid-cols-[1fr_340px] gap-4">
-        <Card className="relative h-[600px] overflow-hidden">
+      {/* CHANGED: responsive map + event feed grid */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_320px] xl:grid-cols-[1fr_340px]">
+        <Card className="relative h-[480px] overflow-hidden xl:h-[560px]">
           <NetworkMap hubs={hubs} flows={flows} movers={movers} selectedId={selectedId} onSelect={setSelectedId} />
           <div className="absolute top-4 left-4 z-[500] flex flex-col gap-2.5 rounded-xl border border-so-border bg-white px-3.5 py-3 shadow-hub-card">
             <div className="flex items-center gap-2.5">
@@ -420,7 +440,7 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
           </div>
         </Card>
 
-        <div className="flex h-[600px] flex-col">
+        <div className="flex h-[480px] flex-col xl:h-[560px]">
           <Card className="flex min-h-0 flex-1 flex-col overflow-auto px-4 py-3.5">
             <p className="mb-2 text-[11px] font-semibold tracking-wider text-so-text-muted uppercase">Latest simulated events</p>
             {recent.length === 0 ? (
@@ -474,7 +494,8 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
       {finished && (
         <Card className="px-5 py-4">
           <h3 className="font-display text-[17px] font-semibold">{status === 'completed' ? 'Results' : `Partial results · through ${shortClock(Math.max(0, limit - 1))}`}</h3>
-          <div className="mt-3 grid grid-cols-4 gap-4 text-[13px]">
+          {/* CHANGED: responsive 2-col -> 4-col results grid */}
+          <div className="mt-3 grid grid-cols-2 gap-4 text-[13px] lg:grid-cols-4">
             {(() => {
               const result = partialTotals(run, limit);
               return [
@@ -504,8 +525,9 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
       )}
 
       {confirmStop && (
-        <div className="fixed inset-0 z-[1000] grid place-items-center bg-black/40" role="dialog" aria-modal="true">
-          <Card className="w-[400px] p-5">
+        <div className="fixed inset-0 z-[1000] grid place-items-center bg-black/40 px-4" role="dialog" aria-modal="true">
+          {/* CHANGED: responsive modal max-width */}
+          <Card className="w-full max-w-[400px] p-5">
             <h3 className="font-display text-[17px] font-semibold">Stop simulation?</h3>
             <p className="mt-2 text-[13px] text-so-text-muted">Results will be kept through the latest completed hour ({shortClock(Math.max(0, Math.floor(time) - 1))}). You can replay it later.</p>
             <div className="mt-4 flex justify-end gap-2">
@@ -545,7 +567,35 @@ export default function UI16WhatIfSimulationPage() {
   const [replayOf, setReplayOf] = useState(null);
 
   useEffect(() => {
-    fetchNetworkSnapshot().then(setLiveSnapshot);
+    fetchNetworkSnapshot().then((snap) => {
+      setLiveSnapshot(snap);
+      // ADDED: Hydrate saved simulation scenarios from PostgreSQL GET /api/v1/simulations
+      fetchSimulationsApi()
+        .then((remote) => {
+          if (!Array.isArray(remote) || !remote.length) return;
+          setSessions((local) => {
+            const localIds = new Set(local.map((x) => x.id));
+            const merged = [
+              ...local,
+              ...remote
+                .filter((r) => !localIds.has(r.id))
+                .map((r) => ({
+                  id: r.id,
+                  name: r.name,
+                  days: Number(r.parameters?.days ?? 7),
+                  policyId: r.parameters?.policyId ?? DEFAULT_POLICY.id,
+                  masterSeed: Number(r.parameters?.masterSeed ?? 1001),
+                  status: r.status === 'STOPPED' ? 'Stopped' : 'Completed',
+                  hours: Number(r.parameters?.hoursCompleted ?? (Number(r.parameters?.days ?? 7) * 24)),
+                  snapshot: snap,
+                  createdAt: new Date(r.createdAt).getTime(),
+                })),
+            ];
+            return merged.slice(0, 12);
+          });
+        })
+        .catch(() => {});
+    });
   }, []);
 
   // Main flow 6: freeze the network the moment test cases are generated; the run never reads live data again.

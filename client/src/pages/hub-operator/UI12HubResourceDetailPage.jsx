@@ -88,13 +88,13 @@ function NeedsYou({ orders }) {
 
 function Kpi({ label, value, of, hint, hintClass = 'text-so-text-muted' }) {
   return (
-    <div className="flex flex-1 flex-col gap-0.5 border-l border-so-border px-[18px] py-2.5 first:border-0">
-      <p className="text-xs leading-4 text-so-text-secondary">{label}</p>
+    <div className="flex min-w-0 flex-col gap-0.5 px-[18px] py-2.5">
+      <p className="truncate text-xs leading-4 text-so-text-secondary">{label}</p>
       <p className="flex items-baseline gap-1">
-        <span className="font-display text-[28px] leading-8 font-bold tracking-[-0.4px]">{value}</span>
+        <span className="font-display text-[28px] leading-8 font-bold tracking-[-0.4px] tabular-nums">{value}</span>
         <span className="text-xs text-so-text-secondary">{of}</span>
       </p>
-      <p className={`text-xs leading-4 ${hintClass}`}>{hint}</p>
+      <p className={`truncate text-xs leading-4 ${hintClass}`}>{hint}</p>
     </div>
   );
 }
@@ -128,8 +128,9 @@ export default function UI12HubResourceDetailPage() {
   ];
 
   return (
-    <div className="flex h-full min-h-[780px] flex-col gap-3 px-6 py-4">
-      <div className="flex items-baseline gap-3">
+    // CHANGED: remove rigid min-h-[780px] & use responsive KPI grid and split panels
+    <div className="flex min-h-full flex-col gap-3 px-6 py-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="font-display text-2xl leading-8 font-bold tracking-[-0.3px]">My hub</h2>
         <p className="text-xs text-so-text-secondary">
           {new Date().toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · you see and act on {HUB.id} only
@@ -138,7 +139,7 @@ export default function UI12HubResourceDetailPage() {
 
       <NeedsYou orders={s.orders} />
 
-      <div className="flex rounded-so-lg border border-so-border bg-white">
+      <div className="grid grid-cols-2 divide-x divide-y divide-so-border overflow-hidden rounded-so-lg border border-so-border bg-white lg:grid-cols-4 lg:divide-y-0">
         <Kpi label="Shared vehicles" value={s.available} of={`/ ${HUB.fleet}`} hint="available now" />
         <Kpi label="Spare for the next 3 h" value={spare} of="e-bikes" hint={`you need ${NEED_UNTIL_1730} until 17:30`} />
         <Kpi label="Parking spaces" value={s.parkingUsed} of={`/ ${HUB.parkingTotal}`} hint={`${Math.round((s.parkingUsed / HUB.parkingTotal) * 100)}% in use`} />
@@ -151,10 +152,10 @@ export default function UI12HubResourceDetailPage() {
         />
       </div>
 
-      <div className="flex min-h-0 flex-1 gap-3">
-        <section className="flex flex-1 flex-col gap-4 rounded-so-lg border border-so-border bg-white px-5 py-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+        <section className="flex min-w-0 flex-1 flex-col gap-4 rounded-so-lg border border-so-border bg-white px-5 py-4">
           <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">Vehicles at {HUB.id} now</h3>
-          <div className="flex items-center gap-7">
+          <div className="flex flex-wrap items-center gap-7">
             <div className="relative size-[150px] shrink-0">
               <Donut parts={legend.map(([, , n, color]) => [n, color])} total={HUB.fleet} />
               <div className="absolute inset-0 grid place-content-center text-center">
@@ -189,7 +190,8 @@ export default function UI12HubResourceDetailPage() {
           </div>
         </section>
 
-        <section className="flex w-[400px] shrink-0 flex-col overflow-hidden rounded-so-lg border border-so-border bg-white">
+        {/* CHANGED: responsive orders panel width */}
+        <section className="flex w-full shrink-0 flex-col overflow-hidden rounded-so-lg border border-so-border bg-white lg:w-[360px] xl:w-[400px]">
           <div className="flex items-center pt-3 pr-2 pb-2 pl-4">
             <h3 className="flex-1 font-display text-base leading-6 font-bold tracking-[-0.1px]">Orders for {HUB.id}</h3>
             <Button variant="ghost" onClick={() => navigate(APP_ROUTES.HO_ORDERS)}>

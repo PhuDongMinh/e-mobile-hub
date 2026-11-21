@@ -34,8 +34,9 @@ export default function OperatorLayout() {
   const title = TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? 'Operations';
 
   return (
-    <div className="flex h-screen bg-so-base font-body text-so-text">
-      <aside className="flex w-[232px] shrink-0 flex-col gap-6 bg-so-inverse px-3 pt-5 pb-4">
+    // CHANGED: overflow-hidden prevents outer horizontal scrollbar when children animate or resize
+    <div className="flex h-screen overflow-hidden bg-so-base font-body text-so-text">
+      <aside className="flex w-[220px] shrink-0 flex-col gap-6 bg-so-inverse px-3 pt-5 pb-4 xl:w-[232px]">
         <div className="flex items-center gap-2.5 pl-2">
           <span className="rounded-so-md bg-so-accent p-1 text-so-inverse">
             <SoIcon name="bike" size={20} />
@@ -86,7 +87,8 @@ export default function OperatorLayout() {
             <span className="size-2 rounded-full bg-so-available" />
             Live
           </span>
-          <label className="flex h-8 w-[280px] items-center gap-2 rounded-so-md border border-so-border bg-so-base px-2.5 text-[13px] text-so-text-muted">
+          {/* CHANGED: responsive search width so header stays single-line */}
+          <label className="hidden h-8 w-[200px] items-center gap-2 rounded-so-md border border-so-border bg-so-base px-2.5 text-[13px] text-so-text-muted md:flex xl:w-[280px]">
             <SoIcon name="search" />
             <input placeholder="Search hub, vehicle, order ID" className="min-w-0 flex-1 bg-transparent text-so-text outline-none placeholder:text-so-text-muted" />
             <span className="text-xs">/</span>
