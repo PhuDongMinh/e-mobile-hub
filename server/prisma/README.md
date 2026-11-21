@@ -25,7 +25,7 @@ Tất cả 17 tập dữ liệu seed đều là mảng object khai báo tường
 | `vehicles.ts` | Mã xe, biển số, pin, trạng thái, hub và chỗ đỗ | 4.000 |
 | `parking-spaces.ts` | Mã chỗ đỗ, hub, phân bổ dùng chung/cá nhân, loại xe, trạng thái | 4.620 |
 | `charging-points.ts` | Mã trụ sạc, chỗ đỗ liên kết, model, công suất và trạng thái | 320 |
-| `users.ts` | Tài khoản demo và vai trò | 6 |
+| `users.ts` | 6 tài khoản demo và 2.000 sinh viên mô phỏng | 2.006 |
 | `charging-policies.ts` | Chính sách sạc | 2 |
 | `vehicle-reservations.ts` | Đặt xe | 0 |
 | `parking-reservations.ts` | Đặt chỗ đỗ | 0 |
@@ -39,6 +39,8 @@ Tất cả 17 tập dữ liệu seed đều là mảng object khai báo tường
 | `maintenance-teams.ts` | Đội bảo trì và phạm vi hub | 1 |
 
 Xe, chỗ đỗ và điểm sạc được chia thành từng nhóm hub trong file để dễ tìm và sửa. `data/seed-data.ts` chỉ re-export các mảng này; hàm sinh tài nguyên trong `hub-resources.ts` đã được bỏ.
+
+`data/users.ts` chứa 2.000 object sinh viên mô phỏng khai báo trực tiếp, bên cạnh 6 tài khoản demo cũ. Pool này dùng ID `user-sim-student-0001` đến `user-sim-student-2000`, email `sim.student0001@hcmut.edu.vn` đến `sim.student2000@hcmut.edu.vn`, mã sinh viên `2610001` đến `2612000`. Tất cả có vai trò `STUDENT`, trạng thái `ACTIVE`, không bị khóa đặt chỗ và dùng mật khẩu `StudentPassword123!` (lưu dưới dạng bcrypt hash). Chọn các ID bắt đầu bằng `user-sim-student-` khi chuẩn bị danh sách tài khoản cho tool; tài khoản demo no-show được giữ riêng. Seed chỉ đọc các object này, không có bước sinh tài khoản lúc chạy. Chỉnh file chưa tạo tài khoản trong database; chạy lệnh seed bên dưới để áp dụng.
 
 - `data/hub-network.ts`: số xe/điểm sạc dự kiến ở mỗi hub để kiểm tra dữ liệu, cùng nguồn bản đồ; tên, địa chỉ, tọa độ và sức chứa chỉ cấu hình trong `hubs.ts`.
 - `data/seed-time.ts`: mốc thời gian dùng chung. Các helper chỉ tính timestamp cho bản ghi đã khai báo, không tạo dữ liệu. Khóa tài khoản demo vẫn dùng thời gian tương đối theo lần chạy seed để giữ kịch bản thử nghiệm.
