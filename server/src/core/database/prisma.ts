@@ -5,7 +5,13 @@ import { config } from '../configs/config.js';
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
-const pool = new pg.Pool({ connectionString: config.database.url });
+// CHANGED: Configure pg.Pool connection limits & timeouts for high-concurrency load balancing
+const pool = new pg.Pool({
+  connectionString: config.database.url,
+  max: Number(process.env.DB_POOL_MAX || 20),
+  idleTimeoutMillis: Number(process.env.DB_IDLE_TIMEOUT_MS || 30000),
+  connectionTimeoutMillis: Number(process.env.DB_CONN_TIMEOUT_MS || 5000),
+});
 const adapter = new PrismaPg(pool);
 
 export const prisma =

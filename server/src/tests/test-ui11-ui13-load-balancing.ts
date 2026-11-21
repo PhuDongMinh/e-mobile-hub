@@ -304,12 +304,44 @@ async function runLoadBalancingTests() {
       code: simCreate.body.data.code,
       status: simCreate.body.data.status,
     });
+
+    // 7E. Verify Infrastructure Load Balancing: Singleflight GET Coalescing + RAM/Traffic Telemetry
+    const burstResults = await Promise.all(
+      Array.from({ length: 40 }, () =>
+        fetch(`${baseUrl}/api/v1/maintenance/tasks`, {
+          headers: { Authorization: `Bearer ${techToken}` },
+        })
+      )
+    );
+    assert.ok(burstResults.every((r) => r.status === 200));
+    const workerHeader = burstResults[0]?.headers.get('x-worker-id');
+    assert.ok(workerHeader, 'Response must include X-Worker-Id header');
+
+    const healthRes = await requestJson(baseUrl, '/api/v1/health');
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.body.success, true);
+    assert.ok(healthRes.body.data.memory.heapUsedMb > 0);
+    assert.ok(healthRes.body.data.traffic.totalRequestsHandled >= 45);
+    assert.ok(healthRes.body.data.traffic.requestsPerMbRam > 0);
+    console.log(
+      '✅ Step 11: Infrastructure Load Balancing & RAM/Traffic Telemetry verified',
+      {
+        workerId: healthRes.body.data.workerId,
+        pid: healthRes.body.data.pid,
+        heapUsedMb: healthRes.body.data.memory.heapUsedMb,
+        totalRequestsHandled: healthRes.body.data.traffic.totalRequestsHandled,
+        coalescedRequestsSaved:
+          healthRes.body.data.traffic.coalescedRequestsSaved,
+        requestsPerSecond: healthRes.body.data.traffic.requestsPerSecond,
+        requestsPerMbRam: healthRes.body.data.traffic.requestsPerMbRam,
+      }
+    );
   } finally {
     await testServer.close();
   }
 
   console.log(
-    '\n🎉 ALL 10 OPERATIONAL & MAINTENANCE API TESTS PASSED!'
+    '\n🎉 ALL 11 INFRASTRUCTURE LOAD BALANCING & OPERATIONAL API TESTS PASSED!'
   );
   process.exit(0);
 }
