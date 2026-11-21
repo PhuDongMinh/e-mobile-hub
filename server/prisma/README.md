@@ -16,8 +16,32 @@ Bộ seed gồm 8 hub phục vụ các luồng metro ↔ trường, KTX ↔ trư
 | hub-8 | Khoa học Sức khỏe – Hải Thượng Lãn Ông | 10.8884820 | 106.7984634 | 500 | 550 | 40 |
 | **Tổng** | | | | **4.000** | **4.620** | **320** |
 
-- `data/hub-network.ts`: sửa tên, địa chỉ, tọa độ và quy mô từng hub tại đây.
-- `data/hub-resources.ts`: sinh xe, chỗ đỗ, trụ sạc với ID ổn định; dữ liệu mẫu cũ nằm trong `data/seed-data.ts`.
+Tất cả 17 tập dữ liệu seed đều là mảng object khai báo tường minh trong các file sau. Không có bước sinh thêm xe, chỗ đỗ hoặc điểm sạc khi chạy seed.
+
+| File trong `data/` | Dữ liệu | Số bản ghi |
+|---|---|---:|
+| `hubs.ts` | Tên, địa chỉ, tọa độ, sức chứa và trạng thái hub | 8 |
+| `vehicle-types.ts` | Loại xe, dung lượng pin, tầm hoạt động, công suất sạc | 3 |
+| `vehicles.ts` | Mã xe, biển số, pin, trạng thái, hub và chỗ đỗ | 4.000 |
+| `parking-spaces.ts` | Mã chỗ đỗ, hub, phân bổ dùng chung/cá nhân, loại xe, trạng thái | 4.620 |
+| `charging-points.ts` | Mã trụ sạc, chỗ đỗ liên kết, model, công suất và trạng thái | 320 |
+| `users.ts` | Tài khoản demo và vai trò | 6 |
+| `charging-policies.ts` | Chính sách sạc | 2 |
+| `vehicle-reservations.ts` | Đặt xe | 0 |
+| `parking-reservations.ts` | Đặt chỗ đỗ | 0 |
+| `parking-sessions.ts` | Phiên gửi xe | 0 |
+| `charging-reservations.ts` | Đặt sạc | 0 |
+| `trips.ts` | Chuyến đi | 0 |
+| `dispatch-orders.ts` | Lệnh điều phối | 1 |
+| `dispatch-order-items.ts` | Xe thuộc lệnh điều phối | 1 |
+| `incidents.ts` | Sự cố | 11 |
+| `maintenance-tasks.ts` | Công việc bảo trì | 10 |
+| `maintenance-teams.ts` | Đội bảo trì và phạm vi hub | 1 |
+
+Xe, chỗ đỗ và điểm sạc được chia thành từng nhóm hub trong file để dễ tìm và sửa. `data/seed-data.ts` chỉ re-export các mảng này; hàm sinh tài nguyên trong `hub-resources.ts` đã được bỏ.
+
+- `data/hub-network.ts`: số xe/điểm sạc dự kiến ở mỗi hub để kiểm tra dữ liệu, cùng nguồn bản đồ; tên, địa chỉ, tọa độ và sức chứa chỉ cấu hình trong `hubs.ts`.
+- `data/seed-time.ts`: mốc thời gian dùng chung. Các helper chỉ tính timestamp cho bản ghi đã khai báo, không tạo dữ liệu. Khóa tài khoản demo vẫn dùng thời gian tương đối theo lần chạy seed để giữ kịch bản thử nghiệm.
 - `data/validate-network.ts`: kiểm tra sức chứa, ID trùng, liên kết xe–chỗ đỗ–trụ sạc và loại xe trước khi ghi database.
 - `seed-resources.ts`: upsert tài nguyên theo lô 250 dòng để tránh hàng nghìn lượt gọi database riêng lẻ.
 - `seed.ts`: nạp cấu hình và ghi toàn bộ dữ liệu trong một transaction; lỗi ở bước sau sẽ rollback các bước trước.
@@ -25,6 +49,14 @@ Bộ seed gồm 8 hub phục vụ các luồng metro ↔ trường, KTX ↔ trư
 `Hub.totalParkingCapacity` bằng đúng số bản ghi `ParkingSpace` của hub trong seed. `fleetSize` là quy mô phân bổ trong cấu hình seed, không phải một cột giới hạn mới của database. Xe đang có chuyến đi được tính trong đội xe phân bổ nhưng không chiếm một chỗ đỗ tại hub xuất phát.
 
 Xe có loại e-bike, e-moped và e-motorcycle; mỗi hub có chỗ đỗ riêng/flexible còn trống cho cả ba loại. Trụ sạc gắn với chỗ đỗ cụ thể, gồm khu xe dùng chung và khu xe cá nhân. Tọa độ là pin vị trí, còn sức chứa là thông số **mô phỏng**, không phải số liệu khảo sát của các bãi xe thực tế.
+
+Ví dụ chỉnh pin ban đầu của xe `EB-2041`: mở `data/vehicles.ts`, tìm `id: "vehicle-1"` và sửa `currentBatterySoc`. Khi chạy lại seed, đúng giá trị đó được ghi vào PostgreSQL. Chỉnh file chưa làm database thay đổi cho tới khi chạy lệnh seed.
+
+Ví dụ chỉnh chỗ đỗ: mở `data/parking-spaces.ts`, tìm `id: "parking-1"`, sửa `slotNumber`, `allocationType`, `allowedVehicleType` hoặc `status`. Chỉnh trụ sạc: mở `data/charging-points.ts`, tìm `id: "charging-1"`, sửa `maxPowerKw`, `model`, `status` hoặc `parkingSpaceId`.
+
+Giữ ID ổn định vì các chuyến đi/sự cố mẫu có tham chiếu đến xe. Nếu đổi hub hoặc chỗ đỗ, hai trường `currentHubId` và `currentParkingSpaceId` phải cùng hub và không trùng chỗ của xe khác. Chỗ đang chứa xe phải có trạng thái `OCCUPIED` và đúng loại xe; điểm sạc phải tham chiếu chỗ đỗ cùng hub. Seed kiểm tra và báo lỗi khi liên kết sai, không tự sửa các giá trị trong file.
+
+Khi thêm/bớt chỗ đỗ, sửa cả `totalParkingCapacity` trong `hubs.ts`. Thay đổi số xe hoặc điểm sạc mỗi hub cần cập nhật cả `fleetSize` hoặc `chargingPoints` trong `hub-network.ts`; seed báo lỗi khi không khớp thay vì tự thêm bản ghi.
 
 ## Cơ sở chọn tọa độ
 
@@ -60,6 +92,8 @@ npm run db:seed --workspace server
 Seed giữ ID `hub-1`, `hub-2`, `hub-3` và các ID bản ghi mẫu đang được đặt chỗ/chuyến đi/sự cố tham chiếu. Tên và tọa độ ba hub cũ được cập nhật, năm hub mới được thêm vào. Không cần xóa database hoặc tạo migration mới cho thay đổi dữ liệu này.
 
 Chạy lại seed sẽ cập nhật các bản ghi cùng ID, bao gồm trạng thái mẫu và liên kết chỗ đỗ; đây là bộ dữ liệu phát triển. Bản ghi riêng được tạo ngoài seed không tự bị xóa. Hành vi dọn đặt sạc cá nhân `MY_EV` đang `PENDING` của seed cũ vẫn được giữ nguyên. Khi thêm/bớt hub hay thay đổi quy mô, cần xem lại các quan hệ và dữ liệu đang tham chiếu trước khi xóa thủ công.
+
+Ba mảng reservation hiện để rỗng; `trips.ts` và `parking-sessions.ts` cũng rỗng để không tham chiếu reservation đã bỏ. Xe `vehicle-2` trở về `parking-2` với trạng thái `AVAILABLE`; `parking-12` được giải phóng. Chạy seed không tạo lại các đặt chỗ mẫu. Mảng rỗng chỉ ngừng nạp dữ liệu mẫu, không tự xóa tất cả đặt chỗ đã có trong database.
 
 Các màn hình frontend vẫn dùng mock/localStorage chưa tự chuyển sang đọc dữ liệu này; thay đổi seed tác động tới PostgreSQL và các API đang dùng Prisma.
 

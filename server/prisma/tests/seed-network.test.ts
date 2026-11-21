@@ -8,8 +8,28 @@ import {
   MAINTENANCE_TASKS, MAINTENANCE_TEAMS,
 } from '../data/seed-data.js';
 import { validateSeedNetwork } from '../data/validate-network.js';
+import { VEHICLES as CONFIGURED_VEHICLES } from '../data/vehicles.js';
+import { PARKING_SPACES as CONFIGURED_PARKING } from '../data/parking-spaces.js';
+import { CHARGING_POINTS as CONFIGURED_CHARGING } from '../data/charging-points.js';
 
 const network = { hubs: HUBS, parkingSpaces: PARKING_SPACES, chargingPoints: CHARGING_POINTS, vehicles: VEHICLES };
+
+test('seed consumes explicit inventory directly and validation preserves configured fields', () => {
+  assert.strictEqual(VEHICLES, CONFIGURED_VEHICLES);
+  assert.strictEqual(PARKING_SPACES, CONFIGURED_PARKING);
+  assert.strictEqual(CHARGING_POINTS, CONFIGURED_CHARGING);
+  const configured = structuredClone(network);
+  const first = configured.vehicles[0];
+  assert.ok(first);
+  first.currentBatterySoc = 17;
+  first.totalDistanceKm = 1234.56;
+  first.status = 'MAINTENANCE';
+  const before = structuredClone(configured);
+  validateSeedNetwork(configured);
+  assert.deepEqual(configured, before);
+  configured.vehicles.shift();
+  assert.throws(() => validateSeedNetwork(configured), /Fleet size mismatch/);
+});
 
 test('campus inventory has eight usable hubs at the requested scale', () => {
   validateSeedNetwork(network);
@@ -18,7 +38,8 @@ test('campus inventory has eight usable hubs at the requested scale', () => {
   assert.equal(PARKING_SPACES.length, 4620);
   assert.equal(CHARGING_POINTS.length, 320);
   for (const site of HUB_NETWORK) {
-    assert.ok(site.parkingCapacity >= 500 && site.parkingCapacity <= 600);
+    const hub = HUBS.find((row) => row.id === site.id);
+    assert.ok(hub?.totalParkingCapacity !== undefined && hub.totalParkingCapacity >= 500 && hub.totalParkingCapacity <= 600);
     assert.equal(site.fleetSize, 500);
     for (const type of ['type-1', 'type-2', 'type-3'] as const) {
       assert.ok(VEHICLES.some((row) => row.currentHubId === site.id && row.vehicleTypeId === type && row.status === 'AVAILABLE'));
@@ -96,7 +117,7 @@ function distanceToWay(point: Point, coordinates: Point[]): number {
 
 test('ground pins stay in their mapped site and outside mapped water, buildings and traffic lanes', () => {
   assert.equal(evidence.sites.length, 8);
-  for (const site of HUB_NETWORK) {
+  for (const site of HUBS) {
     assert.ok(site.latitude >= 10.84 && site.latitude <= 10.915 && site.longitude >= 106.75 && site.longitude <= 106.84);
     const proof = evidence.sites.find((row) => row.id === site.id);
     assert.ok(proof);

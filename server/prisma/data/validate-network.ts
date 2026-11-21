@@ -36,11 +36,9 @@ export function validateSeedNetwork(network: Network): void {
 
   for (const site of HUB_NETWORK) {
     const hub = hubs.find((row) => row.id === site.id);
-    if (!hub || hub.latitude !== site.latitude || hub.longitude !== site.longitude) {
-      throw new Error(`Unexpected site coordinates for ${site.id}.`);
-    }
+    if (!hub) throw new Error(`Missing configured hub ${site.id}.`);
     const capacity = parkingSpaces.filter((row) => row.hubId === site.id).length;
-    if (capacity !== site.parkingCapacity || hub.totalParkingCapacity !== capacity) {
+    if (hub.totalParkingCapacity !== capacity) {
       throw new Error(`Parking capacity mismatch at ${site.id}.`);
     }
     if (vehicles.filter((row) => row.currentHubId === site.id).length !== site.fleetSize) {
