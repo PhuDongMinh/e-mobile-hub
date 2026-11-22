@@ -28,6 +28,8 @@ const SEED = {
   // CHANGED: Remove hardcoded demo tasks/mtHistory/incidents (hydrated from live PostgreSQL APIs)
   tasks: {},
   mtSeen: [],
+  // ADDED: Track read notification IDs for System Operator header notification panel
+  soSeen: [],
   mtHistory: [],
   incidents: {},
   // CHANGED: Use real seeded hubs (HUB-02, HUB-03) and generic System Operator instead of hardcoded Trần Quốc Minh / HUB-05
@@ -132,7 +134,15 @@ export function mapApiOrderToUi(o) {
     });
   }
   if (status === 'rejected' || status === 'cancelled') {
-    history.push({ at: o.updatedAt, text: o.notes || (status === 'rejected' ? 'Rejected by hub operator' : 'Cancelled by system operator'), who: 'Operator' });
+    // CHANGED: Split event title and reason into 2-line timeline item (`text` + `detail`)
+    const cleanNote = o.notes ? o.notes.replace(/^Other\s*\((.+)\)$/i, '$1').trim() : '';
+    const operatorLabel = o.hubOperatorName ?? o.fromHubCode ?? 'hub operator';
+    history.push({
+      at: o.updatedAt,
+      text: status === 'rejected' ? `Rejected by ${operatorLabel}` : 'Cancelled by System Operator',
+      detail: cleanNote || undefined,
+      who: 'Operator',
+    });
   }
 
   return {

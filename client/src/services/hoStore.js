@@ -9,7 +9,8 @@ import { act, dispatchOrderActionApi, patch, useSoStore } from './soStore.js';
 // CHANGED: Fallback hub metadata uses actual seeded hub name instead of obsolete "Campus Core Hub"
 export const HUB = { id: 'hub-1', code: 'HUB-01', name: 'Hub Bách Khoa – CS2', detail: 'Assigned Hub', fleet: 0, parkingTotal: 0, portsTotal: 0 };
 export const MIN_BATTERY = 30;
-export const REJECT_REASONS = ['Service van unavailable', 'Not enough charged e-bikes', 'No staff on shift', 'Other'];
+// CHANGED: Use "Transport truck unavailable" instead of "Service van unavailable" for clearer wording
+export const REJECT_REASONS = ['Transport truck unavailable', 'Not enough charged e-bikes', 'No staff on shift', 'Other'];
 const currentOperatorName = () => getSession()?.user?.fullName || 'Hub Operator';
 
 const hm = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -31,12 +32,13 @@ function toView(o, hubs) {
     requestedAt: hm(o.createdAt),
     requestedBy: o.requestedBy ?? 'System Operator',
     due: o.due ?? addMin(o.createdAt, 36),
-    // ADDED: Fallback ETA, van label & cancelledAt for orders loaded fresh from PostgreSQL
+    // ADDED: Fallback ETA, van label, rejectedAt & cancelledAt for orders loaded fresh from PostgreSQL
     eta: o.eta ?? addMin(o.updatedAt || o.createdAt, 18),
-    van: o.van ?? 'Assigned hub service van',
+    van: o.van ?? 'Assigned transport truck',
+    rejectedAt: o.rejectedAt ?? (o.status === 'rejected' ? hm(o.updatedAt) : undefined),
     cancelledAt: o.status === 'cancelled' ? hm(o.updatedAt) : undefined,
     distance: o.distance ?? '—',
-    travel: o.travel ?? 'Service van',
+    travel: o.travel ?? 'Transport truck',
     delivered: o.moved,
     vehicles: o.picked?.length ? (o.picked.length > 1 ? `${o.picked[0]} … ${o.picked[o.picked.length - 1]}` : o.picked[0]) : '',
     summary: done && `${o.moved} of ${o.qty} ${out ? 'delivered' : 'checked in'} at ${o.deliveredAt}${short ? ` · ${short} failed on the way` : ''}`,
@@ -122,15 +124,18 @@ export function acceptOrder(code) {
 }
 
 export function rejectOrder(code, reason, detail) {
+  // CHANGED: When "Other" is chosen, store the clean custom reason directly instead of awkward "Other ( ... )"
+  const finalReason = reason === 'Other' && detail?.trim() ? detail.trim() : `${reason}${detail?.trim() ? ` — ${detail.trim()}` : ''}`;
   hoAct(code, 'Order rejected by hub', (o) => {
     o.status = 'rejected';
     o.rejectedAt = nowHM();
-    o.rejectReason = reason;
+    o.rejectReason = finalReason;
     o.rejectDetail = detail;
-    log(o, `Rejected by hub operator — ${reason}${detail ? ` (${detail})` : ''}`);
+    o.note = finalReason;
+    log(o, `Rejected by hub operator — ${finalReason}`);
   });
   // ADDED: Sync reject action to Backend PostgreSQL API
-  dispatchOrderActionApi(code, 'reject', { reason: `${reason}${detail ? ` (${detail})` : ''}` }).then(() => refreshNetwork()).catch(() => {});
+  dispatchOrderActionApi(code, 'reject', { reason: finalReason }).then(() => refreshNetwork()).catch(() => {});
 }
 
 export function dispatchOrder(code, ids) {
@@ -138,7 +143,7 @@ export function dispatchOrder(code, ids) {
     o.status = 'transit';
     o.dispatchedAt = nowHM();
     o.picked = ids;
-    o.van = `Service van · ${currentOperatorName()}`;
+    o.van = `Transport truck · ${currentOperatorName()}`;
     o.eta = addMin(new Date().toISOString(), 18);
     s.ho.available = Math.max(0, s.ho.available - ids.length);
     s.ho.vehicles = s.ho.vehicles.filter((v) => !ids.includes(v.id));

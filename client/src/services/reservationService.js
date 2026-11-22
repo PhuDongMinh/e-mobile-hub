@@ -1,6 +1,9 @@
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
+import { APP_ROUTES } from '../app/routes.js';
 import apiClient from './apiClient.js';
 import { AUTH_SESSION_EVENT, getSession } from './authService.js';
+// ADDED: Push real-time student notifications on reserve / cancel / pickup
+import { pushNotification } from './studentStore.js';
 
 export const HOLD_MINUTES = 15;
 export const RESERVATION_SUMMARY_EVENT = 'emh:reservation-summary';
@@ -163,6 +166,13 @@ export async function reserveVehicle({ vehicleId, pickupHubId, destinationHubId,
   cachedActiveHold = hold;
   cacheTimestamp = Date.now();
   emitReservationUpdate();
+  // ADDED: Notify student when vehicle reservation hold is created
+  pushNotification({
+    title: `Vehicle ${hold.vehicle?.code ?? vehicle?.code ?? ''} reserved`.trim(),
+    body: `Held for ${HOLD_MINUTES} min at ${pickupHub?.name ?? hold.pickupHub?.name ?? 'Hub'}.`,
+    to: APP_ROUTES.RESERVATION_ACTIVE,
+    dedupeKey: `hold:${hold.id}:CONFIRMED`,
+  });
   return hold;
 }
 
@@ -173,6 +183,13 @@ export async function cancelReservation(reservationId) {
     method: 'PATCH',
   });
   clearActiveHoldCache();
+  // ADDED: Notify student when reservation is cancelled
+  pushNotification({
+    title: 'Vehicle reservation cancelled',
+    body: 'Your hold has been released.',
+    to: APP_ROUTES.MY_RESERVATIONS,
+    dedupeKey: `hold:${id}:CANCELLED`,
+  });
   return res.data;
 }
 
@@ -186,6 +203,13 @@ export async function pickupVehicle({ vehicleCode, reservationId = null, destina
     body: JSON.stringify(body),
   });
   clearActiveHoldCache();
+  // ADDED: Notify student when trip starts
+  pushNotification({
+    title: `Trip started · ${vehicleCode}`,
+    body: 'Ride safely and return the vehicle to any active hub.',
+    to: APP_ROUTES.ACTIVE_TRIP,
+    dedupeKey: `trip:${res.data?.tripId ?? res.data?.id ?? vehicleCode}:IN_PROGRESS`,
+  });
   return res.data;
 }
 

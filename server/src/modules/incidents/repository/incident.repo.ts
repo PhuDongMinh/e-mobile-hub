@@ -26,6 +26,8 @@ export interface UpdateIncidentTxParams {
   severity?: IncidentSeverity;
   status?: string;
   assignedTo?: string | null;
+  // ADDED: Carry selected maintenance team so only Team B tasks are routed to Team B's workspace
+  team?: string | null;
   resolutionResult?: string | null;
   actorId: string;
   actorName: string;

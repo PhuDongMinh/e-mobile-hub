@@ -120,7 +120,8 @@ function RequestView({ o, available, hubCode, hubFleet, eligibleCount, demandNee
           </div>
           {o.note && (
             <div className="flex flex-col gap-2">
-              <Caps>NOTE FROM SYSTEM OPERATOR</Caps>
+              {/* CHANGED: Show REJECTION REASON when rejected instead of mislabeling it NOTE FROM SYSTEM OPERATOR */}
+              <Caps>{rejected ? 'REJECTION REASON' : 'NOTE FROM SYSTEM OPERATOR'}</Caps>
               <p className="rounded-so-md bg-so-subtle px-3 py-2.5 text-[13px] leading-5">“{o.note}”</p>
             </div>
           )}
@@ -135,7 +136,8 @@ function RequestView({ o, available, hubCode, hubFleet, eligibleCount, demandNee
               <p className="text-xs leading-4">{rejected ? `No vehicles leave ${hubCode} for this order.` : `Target reserve at ${hubCode} is ${demandNeed} vehicles.`}</p>
             </div>
           </div>
-          <Rows rows={[[`Eligible vehicles (≥ ${MIN_BATTERY}%)`, eligibleCount], ['Transport', 'Hub service van']]} />
+          {/* CHANGED: Consistent Transport truck wording */}
+          <Rows rows={[[`Eligible vehicles (≥ ${MIN_BATTERY}%)`, eligibleCount], ['Transport', 'Hub transport truck']]} />
         </div>
       </div>
     </>
@@ -187,7 +189,7 @@ function PickView({ o, vehicles, picked, setPicked }) {
         <Caps>TRANSPORT</Caps>
         <div className="flex flex-wrap gap-4">
           {[
-            ['Transport', 'Assigned hub service van'],
+            ['Transport', 'Assigned hub transport truck'],
             ['Dispatch', 'On confirmation · vehicles switch to In transit'],
           ].map(([k, v]) => (
             <div key={k} className="min-w-[180px] flex-1 rounded-so-md border border-so-border-strong bg-white px-3 py-1.5">
@@ -297,11 +299,12 @@ function DoneView({ o, hubCode }) {
 
 function RejectModal({ o, onCancel, onConfirm }) {
   const [reason, setReason] = useState(REJECT_REASONS[0]);
-  // CHANGED: Empty initial note with placeholder instead of hardcoded "Van 59-X1 is at HUB-05 until 15:30"
   const [detail, setDetail] = useState('');
+  const isOther = reason === 'Other';
+  const trimmedDetail = detail.trim();
   return (
     <div className="fixed inset-0 z-[1100] grid place-items-center bg-so-inverse/40 px-4" role="dialog" aria-modal="true">
-      {/* CHANGED: responsive modal width */}
+      {/* CHANGED: Only show note textarea when "Other" is selected, and require text before rejecting */}
       <div className="flex w-full max-w-[440px] flex-col gap-4 rounded-so-lg bg-white p-5 shadow-2xl">
         <div>
           <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">Reject {o.code}?</h3>
@@ -315,12 +318,21 @@ function RejectModal({ o, onCancel, onConfirm }) {
             </label>
           ))}
         </div>
-        <textarea value={detail} onChange={(e) => setDetail(e.target.value)} rows={2} placeholder="Optional note for the System Operator…" className="rounded-so-md border border-so-border-strong px-3 py-2 text-[13px] outline-none" />
+        {isOther && (
+          <textarea
+            value={detail}
+            onChange={(e) => setDetail(e.target.value)}
+            rows={2}
+            autoFocus
+            placeholder="Enter the reason for rejecting this order…"
+            className="rounded-so-md border border-so-border-strong px-3 py-2 text-[13px] outline-none focus:border-so-text"
+          />
+        )}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button variant="danger" onClick={() => onConfirm(reason, detail)}>
+          <Button variant="danger" disabled={isOther && !trimmedDetail} onClick={() => onConfirm(reason, isOther ? trimmedDetail : '')}>
             Reject order
           </Button>
         </div>

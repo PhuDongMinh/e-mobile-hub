@@ -1,15 +1,40 @@
+import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { APP_ROUTES } from '../app/routes.js';
 import RoleShell from '../components/operator/RoleShell.jsx';
+// ADDED: Prefer signed-in Hub Operator's fullName from session before falling back to hub.operator
+import { getSession } from '../services/authService.js';
 import { HUB, markAllRead, useHo } from '../services/hoStore.js';
 
 export default function HubOperatorLayout() {
   const navigate = useNavigate();
-  // CHANGED: Read live activeHub from useHo() instead of static HUB constant
-  const { orders, notifications, activeHub } = useHo();
+  // CHANGED: Read live activeHub & vehicles from useHo() and build top-bar search index
+  const { orders, vehicles, notifications, activeHub } = useHo();
   const hubCode = activeHub?.code || activeHub?.id || HUB.code;
   const hubName = activeHub?.name || HUB.name;
   const awaiting = orders.filter((o) => o.status === 'awaiting').length;
+
+  const searchItems = useMemo(
+    () => [
+      ...orders.map((o) => ({
+        id: `ord:${o.code}`,
+        kind: 'Order',
+        title: o.code,
+        subtitle: `${o.direction === 'out' ? `To ${o.peer}` : `From ${o.peer}`} · ${o.qty} e-bikes · ${o.status}`,
+        keywords: `${o.peer} ${o.peerFull ?? ''} ${o.vehicles ?? ''}`,
+        to: `${APP_ROUTES.HO_ORDERS}?id=${o.code}`,
+      })),
+      ...vehicles.map((v) => ({
+        id: `veh:${v.id}`,
+        kind: 'Vehicle',
+        title: v.id,
+        subtitle: `${v.battery}% battery · Available at ${hubCode}`,
+        keywords: `${hubCode} ${hubName}`,
+        to: APP_ROUTES.HO_MY_HUB,
+      })),
+    ],
+    [orders, vehicles, hubCode, hubName]
+  );
 
   return (
     <RoleShell
@@ -25,7 +50,8 @@ export default function HubOperatorLayout() {
       ]}
       scope={{ code: hubCode, label: hubName }}
       searchPlaceholder="Search vehicle or order ID"
-      user={{ name: activeHub?.operator || 'Hub Operator', detail: `Hub Operator · ${hubCode} only` }}
+      searchItems={searchItems}
+      user={{ name: getSession()?.user?.fullName || activeHub?.operator || 'Hub Operator', detail: `Hub Operator · ${hubCode} only` }}
       notifications={{
         items: notifications,
         footer: `Only ${hubCode} events are shown here`,

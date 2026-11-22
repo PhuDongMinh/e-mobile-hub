@@ -58,9 +58,15 @@ function Stepper({ t }) {
   );
 }
 
-function InfoCard({ icon, caps, title, sub, link }) {
+// CHANGED: Make InfoCard interactive when onClick is provided (e.g. Incident detail preview modal)
+function InfoCard({ icon, caps, title, sub, link, onClick }) {
+  const Tag = onClick ? 'button' : 'div';
   return (
-    <div className="flex flex-1 items-start gap-2.5 rounded-so-md bg-so-subtle p-3">
+    <Tag
+      type={onClick ? 'button' : undefined}
+      onClick={onClick}
+      className={`flex flex-1 items-start gap-2.5 rounded-so-md bg-so-subtle p-3 text-left ${onClick ? 'cursor-pointer transition-colors hover:bg-so-base' : ''}`}
+    >
       <span className="text-so-text-secondary">
         <SoIcon name={icon} size={18} />
       </span>
@@ -74,7 +80,7 @@ function InfoCard({ icon, caps, title, sub, link }) {
           <SoIcon name="external-link" size={14} />
         </span>
       )}
-    </div>
+    </Tag>
   );
 }
 
@@ -97,7 +103,10 @@ function Modal({ title, text, width = 'max-w-[480px]', children, actions }) {
 function BlockModal({ t, onCancel, onConfirm }) {
   const [reason, setReason] = useState(BLOCK_REASONS[0]);
   const [note, setNote] = useState('');
+  const isOther = reason === 'Other';
+  const trimmedNote = note.trim();
   return (
+    // CHANGED: Only show NOTE textarea when "Other" is selected, and require text before marking blocked
     <Modal
       title={`Mark ${t.id} as blocked?`}
       text="Tell the System Operator what is stopping you. The task stays assigned to you."
@@ -106,7 +115,7 @@ function BlockModal({ t, onCancel, onConfirm }) {
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={() => onConfirm(reason, note)}>
+          <Button variant="primary" disabled={isOther && !trimmedNote} onClick={() => onConfirm(reason, isOther ? trimmedNote : reason)}>
             Mark blocked
           </Button>
         </>
@@ -121,10 +130,19 @@ function BlockModal({ t, onCancel, onConfirm }) {
           </label>
         ))}
       </div>
-      <div className="flex flex-col gap-1.5">
-        <Caps>NOTE</Caps>
-        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder="What is missing, and when can you continue?" className="rounded-so-md border border-so-border-strong px-3 py-2 text-[13px] outline-none" />
-      </div>
+      {isOther && (
+        <div className="flex flex-col gap-1.5">
+          <Caps>NOTE</Caps>
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            rows={3}
+            autoFocus
+            placeholder="Describe what is blocking you…"
+            className="rounded-so-md border border-so-border-strong px-3 py-2 text-[13px] outline-none focus:border-so-text"
+          />
+        </div>
+      )}
     </Modal>
   );
 }
@@ -247,7 +265,7 @@ export default function UI18TaskDetailPage() {
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <InfoCard icon="building-2" caps="HUB" title={t.hub} sub={t.hubCode} />
               <InfoCard icon="plug-zap" caps="EQUIPMENT" title={t.equipment} sub={t.equipmentNote} />
-              <InfoCard icon="shield-alert" caps="INCIDENT" title={`${t.incident} · ${t.incidentLevel ?? ''}`} sub={t.incidentAt} link />
+              <InfoCard icon="shield-alert" caps="INCIDENT" title={`${t.incident} · ${t.incidentLevel ?? ''}`} sub={t.incidentAt} link onClick={() => setModal('incident')} />
             </div>
 
             {t.photos.length > 0 && (
@@ -337,6 +355,29 @@ export default function UI18TaskDetailPage() {
         </aside>
       </div>
 
+      {modal === 'incident' && (
+        // ADDED: Modal preview of linked incident report when clicking the INCIDENT InfoCard
+        <Modal
+          title={`${t.incident} · ${t.title}`}
+          text={`${t.hub} · ${t.incidentLevel ?? ''} priority · ${t.incidentAt}`}
+          actions={<Button onClick={() => setModal(null)}>Close</Button>}
+        >
+          <div className="overflow-hidden rounded-so-md border border-so-border">
+            {[
+              ['Incident ID', t.incident],
+              ['Hub', t.hub],
+              ['Equipment', t.equipment],
+              ['Status', label],
+              ['Reported problem', t.problem || '—'],
+            ].map(([k, v], i) => (
+              <div key={k} className={`flex gap-3 px-3 py-2 text-[13px] ${i ? 'border-t border-so-border' : ''}`}>
+                <span className="w-32 shrink-0 text-xs text-so-text-secondary">{k}</span>
+                <span className="min-w-0 flex-1 font-medium">{v}</span>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
       {modal === 'block' && (
         <BlockModal
           t={t}

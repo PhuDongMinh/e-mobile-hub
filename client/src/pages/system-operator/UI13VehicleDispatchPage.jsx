@@ -280,7 +280,9 @@ function OrderDetail({ order, hubs, onClose, onDone }) {
             <li key={i} className="relative text-[13px]">
               <span className="absolute top-1.5 -left-[21px] size-2 rounded-full bg-so-text-secondary" />
               <span className="mr-2 text-xs text-so-text-muted">{new Date(h.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>
-              {h.text}
+              <span className="font-medium">{h.text}</span>
+              {/* ADDED: Subtle second line for rejection/cancellation reason */}
+              {h.detail && <p className="mt-0.5 pl-10 text-xs text-so-text-secondary">Reason: {h.detail}</p>}
             </li>
           ))}
         </ol>
