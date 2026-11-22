@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { APP_ROUTES } from '../../app/routes.js';
 import NetworkMap from '../../components/operator/NetworkMap.jsx';
 import { Button, Card, KpiStrip, MapLegend, Tag } from '../../components/operator/NetworkParts.jsx';
-import { isParkingTight, isShort, useNetwork } from '../../services/networkService.js';
+// CHANGED: Import refreshNetwork so operator can also trigger immediate refresh
+import { isParkingTight, isShort, refreshNetwork, useNetwork } from '../../services/networkService.js';
 import { useSoStore } from '../../services/soStore.js';
 
 const IN_FLIGHT = { awaiting: ['neutral', 'Awaiting hub', 'suggested'], accepted: ['info', 'Accepted', 'accepted'], transit: ['progress', 'In transit', 'transit'], partial: ['warning', 'Partial', null] };
@@ -42,7 +43,6 @@ export default function UI11NetworkDashboardPage() {
   const navigate = useNavigate();
   const snapshot = useNetwork();
   const orders = useSoStore((s) => s.orders);
-  const [updatedAt] = useState(() => new Date());
   const [selectedId, setSelectedId] = useState(null);
   const [dismissed, setDismissed] = useState(false);
 
@@ -68,6 +68,7 @@ export default function UI11NetworkDashboardPage() {
   if (!snapshot) return <p className="text-sm text-so-text-muted">Loading network…</p>;
 
   const { totals } = snapshot;
+  const updatedAt = snapshot.updatedAt ?? new Date();
   const atRisk = hubs.filter((h) => isShort(h) || isParkingTight(h) || (h.portsTotal && h.portsOnline === 0));
   const tight = hubs.filter(isParkingTight).length;
   const parkingPct = totals.parkingTotal ? Math.round((totals.parkingUsed / totals.parkingTotal) * 100) : 0;
@@ -79,15 +80,19 @@ export default function UI11NetworkDashboardPage() {
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="font-display text-[26px] font-semibold">Network overview</h2>
         <p className="text-[13px] text-so-text-muted">
-          {updatedAt?.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · {totals.hubs} hubs, {totals.fleet} shared vehicles
+          {updatedAt.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })} · {totals.hubs} hubs, {totals.fleet} shared vehicles ({totals.atHubs ?? totals.fleet} at hubs · {totals.inUse ?? 0} in use)
         </p>
+        {snapshot.loading && <span className="rounded bg-so-subtle px-2 py-0.5 text-xs text-so-text-secondary">Syncing…</span>}
         {snapshot.source === 'demo' && <span className="rounded bg-so-warning/10 px-2 py-0.5 text-xs text-so-warning">Demo data · API unreachable</span>}
+        <Button variant="ghost" className="ml-auto !h-7 px-2.5 text-xs" disabled={snapshot.loading} onClick={() => refreshNetwork({ force: true })}>
+          Refresh
+        </Button>
       </div>
 
       <KpiStrip
         items={[
           { value: atRisk.length, of: `of ${totals.hubs}`, label: 'Hubs at risk', hint: atRisk.map((h) => h.code).join(' · ') || 'none' },
-          { value: totals.available, of: `/ ${totals.fleet}`, label: 'Vehicles available', hint: `${availablePct}% of the fleet` },
+          { value: totals.available, of: `/ ${totals.fleet}`, label: 'Vehicles available', hint: `${availablePct}% · ${totals.inUse ?? 0} in use` },
           { value: `${parkingPct}%`, label: 'Parking occupancy', hint: tight ? `${tight} hubs at 85% or more` : 'all hubs below 85%', tone: tight ? 'warn' : undefined },
           { value: totals.openIncidents, label: 'Open incidents', hint: totals.openIncidents ? 'see Incidents' : 'none open', tone: totals.openIncidents ? 'alert' : undefined },
         ]}

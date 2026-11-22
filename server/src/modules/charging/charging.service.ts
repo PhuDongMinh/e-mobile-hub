@@ -878,6 +878,13 @@ export class ChargingService {
       markHardwareReserved,
     });
 
+    // ADDED: Emit realtime charging & hub resource updates after reservation commit
+    this.emitChargingRealtime(hub.id, {
+      action: 'created',
+      sessionId: chargingBookingCode,
+      chargerId: chosenCharger.id,
+    });
+
     return {
       sessionId: chargingBookingCode,
       reservationId: chargingReservation.id,
@@ -1203,6 +1210,13 @@ export class ChargingService {
       newChargingSession,
     });
 
+    // ADDED: Emit realtime charging & hub resource updates after plug-in commit
+    this.emitChargingRealtime(reservation.hubId, {
+      action: 'plugged_in',
+      sessionId: this.resolveBookingCode(reservation),
+      chargerId: reservation.chargingPointId,
+    });
+
     return this.getSessionDetail(this.resolveBookingCode(reservation), actor, now);
   }
 
@@ -1297,6 +1311,13 @@ export class ChargingService {
       totalEnergyKwh,
     });
 
+    // ADDED: Emit realtime charging & hub resource updates after stop commit
+    this.emitChargingRealtime(reservation.hubId, {
+      action: 'stopped',
+      sessionId: this.resolveBookingCode(reservation),
+      chargerId: reservation.chargingPointId,
+    });
+
     const offset = reservation.timezoneOffset || '+07:00';
 
     return {
@@ -1389,6 +1410,13 @@ export class ChargingService {
       cancelOrExpireParkingToo: cancelParkingToo,
       nextParkingStatus,
       nextChargerStatus,
+    });
+
+    // ADDED: Emit realtime charging & hub resource updates after cancel commit
+    this.emitChargingRealtime(reservation.hubId, {
+      action: 'cancelled',
+      sessionId: this.resolveBookingCode(reservation),
+      chargerId: reservation.chargingPointId,
     });
 
     const offset = reservation.timezoneOffset || '+07:00';
@@ -1687,6 +1715,12 @@ export class ChargingService {
       await this.expireChargingReservation(reservation, linkedParking, now);
       releasedChargerIds.push(reservation.chargingPointId);
       expiredHoldCount++;
+      // ADDED: Emit realtime update when worker expires a charging hold
+      this.emitChargingRealtime(reservation.hubId, {
+        action: 'expired',
+        sessionId: this.resolveBookingCode(reservation),
+        chargerId: reservation.chargingPointId,
+      });
 
       if (linkedParking?.origin === ParkingReservationOrigin.CHARGING_BUNDLE && reservation.userId) {
         const windowDays = noShowPolicy.penaltyWindowDays;
@@ -1889,6 +1923,12 @@ export class ChargingService {
     } catch {
       // Event emission is best-effort for realtime listeners
     }
+  }
+
+  // ADDED: Shared post-transaction realtime emitter for charging mutations & expiry sweeps
+  private emitChargingRealtime(hubId: string, payload: Record<string, unknown>): void {
+    this.emitFleetQueueEvent(hubId, SOCKET_EVENTS.CHARGING_UPDATED, payload);
+    this.emitFleetQueueEvent(hubId, SOCKET_EVENTS.HUB_RESOURCES_UPDATED, payload);
   }
 
   private resolveHubScope(requestedHubId?: string, actor?: AuthUserPayload): string {

@@ -16,6 +16,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../core/errors/app.error.js';
+import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import { eventBus } from '../../core/events/EventBus.js';
 import {
   CreateIncidentRequestDto,
@@ -174,8 +175,9 @@ export class IncidentService {
     });
 
     const response = toIncidentResponseDto(created);
-    eventBus?.emit?.('incident:created', response);
-    eventBus?.emit?.('hub.resourcesUpdated', { hubId: created.hubId });
+    // CHANGED: Use canonical SOCKET_EVENTS.INCIDENT_REPORTED contract
+    eventBus?.emit?.(SOCKET_EVENTS.INCIDENT_REPORTED, { hubId: created.hubId, payload: response });
+    eventBus?.emit?.(SOCKET_EVENTS.HUB_RESOURCES_UPDATED, { hubId: created.hubId });
     return response;
   }
 
@@ -313,8 +315,9 @@ export class IncidentService {
     }
 
     const response = toIncidentResponseDto(updated);
-    eventBus?.emit?.('incident:updated', response);
-    eventBus?.emit?.('hub.resourcesUpdated', { hubId: updated.hubId });
+    // CHANGED: Use canonical SOCKET_EVENTS.INCIDENT_UPDATED contract
+    eventBus?.emit?.(SOCKET_EVENTS.INCIDENT_UPDATED, { hubId: updated.hubId, payload: response });
+    eventBus?.emit?.(SOCKET_EVENTS.HUB_RESOURCES_UPDATED, { hubId: updated.hubId });
     return response;
   }
 }

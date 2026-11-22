@@ -1,4 +1,6 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+// ADDED: Show real-time Socket.IO connection state in the operator top bar
+import { useSocketConnected } from '../app/providers/SocketProvider.jsx';
 import { APP_ROUTES } from '../app/routes.js';
 import SoIcon from '../components/operator/SoIcon.jsx';
 
@@ -31,6 +33,7 @@ const TITLES = NAV.flatMap((g) => g.items).map((i) => [i.to, i.label]);
 
 export default function OperatorLayout() {
   const { pathname } = useLocation();
+  const socketConnected = useSocketConnected();
   const title = TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? 'Operations';
 
   return (
@@ -83,9 +86,10 @@ export default function OperatorLayout() {
           </span>
           <h1 className="text-sm leading-5 font-semibold">{title}</h1>
           <span className="flex-1" />
+          {/* CHANGED: Reflect actual Socket.IO connection status */}
           <span className="flex items-center gap-1.5 text-xs text-so-text-secondary">
-            <span className="size-2 rounded-full bg-so-available" />
-            Live
+            <span className={`size-2 rounded-full ${socketConnected ? 'bg-so-available' : 'bg-so-warning'}`} />
+            {socketConnected ? 'Live' : 'Syncing'}
           </span>
           {/* CHANGED: responsive search width so header stays single-line */}
           <label className="hidden h-8 w-[200px] items-center gap-2 rounded-so-md border border-so-border bg-so-base px-2.5 text-[13px] text-so-text-muted md:flex xl:w-[280px]">
