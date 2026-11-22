@@ -58,6 +58,7 @@ export default function UI09ChargingSessionPage() {
     loadDetail();
   }, [loadDetail]);
 
+  // CHANGED: Re-sync session detail even on API error so UI never stays stuck on stale status
   const act = async (fn) => {
     setBusy(true);
     setError(null);
@@ -66,7 +67,9 @@ export default function UI09ChargingSessionPage() {
       await loadDetail();
       setDialog(null);
     } catch (err) {
-      setError(err?.message || 'Action failed. Please try again.');
+      const msg = err?.message || 'Action failed. Please try again.';
+      await loadDetail().catch(() => {});
+      setError(msg);
       setDialog(null);
     } finally {
       setBusy(false);

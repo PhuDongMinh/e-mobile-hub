@@ -97,7 +97,8 @@ export default function OperatorLayout() {
             <SoIcon name="bell" size={18} />
           </button>
         </header>
-        <main className="min-h-0 flex-1 overflow-auto px-6 py-4">
+        {/* CHANGED: apply hub-scroll thin scrollbar to desktop operator main container */}
+        <main className="hub-scroll min-h-0 flex-1 overflow-auto px-6 py-4">
           <Outlet />
         </main>
       </div>

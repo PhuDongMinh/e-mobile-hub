@@ -87,6 +87,7 @@ export default function UI08ParkingBookingPage() {
     loadDetail();
   }, [loadDetail]);
 
+  // CHANGED: Re-sync booking detail even on API error (e.g. "Reservation is already cancelled") so UI never stays stuck on Held
   const act = async (fn, after) => {
     setBusy(true);
     setError(null);
@@ -96,7 +97,9 @@ export default function UI08ParkingBookingPage() {
       setDialog(null);
       after?.();
     } catch (e) {
-      setError(e?.message || 'Connection error. Please try again.');
+      const msg = e?.message || 'Connection error. Please try again.';
+      await loadDetail().catch(() => {});
+      setError(msg);
       setDialog(null);
     } finally {
       setBusy(false);

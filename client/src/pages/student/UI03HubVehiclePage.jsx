@@ -76,7 +76,8 @@ export default function UI03HubVehiclePage() {
   return (
     <>
       <StudentTopBar title={hub?.name ?? 'Hub vehicles'} onBack={() => navigate(-1)} />
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+      {/* CHANGED: apply hub-scroll thin scrollbar to replace thick default scrollbar */}
+      <div className="hub-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
         <section className="flex flex-col gap-2 rounded-[20px] border border-hub-border bg-hub-surface p-4">
           <h2 className="font-display text-lg leading-[1.25] font-semibold text-hub-ink">
             {hub?.name ?? (status === 'loading' ? 'Loading…' : 'Hub')}

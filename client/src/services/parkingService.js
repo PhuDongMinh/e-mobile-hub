@@ -57,7 +57,8 @@ export function normalizeParkingBooking(dto) {
   return {
     ...dto,
     code: dto.bookingCode ?? dto.code ?? dto.id,
-    slotKind: dto.slotKind ?? 'Standard',
+    // CHANGED: map raw allocationType (PRIVATE_ONLY / FLEXIBLE) to human-readable label
+    slotKind: ALLOCATION[dto.slotKind] ?? dto.slotKind ?? 'Standard',
     gate: null,
     start,
     end,
@@ -65,17 +66,21 @@ export function normalizeParkingBooking(dto) {
     freeCancellationUntil,
     checkedInAt: parseMs(dto.checkInAt),
     endedAt: parseMs(dto.checkOutAt),
-    cancelledAt: dto.status === 'CANCELLED' ? parseMs(dto.updatedAt) ?? Date.now() : null,
+    cancelledAt:
+      dto.status === 'CANCELLED' || dto.displayStatus === 'CANCELLED'
+        ? parseMs(dto.cancelledAt ?? dto.updatedAt) ?? Date.now()
+        : null,
     createdAt: parseMs(dto.createdAt) ?? Date.now(),
   };
 }
 
 export function bookingStatus(b, now = Date.now()) {
   if (!b) return 'EXPIRED';
-  if (b.status === 'CANCELLED' || b.cancelledAt) return 'CANCELLED';
-  if (b.status === 'COMPLETED' || b.endedAt) return 'COMPLETED';
-  if (b.status === 'EXPIRED') return 'EXPIRED';
-  if (b.status === 'CHECKED_IN' || b.checkedInAt) return 'PARKED';
+  // CHANGED: respect backend displayStatus alongside status so cancelled/completed states never appear stale as HELD
+  if (b.status === 'CANCELLED' || b.displayStatus === 'CANCELLED' || b.cancelledAt) return 'CANCELLED';
+  if (b.status === 'COMPLETED' || b.displayStatus === 'COMPLETED' || b.endedAt) return 'COMPLETED';
+  if (b.status === 'EXPIRED' || b.displayStatus === 'EXPIRED') return 'EXPIRED';
+  if (b.status === 'CHECKED_IN' || b.displayStatus === 'PARKED' || b.checkedInAt) return 'PARKED';
   if (now < b.start) return 'BOOKED';
   if (now < (b.arriveBy ?? b.start + ARRIVE_GRACE)) return 'HELD';
   return 'EXPIRED';
