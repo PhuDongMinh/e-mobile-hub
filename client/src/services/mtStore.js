@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import apiClient from './apiClient.js';
+// ADDED: Import getSession so maintenance technician name is read dynamically from logged-in user
+import { getSession } from './authService.js';
 import { nowHM } from './localStore.js';
 import { refreshNetwork, useNetwork } from './networkService.js';
 import { act, patch, useSoStore } from './soStore.js';
 
 // Maintenance workspace (MT-01, MT-02): Team B's view of the incidents the System Operator dispatched to it
 // on SO-03. Task progress is written back next to the incident, so SO-03 sees accept / blocked / fix reported.
-export const TEAM = { id: 'Team B', code: 'TEAM B', name: 'Field Maintenance B', hubs: 'Mechanical · vehicles' };
-export const ME = 'Phạm Minh Đức';
-const SO = 'Trần Quốc Minh · System Operator';
+export const TEAM = { id: 'Team B', code: 'TEAM B', name: 'Field Maintenance', hubs: 'Vehicles & Hub Equipment' };
+export const getCurrentTechnicianName = () => getSession()?.user?.fullName || 'Maintenance Technician';
+export const ME = 'Maintenance Technician';
+const SO = 'System Operator';
 
 export const PRIORITY = {
   critical: ['Critical', 'text-so-danger', 'bg-so-danger', 0],
@@ -172,7 +175,7 @@ export function useMt(select = (s) => s) {
 
 function mtAct(id, action, change) {
   const incId = incOf(id);
-  act({ module: 'Incidents', action, target: incId, detail: `${TEAM.id} · ${id}`, actor: ME, role: `Maintenance · ${TEAM.id}` }, (s) => {
+  act({ module: 'Incidents', action, target: incId, detail: `${TEAM.id} · ${id}`, actor: getCurrentTechnicianName(), role: `Maintenance · ${TEAM.id}` }, (s) => {
     const p = (s.tasks[incId] ??= { log: [] });
     change(p, s.incidents[incId] ?? (s.incidents[incId] = {}));
   });

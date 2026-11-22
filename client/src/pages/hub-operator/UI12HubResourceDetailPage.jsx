@@ -15,17 +15,11 @@ export const ORDER_TAG = {
   closed: ['neutral', 'Closed'],
 };
 
-const FORECAST = [
-  ['14:00–15:00', '6 out · 3 back'],
-  ['15:00–16:00', '7 out · 4 back'],
-  ['16:00–17:30', '9 out · 5 back'],
-];
-const NEED_UNTIL_1730 = 17;
-
 export const orderPath = (code) => `${APP_ROUTES.HO_ORDERS}?id=${code}`;
 export const orderRoute = (o) => (o.direction === 'out' ? `Out → ${o.peer} ${o.peerName}` : `In ← ${o.peer} ${o.peerName}`);
 
-function NeedsYou({ orders }) {
+// CHANGED: Accept dynamic hubCode & demandNeed instead of hardcoded NEED_UNTIL_1730 / HUB.id
+function NeedsYou({ orders, hubCode, demandNeed }) {
   const navigate = useNavigate();
   const pending = orders.find((o) => o.status === 'awaiting');
   const latest = orders
@@ -38,8 +32,8 @@ function NeedsYou({ orders }) {
       bar: 'bg-so-primary',
       caps: 'NEEDS YOU',
       tag: ['info', `New order · ${pending.requestedAt}`],
-      title: `Send ${pending.qty} e-bikes to ${pending.peer} ${pending.peerFull ?? pending.peerName}`,
-      text: `${pending.code} · requested by System Operator ${pending.requestedBy} · ${pending.peer} runs short by ${pending.due} · you still keep ${NEED_UNTIL_1730} for your own demand`,
+      title: `Send ${pending.qty} vehicles to ${pending.peer} ${pending.peerFull ?? pending.peerName}`,
+      text: `${pending.code} · requested by ${pending.requestedBy} · ${pending.peer} runs short by ${pending.due} · target reserve ${demandNeed} vehicles at ${hubCode}`,
       action: ['Review order', 'primary', pending.code],
     };
   } else if (latest?.status === 'rejected') {
@@ -48,7 +42,7 @@ function NeedsYou({ orders }) {
       caps: 'ORDER REJECTED',
       tag: ['neutral', `Rejected · ${latest.rejectedAt}`],
       title: `You rejected ${latest.code} · ${latest.rejectReason}`,
-      text: `System Operator ${latest.requestedBy} was notified and will supply ${latest.peer} from another hub · your e-bikes stay at ${HUB.id}`,
+      text: `${latest.requestedBy} was notified and will supply ${latest.peer} from another hub · your vehicles stay at ${hubCode}`,
       action: [`View ${latest.code}`, 'secondary', latest.code],
     };
   } else if (latest && ['completed', 'partial'].includes(latest.status)) {
@@ -124,12 +118,14 @@ export default function UI12HubResourceDetailPage() {
   const hubFleet = s.activeHub?.fleet ?? HUB.fleet;
   const hubParkingTotal = s.activeHub?.parkingTotal ?? HUB.parkingTotal;
   const hubPortsTotal = s.activeHub?.portsTotal ?? HUB.portsTotal;
-  const spare = Math.max(0, s.available - NEED_UNTIL_1730);
+  // CHANGED: Use live demandNeed & spare derived from PostgreSQL hub stock instead of hardcoded 17
+  const demandNeed = s.demandNeed ?? Math.ceil(hubFleet * 0.4);
+  const spare = s.spare ?? Math.max(0, s.available - demandNeed);
   const legend = [
     ['Available', 'ready to ride or send', s.available, 'var(--color-so-text)'],
-    ['Reserved', 'students pick up before 15:00', s.reserved, 'var(--color-so-border-strong)'],
-    ['Charging', 'back above 30% by 15:20', s.charging, 'var(--color-so-warning)'],
-    ...(s.repair ? [['Back for repair', 'marked Unavailable for checks', s.repair, 'var(--color-so-danger)']] : []),
+    ['Reserved', 'held for student pickup', s.reserved, 'var(--color-so-border-strong)'],
+    ['Charging', 'currently charging at hub', s.charging, 'var(--color-so-warning)'],
+    ...(s.repair ? [['Maintenance', 'unavailable for checks', s.repair, 'var(--color-so-danger)']] : []),
   ];
 
   return (
@@ -142,11 +138,11 @@ export default function UI12HubResourceDetailPage() {
         </p>
       </div>
 
-      <NeedsYou orders={s.orders} />
+      <NeedsYou orders={s.orders} hubCode={hubCode} demandNeed={demandNeed} />
 
       <div className="grid grid-cols-2 divide-x divide-y divide-so-border overflow-hidden rounded-so-lg border border-so-border bg-white lg:grid-cols-4 lg:divide-y-0">
         <Kpi label="Shared vehicles" value={s.available} of={`/ ${hubFleet}`} hint="available now" />
-        <Kpi label="Spare for the next 3 h" value={spare} of="e-bikes" hint={`you need ${NEED_UNTIL_1730} until 17:30`} />
+        <Kpi label="Spare capacity" value={spare} of="vehicles" hint={`reserve target ${demandNeed} (40% fleet)`} />
         <Kpi label="Parking spaces" value={s.parkingUsed} of={`/ ${hubParkingTotal}`} hint={`${hubParkingTotal ? Math.round((s.parkingUsed / hubParkingTotal) * 100) : 0}% in use`} />
         <Kpi
           label="Charging points"
@@ -181,16 +177,19 @@ export default function UI12HubResourceDetailPage() {
               ))}
             </div>
           </div>
+          {/* CHANGED: Live hub reserve breakdown instead of hardcoded 14:00-17:30 forecast rows */}
           <div className="flex flex-col gap-2 rounded-so-md bg-so-subtle px-4 py-3">
-            <p className="text-[11px] leading-4 font-semibold tracking-[0.6px] text-so-text-secondary">WHY THE SYSTEM ASKED YOU</p>
-            {FORECAST.map(([slot, flow]) => (
-              <div key={slot} className="flex text-[13px] leading-5">
-                <span className="flex-1 text-so-text-secondary">{slot}</span>
-                <span>{flow}</span>
-              </div>
-            ))}
+            <p className="text-[11px] leading-4 font-semibold tracking-[0.6px] text-so-text-secondary">LIVE HUB BALANCE</p>
+            <div className="flex text-[13px] leading-5">
+              <span className="flex-1 text-so-text-secondary">Total fleet at {hubCode}</span>
+              <span>{hubFleet} vehicles</span>
+            </div>
+            <div className="flex text-[13px] leading-5">
+              <span className="flex-1 text-so-text-secondary">Target reserve (40% floor)</span>
+              <span>{demandNeed} vehicles</span>
+            </div>
             <p className="border-t border-so-border pt-1.5 text-[13px] leading-5 font-medium">
-              You need {NEED_UNTIL_1730} until 17:30 → {spare} of your {s.available} are spare
+              Target reserve {demandNeed} → {spare} of your {s.available} available vehicles are spare
             </p>
           </div>
         </section>

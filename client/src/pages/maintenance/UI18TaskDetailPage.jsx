@@ -3,8 +3,8 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { APP_ROUTES } from '../../app/routes.js';
 import { Button, Tag, Toast } from '../../components/operator/NetworkParts.jsx';
 import SoIcon from '../../components/operator/SoIcon.jsx';
-// CHANGED: Import fetchMaintenanceTaskDetail to hydrate task details & activity from API
-import { acceptTask, BLOCK_REASONS, blockTask, completeTask, fetchMaintenanceTaskDetail, ME, startTask, useMt } from '../../services/mtStore.js';
+// CHANGED: Import getCurrentTechnicianName instead of static ME constant
+import { acceptTask, BLOCK_REASONS, blockTask, completeTask, fetchMaintenanceTaskDetail, getCurrentTechnicianName, startTask, useMt } from '../../services/mtStore.js';
 import { PriorityLabel, STATUS_TAG } from './UI17AssignedTasksPage.jsx';
 
 // MT-02 · Task detail (UI-18): accept (UC-16) → start / report blocked (UC-17) → report result & complete (UC-18).
@@ -220,7 +220,7 @@ export default function UI18TaskDetailPage() {
               </div>
               <h2 className="font-display text-2xl leading-8 font-bold tracking-[-0.3px]">{t.title}</h2>
               <p className="text-xs leading-4 text-so-text-secondary">
-                {t.hub} · assigned {t.assignedAt.replace(/^\D+/, '')} by Trần Quốc Minh (System Operator)
+                {t.hub} · assigned {t.assignedAt.replace(/^\D+/, '')} by System Operator
               </p>
             </div>
 
@@ -253,13 +253,27 @@ export default function UI18TaskDetailPage() {
             {t.photos.length > 0 && (
               <div className="flex flex-col gap-2">
                 <Caps>PHOTOS FROM THE REPORT · {t.photos.length}</Caps>
-                <div className="flex gap-2">
-                  {t.photos.map((p) => (
-                    <button key={p} type="button" className="flex h-[76px] w-32 flex-col items-center justify-center gap-1 rounded-so-md border border-so-border bg-so-subtle text-so-text-muted hover:bg-so-base">
-                      <SoIcon name="zoom-in" size={18} />
-                      <span className="text-xs">{p}</span>
-                    </button>
-                  ))}
+                <div className="flex flex-wrap gap-2">
+                  {/* CHANGED: Render actual <img> preview when photo is a URL instead of overflowing raw URL text */}
+                  {t.photos.map((p, idx) => {
+                    const isUrl = /^(https?:\/\/|data:image\/)/i.test(String(p));
+                    return isUrl ? (
+                      <a
+                        key={`${p}-${idx}`}
+                        href={p}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="group relative block h-[76px] w-32 overflow-hidden rounded-so-md border border-so-border bg-so-subtle"
+                      >
+                        <img src={p} alt={`Incident photo ${idx + 1}`} className="h-full w-full object-cover transition-transform group-hover:scale-105" />
+                      </a>
+                    ) : (
+                      <div key={`${p}-${idx}`} className="flex h-[76px] w-32 flex-col items-center justify-center gap-1 overflow-hidden rounded-so-md border border-so-border bg-so-subtle px-2 text-so-text-muted">
+                        <SoIcon name="zoom-in" size={18} />
+                        <span className="max-w-full truncate text-xs">{p}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -272,7 +286,7 @@ export default function UI18TaskDetailPage() {
                 </p>
                 <p className="text-[13px] leading-5">{t.result}</p>
                 <p className="text-xs leading-4 text-so-text-secondary">
-                  Reported {t.completedAt.replace(/^\D+/, '')} by {ME}
+                  Reported {t.completedAt.replace(/^\D+/, '')} by {getCurrentTechnicianName()}
                 </p>
               </div>
             ) : (
