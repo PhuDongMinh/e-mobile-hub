@@ -5,9 +5,12 @@ import { fetchNetworkSnapshot } from '../../services/networkService.js';
 import { act } from '../../services/soStore.js';
 import {
   DEFAULT_POLICY,
+  DISPATCH_DEFAULTS,
   EVENT_TYPES,
+  FORECAST_HORIZONS,
   MAX_DAYS,
   POLICIES,
+  compareDispatch,
   formatSeed,
   generateTestCases,
   newMasterSeed,
@@ -24,6 +27,7 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const DEFAULT_SPEED = 2;
 const MAX_DOTS_PER_TRIP = 4;
 const SESSIONS_KEY = 'emh:so:simulation-sessions';
+const DISPATCH_COLOR = '#2f5fd0';
 
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (t) => `Day ${Math.floor(t / 24) + 1} · ${pad(Math.floor(t % 24))}:${pad(Math.floor((t % 1) * 60))}`;
@@ -60,13 +64,15 @@ function ConfigureStep({ snapshot, sessions, onReview, onReplay }) {
   const [name, setName] = useState('Exam week surge');
   const [days, setDays] = useState('7');
   const [policyId, setPolicyId] = useState(DEFAULT_POLICY.id);
+  const [dispatch, setDispatch] = useState(false);
+  const [horizon, setHorizon] = useState(String(DISPATCH_DEFAULTS.horizon));
   const [error, setError] = useState(null);
 
   const submit = (e) => {
     e.preventDefault();
     const result = validateConfig({ days, policyId });
     if (result.error) return setError(result.error);
-    onReview({ name: name.trim() || 'Untitled scenario', days: result.days, policy: result.policy });
+    onReview({ name: name.trim() || 'Untitled scenario', days: result.days, policy: result.policy, dispatch, horizon: Number(horizon) });
   };
 
   return (
@@ -105,6 +111,24 @@ function ConfigureStep({ snapshot, sessions, onReview, onReplay }) {
               ))}
             </select>
           </label>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={dispatch} onChange={(e) => setDispatch(e.target.checked)} className="mt-0.5" />
+            <span>
+              <span className="block font-medium">Rebalance vehicles between hubs</span>
+              <span className="block text-xs text-so-text-muted">Checks future demand and uncertain returns before moving vehicles. A donor must stay above reserve in every forecast hour.</span>
+            </span>
+          </label>
+          {dispatch && (
+            <label className="block pl-6">
+              <span className="mb-1 block font-medium">Protect donor hubs for</span>
+              <select value={horizon} onChange={(e) => setHorizon(e.target.value)} className="rounded-lg border border-so-border bg-white px-3 py-2">
+                {FORECAST_HORIZONS.map((hours) => (
+                  <option key={hours} value={hours}>{hours} hours</option>
+                ))}
+              </select>
+              <span className="mt-1 block text-xs text-so-text-muted">Transfers that put a donor below reserve during this window are blocked or reduced.</span>
+            </label>
+          )}
           <Button variant="primary" type="submit">
             Generate test cases
           </Button>
@@ -147,7 +171,7 @@ function ReviewStep({ config, dataset, onRegenerate, onStart, onBack }) {
         <div>
           <h2 className="font-display text-[22px] font-semibold">{config.name}</h2>
           <p className="mt-1 text-[13px] text-so-text-muted">
-            {config.days} days · {config.days * 24} hourly intervals · {config.policy.label} · master seed {formatSeed(dataset.masterSeed)} · seeds and test cases locked
+            {config.days} days · {config.days * 24} hourly intervals · {config.policy.label}{config.dispatch ? ` · rebalancing on · donor protection ${config.horizon} h` : ''} · master seed {formatSeed(dataset.masterSeed)} · seeds and test cases locked
           </p>
         </div>
         <div className="flex gap-2">
@@ -249,11 +273,170 @@ function TimeAxis({ run, days, time, limit, onSeek }) {
 
 // --------------------------------------------------------------------------- run / results (SO-06E … SO-06K)
 
-function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
-  const run = useMemo(
-    () => runSimulation(snapshot, { masterSeed: dataset.masterSeed, days: config.days, policy: config.policy, cases: dataset.cases }),
-    [snapshot, dataset, config],
+function sumBy(list, key, id) {
+  return list.filter((x) => x[key] === id).reduce((a, x) => a + x.count, 0);
+}
+
+function TrendTable({ run, hubs, limit }) {
+  const fullHours = (id) => run.frames.slice(0, limit).filter((f) => f.events.some((e) => e.type === 'fullHub' && e.hubId === id)).length;
+  const [hubId, setHubId] = useState(() => [...hubs].sort((a, b) => fullHours(b.id) - fullHours(a.id))[0].id);
+  const index = run.initial.findIndex((h) => h.id === hubId);
+  const rows = run.frames.slice(0, limit).map((f, t) => {
+    const prev = t > 0 ? run.frames[t - 1] : null;
+    const state = f.hubs[index];
+    const forecast = f.forecast?.[hubId];
+    const forecastEnd = forecast?.path.at(-1)?.at;
+    const status = f.events.filter((e) => e.hubId === hubId && (e.type === 'fullHub' || e.type === 'shortage')).map((e) => (e.type === 'fullHub' ? 'Full' : 'Short'));
+    return {
+      t,
+      booked: sumBy(f.trips, 'from', hubId),
+      returned: prev ? sumBy(prev.trips, 'to', hubId) : 0,
+      movedOut: sumBy(f.moves, 'from', hubId),
+      movedIn: prev ? sumBy(prev.moves, 'to', hubId) : 0,
+      available: state.available,
+      parking: `${state.parkingUsed}/${state.parkingTotal}`,
+      turnedAway: state.turnedAway,
+      forecast: forecast ? `${forecast.floor}/${forecast.reserve}` : '—',
+      protection: forecast ? (forecast.floor >= forecast.reserve ? `Safe through ${shortClock(forecastEnd)}` : `At risk ${shortClock(forecast.at)}`) : '—',
+      status: [...new Set(status)].join(' · '),
+    };
+  });
+  return (
+    <div className="mt-4">
+      <div className="mb-2 flex items-center gap-3">
+        <p className="text-[11px] font-semibold tracking-wider text-so-text-muted uppercase">Hourly trend</p>
+        <select value={hubId} onChange={(e) => setHubId(e.target.value)} className="rounded-lg border border-so-border bg-white px-2 py-1 text-[13px]">
+          {hubs.map((h) => (
+            <option key={h.id} value={h.id}>
+              {h.name} · {fullHours(h.id)} h full
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="max-h-[300px] overflow-auto rounded-lg border border-so-border">
+        <table className="w-full text-left text-[13px] tabular-nums">
+          <thead className="sticky top-0 bg-so-base text-xs text-so-text-muted">
+            <tr>
+              <th className="px-3 py-2 font-medium">Hour</th>
+              <th className="px-3 py-2 font-medium">Booked</th>
+              <th className="px-3 py-2 font-medium">Returned</th>
+              <th className="px-3 py-2 font-medium">Moved out</th>
+              <th className="px-3 py-2 font-medium">Moved in</th>
+              <th className="px-3 py-2 font-medium">Vehicles left</th>
+              <th className="px-3 py-2 font-medium">Forecast floor / reserve</th>
+              <th className="px-3 py-2 font-medium">Donor protection</th>
+              <th className="px-3 py-2 font-medium">Parking</th>
+              <th className="px-3 py-2 font-medium">Turned away</th>
+              <th className="px-3 py-2 font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-so-border">
+            {rows.map((r) => (
+              <tr key={r.t}>
+                <td className="px-3 py-1.5 text-so-text-muted">{shortClock(r.t)}</td>
+                <td className="px-3 py-1.5">{r.booked}</td>
+                <td className="px-3 py-1.5">{r.returned}</td>
+                <td className="px-3 py-1.5">{r.movedOut || ''}</td>
+                <td className="px-3 py-1.5">{r.movedIn || ''}</td>
+                <td className="px-3 py-1.5">{r.available}</td>
+                <td className="px-3 py-1.5">{r.forecast}</td>
+                <td className={`px-3 py-1.5 ${r.protection.startsWith('At risk') ? 'text-so-danger' : 'text-so-text-muted'}`}>{r.protection}</td>
+                <td className="px-3 py-1.5">{r.parking}</td>
+                <td className="px-3 py-1.5">{r.turnedAway || ''}</td>
+                <td className="px-3 py-1.5 text-so-text-muted">{r.status}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-xs text-so-text-muted">Forecast floor / reserve = lowest conservative projected vehicles after demand during the selected horizon. Returns are discounted for uncertainty. Turned away = returns that found no free bay.</p>
+    </div>
   );
+}
+
+function DispatchSummary({ compare, run, limit, complete, hubName }) {
+  const byPair = {};
+  run.frames.slice(0, limit).forEach((f) =>
+    f.moves.forEach((m) => {
+      const key = `${m.from}|${m.to}`;
+      byPair[key] = (byPair[key] ?? 0) + m.count;
+    }),
+  );
+  const pairs = Object.entries(byPair).sort((a, b) => b[1] - a[1]);
+  const blocked = compare.blocked ?? [];
+  const rows = [
+    ['Unmet rentals', compare.base.totals.unmet, compare.run.totals.unmet],
+    ['Returns turned away', compare.base.totals.turnedAway, compare.run.totals.turnedAway],
+    ['Shortage hours', compare.base.totals.shortageHours, compare.run.totals.shortageHours],
+    ['Trips served', compare.base.totals.trips, compare.run.totals.trips],
+  ];
+  return (
+    <div className="mt-4">
+      <p className="mb-2 text-[11px] font-semibold tracking-wider text-so-text-muted uppercase">Vehicle rebalancing</p>
+      {!compare.accepted ? (
+        <div className="rounded-lg border border-so-border px-3 py-2 text-[13px] text-so-text-muted">
+          <p>Not applied. {compare.reason}</p>
+          {blocked.length > 0 && (
+            <ul className="mt-2 space-y-1">
+              {blocked.slice(0, 5).map((move, i) => (
+                <li key={`${move.from}-${move.to}-${i}`}>{hubName[move.from]} → {hubName[move.to]} · {move.reason}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <>
+          {complete && (
+            <div className="grid grid-cols-4 gap-4 text-[13px]">
+              {rows.map(([label, before, after]) => (
+                <div key={label} className="rounded-lg bg-so-base px-3 py-2.5">
+                  <p className="text-so-text-muted">{label} · without → with</p>
+                  <p className="font-display text-xl font-semibold tabular-nums">
+                    {before} → {after}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="mt-2 text-xs text-so-text-muted">
+            {run.dispatch.moves.filter((m) => m.t < limit).reduce((a, m) => a + m.count, 0)} vehicles moved ({run.dispatch.moves.filter((m) => m.t < limit && m.kind === 'parking').reduce((a, m) => a + m.count, 0)} to relieve full hubs){complete ? ` · donor hubs had ${compare.donorHarm} extra unmet rentals · same seed and demand draws` : ''}
+          </p>
+          {blocked.length > 0 && (
+            <div className="mt-2 rounded-lg border border-so-border px-3 py-2 text-[13px]">
+              <p className="font-medium">Moves reduced or blocked by future reserve</p>
+              <ul className="mt-1 space-y-1 text-so-text-muted">
+                {blocked.slice(0, 5).map((move, i) => (
+                  <li key={`${move.from}-${move.to}-${i}`}>{hubName[move.from]} → {hubName[move.to]} · {move.reason}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <ul className="mt-2 space-y-1 text-[13px]">
+            {pairs.slice(0, 6).map(([key, count]) => {
+              const [from, to] = key.split('|');
+              return (
+                <li key={key} className="flex items-center gap-2">
+                  <span className="w-8 text-right tabular-nums">{count}</span>
+                  <span className="truncate">
+                    {hubName[from]} → {hubName[to]}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
+  const { run, compare } = useMemo(() => {
+    const options = { masterSeed: dataset.masterSeed, days: config.days, policy: config.policy, cases: dataset.cases };
+    if (!config.dispatch) return { run: runSimulation(snapshot, options), compare: null };
+    const result = compareDispatch(snapshot, { ...options, dispatch: { horizon: config.horizon } });
+    return { run: result.run, compare: result };
+  }, [snapshot, dataset, config]);
   const total = config.days * 24;
   const [time, setTime] = useState(0);
   const [speed, setSpeed] = useState(DEFAULT_SPEED);
@@ -272,7 +455,7 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
     let raf;
     let last = performance.now();
     const step = (now) => {
-      const next = Math.min(limit, timeRef.current + ((now - last) / 1000) * speed);
+      const next = Math.min(limit, Math.max(0, timeRef.current + ((now - last) / 1000) * speed));
       last = now;
       timeRef.current = next;
       setTime(next);
@@ -294,6 +477,8 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
       name: config.name,
       days: config.days,
       policyId: config.policy.id,
+      dispatch: Boolean(config.dispatch),
+      horizon: config.horizon ?? DISPATCH_DEFAULTS.horizon,
       masterSeed: dataset.masterSeed,
       status: status === 'completed' ? 'Completed' : 'Stopped',
       hours: limit,
@@ -333,12 +518,23 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
       return { id: `${index}-${k}-${j}`, from: trip.from, to: trip.to, progress: p };
     }),
   );
-  const flows = trips.map((trip) => ({ from: trip.from, to: trip.to, kind: 'trip' }));
+  const moves = run.frames[index].moves ?? [];
+  const moveMovers = moves.flatMap((mv, k) =>
+    Array.from({ length: Math.min(mv.count, MAX_DOTS_PER_TRIP) }, (_, j) => ({
+      id: `${index}-m${k}-${j}`,
+      from: mv.from,
+      to: mv.to,
+      progress: Math.min(1, Math.max(0, frac * 1.25 - j * 0.08)),
+      color: DISPATCH_COLOR,
+    })),
+  );
+  const flows = [...trips.map((trip) => ({ from: trip.from, to: trip.to, kind: 'trip' })), ...moves.map((mv) => ({ from: mv.from, to: mv.to, kind: 'accepted' }))];
 
   const sofar = partialTotals(run, Math.min(total, Math.ceil(shown)));
   const fleet = hubs.reduce((a, h) => a + h.fleet, 0);
   const available = hubs.reduce((a, h) => a + h.vehiclesAvailable, 0);
   const inTransit = trips.reduce((a, t) => a + t.count, 0);
+  const rebalanced = run.frames.slice(0, Math.min(total, Math.ceil(shown))).reduce((a, f) => a + f.moves.reduce((b, m) => b + m.count, 0), 0);
   const recent = run.events.filter((e) => e.t <= index).slice(-9).reverse();
   const pct = Math.round((Math.min(time, limit) / total) * 100);
 
@@ -382,13 +578,13 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
           { value: sofar.shortageHours, label: 'Shortage hours', hint: `so far · ${sofar.hours} of ${total} h`, tone: sofar.shortageHours ? 'warn' : undefined },
           { value: `${Math.round(sofar.peakUtil.value * 100)}%`, label: 'Peak utilisation', hint: sofar.hours ? shortClock(sofar.peakUtil.at) : '—' },
           { value: sofar.incidents, label: 'Incidents detected', hint: `in ${sofar.hours} simulated hours`, tone: sofar.incidents ? 'alert' : undefined },
-          { value: sofar.trips, label: 'Vehicles moved', hint: `${inTransit} on the road now · ${available}/${fleet} at hubs` },
+          { value: sofar.trips, label: 'Vehicles moved', hint: config.dispatch ? `${rebalanced} rebalanced · ${available}/${fleet} at hubs` : `${inTransit} on the road now · ${available}/${fleet} at hubs` },
         ]}
       />
 
       <div className="grid grid-cols-[1fr_340px] gap-4">
         <Card className="relative h-[600px] overflow-hidden">
-          <NetworkMap hubs={hubs} flows={flows} movers={movers} selectedId={selectedId} onSelect={setSelectedId} />
+          <NetworkMap hubs={hubs} flows={flows} movers={[...movers, ...moveMovers]} selectedId={selectedId} onSelect={setSelectedId} />
           <div className="absolute top-4 left-4 z-[500] flex flex-col gap-2.5 rounded-xl border border-so-border bg-white px-3.5 py-3 shadow-hub-card">
             <div className="flex items-center gap-2.5">
               <span className={`size-2 rounded-full ${playing ? 'bg-so-primary' : 'bg-so-text-muted'}`} />
@@ -417,6 +613,11 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
           <div className="absolute right-4 bottom-4 z-[500] flex items-center gap-2 rounded-lg bg-white px-2.5 py-1.5 text-xs">
             <span className="size-2.5 rounded-full border-2 border-white bg-so-primary ring-1 ring-so-primary/30" /> Vehicle moving between hubs
             <span className="h-0.5 w-[18px] bg-so-inverse" /> Simulated trip
+            {config.dispatch && (
+              <>
+                <span className="size-2.5 rounded-full border-2 border-white ring-1" style={{ background: DISPATCH_COLOR, '--tw-ring-color': DISPATCH_COLOR }} /> Rebalancing move
+              </>
+            )}
           </div>
         </Card>
 
@@ -490,6 +691,8 @@ function RunStep({ config, dataset, snapshot, replayOf, onExit }) {
               </div>
             ))}
           </div>
+          {config.dispatch && compare && <DispatchSummary compare={compare} run={run} limit={limit} complete={status === 'completed'} hubName={hubName} />}
+          <TrendTable run={run} hubs={snapshot.hubs} limit={limit} />
           <p className="mt-4 mb-2 text-[11px] font-semibold tracking-wider text-so-text-muted uppercase">Recommendations</p>
           <ul className="space-y-2 text-[13px]">
             {run.recommendations.map((r) => (
@@ -572,11 +775,11 @@ export default function UI16WhatIfSimulationPage() {
         }}
         onReplay={(s) => {
           // A5: same master seed + stored snapshot rebuild exactly the same frames.
-          const cfg = { name: s.name, days: s.days, policy: POLICIES.find((p) => p.id === s.policyId) ?? DEFAULT_POLICY };
+          const cfg = { name: s.name, days: s.days, policy: POLICIES.find((p) => p.id === s.policyId) ?? DEFAULT_POLICY, dispatch: Boolean(s.dispatch), horizon: s.horizon ?? DISPATCH_DEFAULTS.horizon };
           const { cases } = generateTestCases(s.snapshot, s.masterSeed, s.days);
           setConfig(cfg);
           setReplayOf(s);
-          setDataset({ masterSeed: s.masterSeed, cases, snapshot: s.snapshot, hubName: {} });
+          setDataset({ masterSeed: s.masterSeed, cases, snapshot: s.snapshot, hubName: Object.fromEntries(s.snapshot.hubs.map((h) => [h.id, h.name])) });
           setStep('run');
         }}
       />
