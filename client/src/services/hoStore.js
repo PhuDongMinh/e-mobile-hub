@@ -6,7 +6,8 @@ import { refreshNetwork, useNetwork } from './networkService.js';
 import { act, dispatchOrderActionApi, patch, useSoStore } from './soStore.js';
 
 // Hub Operator workspace (HO-01, HO-02): dynamically matches logged-in operator's managedHubId (fallback HUB-03 in offline demo).
-export const HUB = { id: 'hub-1', code: 'HUB-01', name: 'Campus Core Hub', detail: 'Assigned Hub', fleet: 36, parkingTotal: 56, portsTotal: 10 };
+// CHANGED: Fallback hub metadata uses actual seeded hub name instead of obsolete "Campus Core Hub"
+export const HUB = { id: 'hub-1', code: 'HUB-01', name: 'Hub Bách Khoa – CS2', detail: 'Assigned Hub', fleet: 36, parkingTotal: 56, portsTotal: 10 };
 export const MIN_BATTERY = 30;
 export const REJECT_REASONS = ['Service van unavailable', 'Not enough charged e-bikes', 'No staff on shift', 'Other'];
 const OPERATOR = 'Lê Văn Tài';

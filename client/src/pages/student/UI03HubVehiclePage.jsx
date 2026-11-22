@@ -13,6 +13,9 @@ import {
   isHubOpen,
   vehicleType,
 } from '../../services/hubService.js';
+// ADDED: Check active vehicle hold / ongoing trip so students see a clear banner before trying to reserve a second vehicle
+import { fetchActiveHold, getActiveHold } from '../../services/reservationService.js';
+import { fetchActiveTrip, getActiveTrip } from '../../services/tripService.js';
 
 const VEHICLE_TONE = { AVAILABLE: 'available', RESERVED: 'reserved', CHARGING: 'charging' };
 const titleCase = (s) => (s ? s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ') : '');
@@ -54,11 +57,21 @@ export default function UI03HubVehiclePage() {
   const { state } = useLocation();
   const [data, setData] = useState(null);
   const [status, setStatus] = useState('loading');
+  // ADDED: Track student's active vehicle hold / ongoing trip
+  const [activeHold, setActiveHold] = useState(getActiveHold);
+  const [activeTrip, setActiveTrip] = useState(getActiveTrip);
 
   const load = useCallback(async () => {
     setStatus('loading');
     try {
-      setData(await fetchHubVehiclesDetail(id));
+      const [detail, hold, trip] = await Promise.all([
+        fetchHubVehiclesDetail(id),
+        fetchActiveHold().catch(() => getActiveHold()),
+        fetchActiveTrip().catch(() => getActiveTrip()),
+      ]);
+      setData(detail);
+      setActiveHold(hold);
+      setActiveTrip(trip);
       setStatus('ready');
     } catch {
       setStatus('error');
@@ -95,6 +108,27 @@ export default function UI03HubVehiclePage() {
             </div>
           )}
         </section>
+
+        {/* ADDED: Banner warning student when they already have an active hold or ongoing trip */}
+        {(activeTrip || activeHold) && (
+          <section className="flex flex-col gap-2 rounded-[20px] border border-hub-reserved bg-hub-surface p-4">
+            <p className="text-sm leading-[1.4] font-medium text-hub-reserved">
+              {activeTrip ? 'You have a trip in progress' : 'You already have an active vehicle hold'}
+            </p>
+            <p className="text-xs leading-[1.45] text-hub-ink-muted">
+              {activeTrip
+                ? `Return ${activeTrip.vehicle?.code ?? 'your current vehicle'} before reserving another vehicle.`
+                : `Pick up or cancel ${activeHold.vehicle?.code ?? 'your held vehicle'} before reserving another vehicle.`}
+            </p>
+            <Button
+              size="sm"
+              className="w-fit"
+              onClick={() => navigate(activeTrip ? '/student/trip' : '/student/reservations/active')}
+            >
+              {activeTrip ? 'View active trip' : 'View active reservation'}
+            </Button>
+          </section>
+        )}
 
         {status === 'error' ? (
           <>

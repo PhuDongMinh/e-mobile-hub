@@ -1,4 +1,5 @@
 // SO building blocks, sized from the Figma "v2" components (system-operator-2).
+import { createPortal } from 'react-dom';
 import SoIcon from './SoIcon.jsx';
 
 export function Card({ className = '', children }) {
@@ -173,12 +174,12 @@ export function Table({ columns, rows, rowKey, onRowClick, selectedKey, rowHeigh
   );
 }
 
-/** 480 px right-hand drawer used by every SO create/edit/detail flow; the page stays visible behind a scrim. */
+/** 480 px right-hand drawer used by every SO create/edit/detail flow; rendered via portal so parent overflow-hidden never clips it. */
 export function Drawer({ title, subtitle, onClose, footer, children }) {
-  return (
-    <div className="fixed inset-0 z-[1000] flex justify-end bg-[#10241a]/30" onClick={onClose}>
-      {/* CHANGED: responsive max-width so drawer fits smaller viewports */}
-      <aside className="flex h-full w-full max-w-[480px] flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
+  const node = (
+    <div className="fixed inset-0 z-[9990] flex justify-end bg-black/35" onClick={onClose}>
+      {/* CHANGED: responsive max-width & portal rendering so drawer never clips or turns black */}
+      <aside className="flex h-full w-full max-w-[480px] flex-col bg-white text-so-text shadow-2xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <div className="flex items-start gap-3 border-b border-so-border px-6 py-[18px]">
           <div className="min-w-0 flex-1">
             <h3 className="text-base leading-6 font-semibold">{title}</h3>
@@ -188,11 +189,12 @@ export function Drawer({ title, subtitle, onClose, footer, children }) {
             ×
           </button>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-6 py-5">{children}</div>
+        <div className="hub-scroll flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-6 py-5">{children}</div>
         {footer && <div className="flex items-center justify-end gap-2 border-t border-so-border px-6 py-3.5">{footer}</div>}
       </aside>
     </div>
   );
+  return typeof document !== 'undefined' ? createPortal(node, document.body) : node;
 }
 
 export function Field({ label, hint, error, children }) {
@@ -228,10 +230,10 @@ export function Segmented({ options, value, onChange }) {
 
 /** M-0x confirmation modal. */
 export function Confirm({ title, children, confirmLabel, danger, onConfirm, onCancel }) {
-  return (
-    <div className="fixed inset-0 z-[1100] grid place-items-center bg-[#10241a]/40 px-4" role="dialog" aria-modal="true">
-      {/* CHANGED: responsive max-width so modal never clips on narrow screens */}
-      <Card className="w-full max-w-[420px] p-5 shadow-2xl">
+  const node = (
+    <div className="fixed inset-0 z-[9995] grid place-items-center bg-black/40 px-4" role="dialog" aria-modal="true">
+      {/* CHANGED: responsive max-width & portal rendering */}
+      <Card className="w-full max-w-[420px] p-5 text-so-text shadow-2xl">
         <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">{title}</h3>
         <div className="mt-2 text-[13px] leading-5 text-so-text-secondary">{children}</div>
         <div className="mt-5 flex justify-end gap-2">
@@ -245,6 +247,7 @@ export function Confirm({ title, children, confirmLabel, danger, onConfirm, onCa
       </Card>
     </div>
   );
+  return typeof document !== 'undefined' ? createPortal(node, document.body) : node;
 }
 
 export function Toast({ children }) {
