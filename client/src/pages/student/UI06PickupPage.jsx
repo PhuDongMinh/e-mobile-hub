@@ -170,7 +170,7 @@ export default function UI06PickupPage() {
       <>
         <StudentTopBar title="Enter vehicle code" onBack={() => navigate(-1)} />
         <form
-          className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4 pt-6 pb-4"
+          className="hub-scroll flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4 pt-6 pb-4"
           onSubmit={(e) => {
             e.preventDefault();
             verify();
@@ -212,7 +212,8 @@ export default function UI06PickupPage() {
   return (
     <>
       <StudentTopBar title="Pickup result" onBack={backToEntry} />
-      <div className="flex min-h-0 flex-1 flex-col items-center gap-3 overflow-y-auto px-4 pt-5 pb-4 text-center">
+      {/* CHANGED: apply hub-scroll thin scrollbar */}
+      <div className="hub-scroll flex min-h-0 flex-1 flex-col items-center gap-3 overflow-y-auto px-4 pt-5 pb-4 text-center">
         {kind === 'error' && <Toast>{message || 'Connection or server error'}</Toast>}
 
         {isSuccess ? (

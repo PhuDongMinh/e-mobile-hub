@@ -7,8 +7,10 @@ import {
   IncidentSeverity,
   IncidentStatus,
   IncidentTargetType,
+  MaintenanceTaskStatus,
   ParkingSpaceStatus,
   ReservationStatus,
+  Role,
   VehicleStatus,
 } from '@e-mobile-hub/shared/domain/enum';
 import { IncidentErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
@@ -21,6 +23,7 @@ import {
   IncidentRecord,
   ResolvedIncidentEquipment,
   SupportedStudentIncidentTargetType,
+  UpdateIncidentTxParams,
 } from './incident.repo.js';
 
 const OPEN_INCIDENT_STATUSES: IncidentStatus[] = [
@@ -291,5 +294,209 @@ export class IncidentPrismaRepository implements IIncidentRepository {
         row.parkingSpaceId ??
         row.hubId,
     }));
+  }
+
+  // ADDED: UI-14 Find single incident by UUID or code (e.g. INC-2026-1234 / IR-2001)
+  async findByIdOrCode(idOrCode: string): Promise<IncidentRecord | null> {
+    const trimmed = idOrCode.trim();
+    const row = await prisma.incident.findFirst({
+      where: {
+        OR: [
+          { id: trimmed },
+          { code: { equals: trimmed, mode: 'insensitive' } },
+        ],
+      },
+      include: {
+        hub: { select: { name: true } },
+        vehicle: { select: { code: true } },
+        chargingPoint: { select: { code: true } },
+        parkingSpace: { select: { slotNumber: true } },
+        maintenanceTasks: { select: { id: true }, take: 1 },
+      },
+    });
+    if (!row) return null;
+
+    return {
+      ...toIncidentModel(row),
+      hubName: row.hub?.name ?? null,
+      equipmentCode:
+        row.vehicle?.code ??
+        row.chargingPoint?.code ??
+        row.parkingSpace?.slotNumber ??
+        row.vehicleId ??
+        row.chargingPointId ??
+        row.parkingSpaceId ??
+        row.hubId,
+      maintenanceTaskId: row.maintenanceTasks?.[0]?.id ?? null,
+    };
+  }
+
+  // ADDED: UI-14 Atomic triage / dispatch to maintenance / dismiss or resolve incident in PostgreSQL
+  async updateIncidentTx(
+    params: UpdateIncidentTxParams
+  ): Promise<IncidentRecord | null> {
+    const trimmed = params.idOrCode.trim();
+    return prisma.$transaction(async (tx) => {
+      const existing = await tx.incident.findFirst({
+        where: {
+          OR: [
+            { id: trimmed },
+            { code: { equals: trimmed, mode: 'insensitive' } },
+          ],
+        },
+        include: {
+          maintenanceTasks: true,
+        },
+      });
+      if (!existing) return null;
+
+      const nextSeverity =
+        params.severity ?? (existing.severity as IncidentSeverity);
+      const nextStatus =
+        (params.status as IncidentStatus | undefined) ??
+        (existing.status as IncidentStatus);
+
+      let resolvedAssigneeId =
+        params.assignedTo !== undefined
+          ? params.assignedTo
+          : existing.assignedTo;
+
+      // When assigning to maintenance, resolve valid technician ID in users table (fallback to user-maintenance-1)
+      if (
+        nextStatus === IncidentStatus.ASSIGNED ||
+        (params.assignedTo !== undefined && params.assignedTo !== null)
+      ) {
+        const candidateId = resolvedAssigneeId || 'user-maintenance-1';
+        const techUser = await tx.user.findFirst({
+          where: {
+            OR: [
+              { id: candidateId },
+              { email: candidateId },
+              { role: Role.MAINTENANCE_STAFF },
+            ],
+          },
+          orderBy: { id: 'asc' },
+        });
+        resolvedAssigneeId = techUser?.id ?? 'user-maintenance-1';
+      }
+
+      const isClosing =
+        nextStatus === IncidentStatus.RESOLVED ||
+        nextStatus === IncidentStatus.CLOSED ||
+        nextStatus === IncidentStatus.REJECTED;
+
+      const updated = await tx.incident.update({
+        where: { id: existing.id },
+        data: {
+          severity: nextSeverity,
+          status: nextStatus,
+          ...(resolvedAssigneeId !== undefined
+            ? { assignedTo: resolvedAssigneeId }
+            : {}),
+          ...(nextStatus === IncidentStatus.ASSIGNED && !existing.assignedAt
+            ? { assignedAt: params.now }
+            : {}),
+          ...(nextStatus === IncidentStatus.IN_PROGRESS && !existing.startedAt
+            ? { startedAt: params.now }
+            : {}),
+          ...(isClosing && !existing.resolvedAt
+            ? { resolvedAt: params.now }
+            : {}),
+          ...(params.resolutionResult !== undefined
+            ? { resolutionResult: params.resolutionResult }
+            : {}),
+          updatedAt: params.now,
+        },
+        include: {
+          hub: { select: { name: true } },
+          vehicle: { select: { code: true } },
+          chargingPoint: { select: { code: true } },
+          parkingSpace: { select: { slotNumber: true } },
+        },
+      });
+
+      let linkedTaskId: string | null =
+        existing.maintenanceTasks[0]?.id ?? null;
+
+      // Automatically create or sync MaintenanceTask when incident is ASSIGNED to maintenance (UI-14 -> UI-17/18)
+      if (
+        nextStatus === IncidentStatus.ASSIGNED &&
+        resolvedAssigneeId &&
+        existing.maintenanceTasks.length === 0
+      ) {
+        const taskCount = await tx.maintenanceTask.count();
+        const taskId = `TASK-${String(taskCount + 100).padStart(3, '0')}`;
+        const createdTask = await tx.maintenanceTask.create({
+          data: {
+            id: taskId,
+            incidentId: existing.id,
+            hubId: existing.hubId,
+            title: existing.title,
+            description: existing.description,
+            severity: nextSeverity,
+            status: MaintenanceTaskStatus.ASSIGNED,
+            assignedTo: resolvedAssigneeId,
+            assignedBy: params.actorId,
+            assignedAt: params.now,
+            block: Prisma.DbNull,
+            result: Prisma.DbNull,
+            activity: [
+              {
+                status: MaintenanceTaskStatus.ASSIGNED,
+                actorId: params.actorId,
+                actorName: params.actorName,
+                actorRole: Role.SYSTEM_OPERATOR,
+                note:
+                  params.resolutionResult ||
+                  `Dispatched from incident ${existing.code} (${nextSeverity}).`,
+                at: params.now.toISOString(),
+              },
+            ],
+            createdAt: params.now,
+            updatedAt: params.now,
+          },
+        });
+        linkedTaskId = createdTask.id;
+      } else if (existing.maintenanceTasks.length > 0 && params.severity) {
+        await tx.maintenanceTask.updateMany({
+          where: { incidentId: existing.id },
+          data: { severity: nextSeverity, updatedAt: params.now },
+        });
+      }
+
+      // If incident is dismissed/resolved/closed, unlock equipment back to AVAILABLE / OPERATIONAL
+      if (isClosing) {
+        if (existing.vehicleId) {
+          await tx.vehicle.update({
+            where: { id: existing.vehicleId },
+            data: { status: VehicleStatus.AVAILABLE },
+          });
+        } else if (existing.chargingPointId) {
+          await tx.chargingPoint.update({
+            where: { id: existing.chargingPointId },
+            data: { status: ChargingPointStatus.OPERATIONAL },
+          });
+        } else if (existing.parkingSpaceId) {
+          await tx.parkingSpace.update({
+            where: { id: existing.parkingSpaceId },
+            data: { status: ParkingSpaceStatus.AVAILABLE },
+          });
+        }
+      }
+
+      return {
+        ...toIncidentModel(updated),
+        hubName: updated.hub?.name ?? null,
+        equipmentCode:
+          updated.vehicle?.code ??
+          updated.chargingPoint?.code ??
+          updated.parkingSpace?.slotNumber ??
+          updated.vehicleId ??
+          updated.chargingPointId ??
+          updated.parkingSpaceId ??
+          updated.hubId,
+        maintenanceTaskId: linkedTaskId,
+      };
+    });
   }
 }

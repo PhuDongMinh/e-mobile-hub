@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
 import { nowHM } from './localStore.js';
-import { useNetwork } from './networkService.js';
-import { act, patch, useSoStore } from './soStore.js';
+// CHANGED: Import refreshNetwork, dispatchOrderActionApi, and getSession to wire Hub Operator workspace to live PostgreSQL APIs
+import { getSession } from './authService.js';
+import { refreshNetwork, useNetwork } from './networkService.js';
+import { act, dispatchOrderActionApi, patch, useSoStore } from './soStore.js';
 
-// Hub Operator workspace (HO-01, HO-02): HUB-03's view of the redistribution orders in the shared
-// operations store. Orders created on SO-04 for HUB-03 show up here; every answer here shows up there.
-export const HUB = { id: 'HUB-03', name: 'Dormitory Zone A', detail: 'Block A · ground floor', fleet: 36, parkingTotal: 56, portsTotal: 10 };
+// Hub Operator workspace (HO-01, HO-02): dynamically matches logged-in operator's managedHubId (fallback HUB-03 in offline demo).
+export const HUB = { id: 'hub-1', code: 'HUB-01', name: 'Campus Core Hub', detail: 'Assigned Hub', fleet: 36, parkingTotal: 56, portsTotal: 10 };
 export const MIN_BATTERY = 30;
 export const REJECT_REASONS = ['Service van unavailable', 'Not enough charged e-bikes', 'No staff on shift', 'Other'];
 const OPERATOR = 'Lê Văn Tài';
@@ -50,20 +51,38 @@ const NOTE = {
   closed: (o) => [`${o.code} closed`, 'Closed by the System Operator'],
 };
 
-/** HUB-03 stock + its orders + notifications derived from them. */
+/** Hub Operator's live stock + orders + notifications synced from PostgreSQL (fallback to local store if offline). */
 export function useHo(select = (s) => s) {
   const store = useSoStore();
   const network = useNetwork();
   const view = useMemo(() => {
+    const session = getSession();
     const hubs = Object.fromEntries((network?.hubs ?? []).map((h) => [h.id, h]));
-    const orders = store.orders.filter((o) => o.fromId === HUB.id || o.toId === HUB.id).map((o) => toView(o, hubs));
+    const managedId = session?.user?.managedHubId || (hubs['hub-1'] ? 'hub-1' : HUB.id);
+    const activeHub = hubs[managedId] ?? network?.hubs?.[0] ?? HUB;
+    const activeHubId = activeHub.id;
+    const isSameHub = (id) => id === activeHubId || id === activeHub.code;
+
+    const orders = store.orders
+      .filter((o) => isSameHub(o.fromId) || isSameHub(o.toId))
+      .map((o) => toView({ ...o, fromId: isSameHub(o.fromId) ? HUB.id : o.fromId, toId: isSameHub(o.toId) ? HUB.id : o.toId }, hubs));
+
     const notifications = [...orders]
       .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
       .map((o) => {
         const [title, body] = (NOTE[o.status] ?? NOTE.closed)(o);
         return { id: `${o.code}:${o.status}`, order: o.code, title, body, at: hm(o.updatedAt), unread: !store.ho.seen.includes(`${o.code}:${o.status}`) };
       });
-    return { ...store.ho, orders, notifications };
+
+    const liveVehicles = (network?.vehicles ?? []).filter((v) => v.hubId === activeHubId && v.status === 'AVAILABLE');
+    const available = network?.source === 'live' ? activeHub.vehiclesAvailable ?? liveVehicles.length : store.ho.available;
+    const parkingUsed = network?.source === 'live' ? activeHub.parkingUsed ?? 0 : store.ho.parkingUsed;
+    const portsOnline = network?.source === 'live' ? activeHub.portsOnline ?? 0 : store.ho.portsOnline;
+    const vehicles = network?.source === 'live'
+      ? liveVehicles.map((v) => ({ id: v.code || v.id, vehicleId: v.id, battery: v.battery ?? 80 }))
+      : store.ho.vehicles;
+
+    return { ...store.ho, available, parkingUsed, portsOnline, vehicles, activeHub, orders, notifications };
   }, [store, network]);
   return select(view);
 }
@@ -71,6 +90,7 @@ export function useHo(select = (s) => s) {
 function hoAct(code, action, change) {
   act({ module: 'Redistribution', action, target: code, detail: `${HUB.id} Hub Operator`, actor: OPERATOR, role: `Hub Operator · ${HUB.id}` }, (s) => {
     const o = s.orders.find((x) => x.code === code);
+    if (!o) return;
     o.updatedAt = new Date().toISOString();
     change(o, s);
   });
@@ -83,6 +103,8 @@ export function acceptOrder(code) {
     o.acceptedAt = nowHM();
     log(o, `Accepted by ${OPERATOR}`);
   });
+  // ADDED: Sync accept action to Backend PostgreSQL API
+  dispatchOrderActionApi(code, 'accept').then(() => refreshNetwork()).catch(() => {});
 }
 
 export function rejectOrder(code, reason, detail) {
@@ -93,6 +115,8 @@ export function rejectOrder(code, reason, detail) {
     o.rejectDetail = detail;
     log(o, `Rejected by hub operator — ${reason}${detail ? ` (${detail})` : ''}`);
   });
+  // ADDED: Sync reject action to Backend PostgreSQL API
+  dispatchOrderActionApi(code, 'reject', { reason: `${reason}${detail ? ` (${detail})` : ''}` }).then(() => refreshNetwork()).catch(() => {});
 }
 
 export function dispatchOrder(code, ids) {
@@ -102,10 +126,12 @@ export function dispatchOrder(code, ids) {
     o.picked = ids;
     o.van = 'Van 59-X1 234.56 · Nguyễn Văn Bình';
     o.eta = addMin(new Date().toISOString(), 18);
-    s.ho.available -= ids.length;
+    s.ho.available = Math.max(0, s.ho.available - ids.length);
     s.ho.vehicles = s.ho.vehicles.filter((v) => !ids.includes(v.id));
     log(o, `${ids.length} e-bikes dispatched · van 59-X1`);
   });
+  // ADDED: Sync dispatch/transit action to Backend PostgreSQL API
+  dispatchOrderActionApi(code, 'dispatch', { vehicleIds: ids }).then(() => refreshNetwork()).catch(() => {});
 }
 
 /** Confirms delivery; fewer than ordered closes the order as partial and brings the missing e-bikes back for repair. */
@@ -120,6 +146,8 @@ export function confirmDelivery(code, delivered, reason, note) {
     s.ho.repair += short;
     log(o, short ? `Only ${delivered} of ${o.qty} arrived — ${reason}${note ? `: ${note}` : ''}` : `All ${o.qty} vehicles arrived`);
   });
+  // ADDED: Sync full or partial delivery completion to Backend PostgreSQL API
+  dispatchOrderActionApi(code, 'complete', { deliveredCount: delivered, reason, notes: note }).then(() => refreshNetwork()).catch(() => {});
 }
 
 export function markAllRead(notifications) {

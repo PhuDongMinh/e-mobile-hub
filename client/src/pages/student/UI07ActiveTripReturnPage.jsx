@@ -68,7 +68,8 @@ export default function UI07ActiveTripReturnPage() {
 
   return (
     <>
-      <StudentTopBar title="Trip" />
+      {/* CHANGED: add onBack so Trip screen displays the back arrow instead of a blank green dot */}
+      <StudentTopBar title="Trip" onBack={() => navigate('/student/search')} />
       <PageBody>
         {status === 'error' ? (
           <>

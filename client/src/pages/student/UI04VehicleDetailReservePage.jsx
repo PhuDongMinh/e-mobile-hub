@@ -181,7 +181,8 @@ export default function UI04VehicleDetailReservePage() {
   return (
     <>
       <StudentTopBar title="Vehicle details" onBack={() => navigate(-1)} />
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+      {/* CHANGED: apply hub-scroll thin scrollbar */}
+      <div className="hub-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
         <section className="flex flex-col gap-3 rounded-[20px] bg-hub-map p-4">
           <div className="flex h-16 items-center justify-between bg-hub-surface">
             <div className="flex size-16 items-center justify-center rounded-full bg-hub-surface">

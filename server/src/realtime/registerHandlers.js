@@ -1,11 +1,67 @@
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import roomNames from './rooms.js';
 
-const FLEET_REALTIME_EVENTS = [
+// CHANGED: Bridge ALL operational domain events (not just 3 fleet charging events) to Socket.IO rooms
+const BRIDGED_REALTIME_EVENTS = [
+  SOCKET_EVENTS.VEHICLE_STATUS_CHANGED,
+  SOCKET_EVENTS.HUB_RESOURCES_UPDATED,
+  SOCKET_EVENTS.RESERVATION_CREATED,
+  SOCKET_EVENTS.RESERVATION_CANCELLED,
+  SOCKET_EVENTS.TRIP_STARTED,
+  SOCKET_EVENTS.TRIP_COMPLETED,
+  SOCKET_EVENTS.PARKING_UPDATED,
+  SOCKET_EVENTS.CHARGING_UPDATED,
+  SOCKET_EVENTS.CHARGING_STATION_STATUS_CHANGED,
   SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED,
   SOCKET_EVENTS.CHARGING_FLEET_COMPLETED,
   SOCKET_EVENTS.CHARGING_BAY_FAULT_ALERT,
+  SOCKET_EVENTS.INCIDENT_REPORTED,
+  SOCKET_EVENTS.INCIDENT_UPDATED,
+  SOCKET_EVENTS.MAINTENANCE_TASK_UPDATED,
+  SOCKET_EVENTS.DISPATCH_ASSIGNMENT_CHANGED,
+  SOCKET_EVENTS.DASHBOARD_STATISTICS_UPDATED,
 ];
+
+// ADDED: Backward-compatible alias map in case any legacy emitter still uses colon notation
+const LEGACY_EVENT_ALIASES = {
+  'reservation:created': SOCKET_EVENTS.RESERVATION_CREATED,
+  'reservation:cancelled': SOCKET_EVENTS.RESERVATION_CANCELLED,
+  'incident:created': SOCKET_EVENTS.INCIDENT_REPORTED,
+  'incident:updated': SOCKET_EVENTS.INCIDENT_UPDATED,
+  'trip:started': SOCKET_EVENTS.TRIP_STARTED,
+  'trip:completed': SOCKET_EVENTS.TRIP_COMPLETED,
+  'vehicle:updated': SOCKET_EVENTS.VEHICLE_STATUS_CHANGED,
+};
+
+function extractHubIds(envelope) {
+  const payload = envelope?.payload ?? envelope;
+  const candidates = [
+    envelope?.hubId,
+    payload?.hubId,
+    payload?.pickupHubId,
+    payload?.returnHubId,
+    payload?.fromHubId,
+    payload?.toHubId,
+    payload?.currentHubId,
+    payload?.pickupHub?.id,
+    payload?.returnHub?.id,
+  ];
+  return [...new Set(candidates.map((id) => (id ? String(id).trim() : '')).filter(Boolean))];
+}
+
+function forwardToRooms(io, canonicalEvent, envelope) {
+  const payload = envelope?.payload ?? envelope ?? {};
+  const hubIds = extractHubIds(envelope);
+  if (hubIds.length > 0) {
+    let target = io.to(roomNames.NETWORK);
+    for (const hubId of hubIds) {
+      target = target.to(`${roomNames.HUB}:${hubId}`);
+    }
+    target.emit(canonicalEvent, payload);
+  } else {
+    io.to(roomNames.NETWORK).emit(canonicalEvent, payload);
+  }
+}
 
 /**
  * Bridges internal EventBus notifications to hub/network Socket.IO rooms.
@@ -16,17 +72,14 @@ export function registerRealtimeHandlers(io, eventBus) {
     return () => {};
   }
 
-  const unsubscribers = FLEET_REALTIME_EVENTS.map((eventName) =>
-    eventBus.on(eventName, (envelope) => {
-      const hubId = envelope?.hubId ? String(envelope.hubId).trim() : '';
-      const payload = envelope?.payload ?? envelope;
-      if (hubId) {
-        io.to(`${roomNames.HUB}:${hubId}`).to(roomNames.NETWORK).emit(eventName, payload);
-      } else {
-        io.to(roomNames.NETWORK).emit(eventName, payload);
-      }
-    })
-  );
+  const unsubscribers = [
+    ...BRIDGED_REALTIME_EVENTS.map((eventName) =>
+      eventBus.on(eventName, (envelope) => forwardToRooms(io, eventName, envelope))
+    ),
+    ...Object.entries(LEGACY_EVENT_ALIASES).map(([legacyName, canonicalName]) =>
+      eventBus.on(legacyName, (envelope) => forwardToRooms(io, canonicalName, envelope))
+    ),
+  ];
 
   return () => {
     for (const unsub of unsubscribers) {

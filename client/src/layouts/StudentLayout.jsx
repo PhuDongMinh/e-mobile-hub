@@ -19,7 +19,8 @@ export default function StudentLayout() {
 
   return (
     <div className="min-h-screen bg-hub-surface font-body text-hub-ink">
-      <div className="mx-auto flex h-dvh max-w-[375px] flex-col">
+      {/* CHANGED: overflow-hidden keeps all student pages cleanly inside the 375px mobile frame */}
+      <div className="mx-auto flex h-dvh max-w-[375px] flex-col overflow-hidden">
         <div className="relative flex min-h-0 flex-1 flex-col">
           <Outlet />
           <GlobalStatusBar />

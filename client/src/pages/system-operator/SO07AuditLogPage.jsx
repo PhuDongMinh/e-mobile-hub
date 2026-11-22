@@ -45,8 +45,9 @@ export default function SO07AuditLogPage() {
           </Button>
         }
       />
-      <div className="flex items-center gap-2">
-        <label className="flex h-8 w-[260px] items-center gap-2 rounded-so-md border border-so-border-strong bg-white px-2.5">
+      {/* CHANGED: flex-wrap prevents filter bar from overflowing horizontally on 1280px screens */}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex h-8 w-full max-w-[260px] items-center gap-2 rounded-so-md border border-so-border-strong bg-white px-2.5">
           <SoIcon name="search" className="text-so-text-muted" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Object ID, person or text" className="min-w-0 flex-1 text-[13px] outline-none placeholder:text-so-text-muted" />
         </label>

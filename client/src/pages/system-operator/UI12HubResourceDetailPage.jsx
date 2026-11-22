@@ -18,8 +18,9 @@ import {
   Toast,
   inputClass,
 } from '../../components/operator/NetworkParts.jsx';
-import { DEFAULT_SETTINGS, isChargingLow, isParkingTight, isShort, useNetwork } from '../../services/networkService.js';
-import { act, useSoStore } from '../../services/soStore.js';
+// CHANGED: Import refreshNetwork & real Hub/Charging API helpers
+import { DEFAULT_SETTINGS, isChargingLow, isParkingTight, isShort, refreshNetwork, useNetwork } from '../../services/networkService.js';
+import { act, createChargingPointApi, createHubApi, updateChargingPointApi, updateHubApi, useSoStore } from '../../services/soStore.js';
 
 const hubPath = (id) => APP_ROUTES.HUB_DETAIL.replace(':id', encodeURIComponent(id));
 const HEALTH = {
@@ -77,8 +78,9 @@ function HubList({ network, onOpen, onAdd }) {
           </Button>
         }
       />
-      <div className="flex items-center gap-2">
-        <label className="flex h-8 w-[280px] items-center gap-2 rounded-so-md border border-so-border-strong bg-white px-2.5">
+      {/* CHANGED: flex-wrap prevents filter pills from overflowing on narrower viewports */}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex h-8 w-full max-w-[280px] items-center gap-2 rounded-so-md border border-so-border-strong bg-white px-2.5">
           <SoIcon name="search" className="text-so-text-muted" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search hub name, ID or address" className="min-w-0 flex-1 text-[13px] outline-none placeholder:text-so-text-muted" />
         </label>
@@ -152,7 +154,8 @@ function HubDrawer({ hub, onClose, onSaved }) {
   const [errors, setErrors] = useState({});
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const save = () => {
+  // CHANGED: Wire Hub create/edit to PostgreSQL POST/PATCH /api/v1/hubs with optimistic fallback
+  const save = async () => {
     const errs = {};
     if (!form.name.trim()) errs.name = 'Enter a hub name.';
     if (!editing && !/^HUB-\d{2,}$/.test(form.code.trim())) errs.code = 'Use the format HUB-09.';
@@ -167,12 +170,31 @@ function HubDrawer({ hub, onClose, onSaved }) {
       act({ module: 'Hubs', action: 'Edited hub', target: hub.code, detail: `${form.name} · alerts ${cap}% parking / ${short}% vehicles` }, (s) => {
         s.hubEdits[hub.id] = { ...s.hubEdits[hub.id], name: form.name.trim(), address: form.address.trim(), operator: form.operator.trim() || null, settings };
       });
+      try {
+        await updateHubApi(hub.id, { name: form.name.trim(), address: form.address.trim() });
+        await refreshNetwork();
+      } catch {
+        // Keep optimistic local update if offline
+      }
       onSaved(`${hub.code} updated`);
     } else {
       const code = form.code.trim();
-      act({ module: 'Hubs', action: 'Created hub (draft)', target: code, detail: form.name.trim() }, (s) => {
-        s.addedHubs.push({ id: code, code, name: form.name.trim(), address: form.address.trim(), operator: form.operator.trim() || null, lat: 10.87, lng: 106.8, status: 'DEACTIVATED', createdAt: new Date().toISOString(), settings });
-      });
+      try {
+        await createHubApi({
+          code,
+          name: form.name.trim(),
+          address: form.address.trim(),
+          lat: 10.87,
+          lng: 106.8,
+          status: 'DEACTIVATED',
+        });
+        await refreshNetwork();
+        act({ module: 'Hubs', action: 'Created hub (draft)', target: code, detail: form.name.trim() });
+      } catch {
+        act({ module: 'Hubs', action: 'Created hub (draft)', target: code, detail: form.name.trim() }, (s) => {
+          s.addedHubs.push({ id: code, code, name: form.name.trim(), address: form.address.trim(), operator: form.operator.trim() || null, lat: 10.87, lng: 106.8, status: 'DEACTIVATED', createdAt: new Date().toISOString(), settings });
+        });
+      }
       onSaved(`${code} created as draft — activate it once resources are added`);
     }
   };
@@ -230,10 +252,22 @@ function AddChargingDrawer({ hub, existing, onClose, onSaved }) {
   const [connector, setConnector] = useState('Type 2');
   const [state, setState] = useState('OPERATIONAL');
 
-  const save = () => {
-    act({ module: 'Hubs', action: 'Added charging point', target: nextCode, detail: `${hub.code} · ${power} kW · ${connector}` }, (s) => {
-      s.addedCharging.push({ id: `${hub.id}-${nextCode}`, code: nextCode, hubId: hub.id, power: Number(power), connector, status: state, busy: false });
-    });
+  // CHANGED: Wire AddChargingDrawer to POST /api/v1/hubs/:hubId/resources/charging-points
+  const save = async () => {
+    try {
+      await createChargingPointApi(hub.id, {
+        code: nextCode,
+        powerKw: Number(power),
+        connectorType: connector,
+        status: state,
+      });
+      await refreshNetwork();
+      act({ module: 'Hubs', action: 'Added charging point', target: nextCode, detail: `${hub.code} · ${power} kW · ${connector}` });
+    } catch {
+      act({ module: 'Hubs', action: 'Added charging point', target: nextCode, detail: `${hub.code} · ${power} kW · ${connector}` }, (s) => {
+        s.addedCharging.push({ id: `${hub.id}-${nextCode}`, code: nextCode, hubId: hub.id, power: Number(power), connector, status: state, busy: false });
+      });
+    }
     onSaved(`${nextCode} added to ${hub.code}`);
   };
 
@@ -293,10 +327,17 @@ function ChargingDrawer({ point, hub, incident, onClose, onSaved, onOpenIncident
   const [confirm, setConfirm] = useState(false);
   const [tone, label] = chargingTag(point);
   const deactivated = point.status === 'OFFLINE';
-  const setStatus = (status, action) => {
+  // CHANGED: Wire ChargingDrawer status toggle to PATCH /api/v1/hubs/:hubId/resources/charging-points/:pointId
+  const setStatus = async (status, action) => {
     act({ module: 'Hubs', action, target: point.code, detail: hub.code }, (s) => {
       s.chargingEdits[point.id] = { ...s.chargingEdits[point.id], status };
     });
+    try {
+      await updateChargingPointApi(hub.id, point.id, { status });
+      await refreshNetwork();
+    } catch {
+      // Keep local update if offline
+    }
     onSaved(`${point.code} ${status === 'OFFLINE' ? 'deactivated' : 'reactivated'}`);
   };
 
@@ -381,12 +422,19 @@ function HubDetail({ network, hub, onBack }) {
     setToast(msg);
     setTimeout(() => setToast(null), 2600);
   };
-  const toggleActive = () => {
+  // CHANGED: Wire hub activate/deactivate to PATCH /api/v1/hubs/:id
+  const toggleActive = async () => {
     const next = deactivated ? 'ACTIVE' : 'DEACTIVATED';
     act({ module: 'Hubs', action: deactivated ? 'Activated hub' : 'Deactivated hub', target: hub.code, detail: hub.name }, (s) => {
       s.hubEdits[hub.id] = { ...s.hubEdits[hub.id], status: next };
     });
     setConfirm(false);
+    try {
+      await updateHubApi(hub.id, { status: next });
+      await refreshNetwork();
+    } catch {
+      // Keep local update if offline
+    }
     flash(`${hub.code} ${deactivated ? 'activated' : 'deactivated'}`);
   };
 
@@ -426,8 +474,9 @@ function HubDetail({ network, hub, onBack }) {
         ]}
       />
 
-      <div className="flex min-h-0 flex-1 items-start gap-3">
-        <Card className="min-w-0 flex-1 self-stretch overflow-hidden">
+      {/* CHANGED: stack hub resource table and settings card on medium screens to avoid horizontal clipping */}
+      <div className="flex min-h-0 flex-1 flex-col items-start gap-3 lg:flex-row">
+        <Card className="w-full min-w-0 flex-1 self-stretch overflow-hidden">
           <Tabs tabs={tabs} value={tab} onChange={setTab}>
             {tab === 'charging' && <Button onClick={() => setDrawer('addCharging')}>Add charging point</Button>}
           </Tabs>
@@ -480,7 +529,8 @@ function HubDetail({ network, hub, onBack }) {
           )}
         </Card>
 
-        <Card className="flex w-[320px] shrink-0 flex-col gap-3 px-[18px] py-3.5">
+        {/* CHANGED: responsive width on settings panel */}
+        <Card className="flex w-full shrink-0 flex-col gap-3 px-[18px] py-3.5 lg:w-[320px]">
           <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">Hub settings</h3>
           <div className="overflow-hidden rounded-so-md border border-so-border">
             {[

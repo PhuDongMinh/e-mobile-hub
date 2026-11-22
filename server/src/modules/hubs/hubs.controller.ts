@@ -195,4 +195,67 @@ export class HubsController {
       next(error);
     }
   };
+
+  // ADDED: UI-12 POST /api/v1/hubs
+  createHub = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const created = await this.hubsService.createHub(req.body ?? {});
+      res.status(201).json({
+        success: true,
+        status: 'success',
+        message: 'Tạo Hub mới thành công',
+        data: created,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  // ADDED: UI-12 PATCH /api/v1/hubs/:hubId
+  updateHub = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const hubId = String(req.params.hubId);
+      const updated = await this.hubsService.updateHub(hubId, req.body ?? {});
+      res.status(200).json({
+        success: true,
+        status: 'success',
+        message: 'Cập nhật thông tin Hub thành công',
+        data: updated,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  // ADDED: UI-12 POST /api/v1/hubs/:hubId/resources/charging-points
+  createHubChargingPoint = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const hubId = String(req.params.hubId);
+      const created = await this.hubsService.createHubChargingPoint(
+        hubId,
+        req.body ?? {},
+        req.user
+      );
+      res.status(201).json({
+        success: true,
+        status: 'success',
+        message: 'Thêm trụ sạc tại Hub thành công',
+        data: created,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
 }

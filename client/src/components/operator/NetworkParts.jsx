@@ -44,13 +44,14 @@ export function PageHeader({ title, meta, back, actions, children }) {
   return (
     <div className="flex flex-col gap-3">
       {back}
-      <div className="flex items-center gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3 whitespace-nowrap">
-          <h2 className="font-display text-2xl leading-8 font-bold tracking-[-0.3px]">{title}</h2>
+      {/* CHANGED: allow wrap so header actions never overflow on medium viewports */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 className="font-display text-2xl leading-8 font-bold tracking-[-0.3px] whitespace-nowrap">{title}</h2>
           {children}
           {meta && <p className="truncate text-xs text-so-text-secondary">{meta}</p>}
         </div>
-        {actions}
+        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
     </div>
   );
@@ -68,11 +69,12 @@ export function BackLink({ onClick, children }) {
 /** Summary strip of SO-02A: Numeric L values with a caption above and a hint below. */
 export function SummaryStrip({ items }) {
   return (
-    <Card className="flex divide-x divide-so-border overflow-hidden whitespace-nowrap">
+    // CHANGED: responsive 2-col -> 4-col grid to prevent horizontal frame overflow
+    <Card className="grid grid-cols-2 divide-x divide-y divide-so-border overflow-hidden lg:grid-cols-4 lg:divide-y-0">
       {items.map((it) => (
-        <div key={it.label} className="flex min-w-0 flex-1 flex-col gap-0.5 px-[18px] py-2.5">
-          <p className="text-xs text-so-text-secondary">{it.label}</p>
-          <p className="font-display text-[28px] leading-8 font-bold tracking-[-0.4px]">{it.value}</p>
+        <div key={it.label} className="flex min-w-0 flex-col gap-0.5 px-[18px] py-2.5">
+          <p className="truncate text-xs text-so-text-secondary">{it.label}</p>
+          <p className="font-display text-[28px] leading-8 font-bold tracking-[-0.4px] tabular-nums">{it.value}</p>
           <p className={`truncate text-xs ${toneText(it.tone)}`}>{it.hint}</p>
         </div>
       ))}
@@ -85,10 +87,11 @@ export const toneText = (tone) => ({ warn: 'text-so-warning', alert: 'text-so-da
 /** Horizontal KPI cells used on the network screens (value beside its label). */
 export function KpiStrip({ items }) {
   return (
-    <Card className="grid grid-cols-4 divide-x divide-so-border">
+    // CHANGED: responsive 2-col -> 4-col grid to prevent horizontal frame overflow
+    <Card className="grid grid-cols-2 divide-x divide-y divide-so-border overflow-hidden lg:grid-cols-4 lg:divide-y-0">
       {items.map((kpi) => (
-        <div key={kpi.label} className="flex items-center gap-4 px-[18px] py-2.5">
-          <p className="font-display text-[28px] leading-8 font-bold tracking-[-0.4px] tabular-nums">
+        <div key={kpi.label} className="flex min-w-0 items-center gap-3 px-4 py-2.5 xl:gap-4 xl:px-[18px]">
+          <p className="shrink-0 font-display text-[26px] leading-8 font-bold tracking-[-0.4px] tabular-nums xl:text-[28px]">
             {kpi.value}
             {kpi.of != null && <span className="ml-1 font-body text-xs font-normal tracking-normal text-so-text-secondary">{kpi.of}</span>}
           </p>
@@ -104,7 +107,8 @@ export function KpiStrip({ items }) {
 
 export function Tabs({ tabs, value, onChange, children }) {
   return (
-    <div className="flex items-center gap-5 border-b border-so-border pr-3 pl-4">
+    // CHANGED: overflow-x-auto so tab bars never clip or widen the parent card
+    <div className="flex items-center gap-5 overflow-x-auto border-b border-so-border pr-3 pl-4">
       {tabs.map((t) => {
         const active = t.id === value;
         return (
@@ -112,7 +116,7 @@ export function Tabs({ tabs, value, onChange, children }) {
             key={t.id}
             type="button"
             onClick={() => onChange(t.id)}
-            className={`-mb-px flex items-start gap-1.5 pt-3 pb-2.5 whitespace-nowrap ${active ? 'border-b-2 border-so-text' : ''}`}
+            className={`-mb-px flex shrink-0 items-start gap-1.5 pt-3 pb-2.5 whitespace-nowrap ${active ? 'border-b-2 border-so-text' : ''}`}
           >
             <span className={`text-[13px] leading-5 ${active ? 'font-medium text-so-text' : 'text-so-text-secondary'}`}>{t.label}</span>
             {t.count != null && <span className={`text-xs ${t.alert ? 'text-so-danger' : 'text-so-text-muted'}`}>{t.count}</span>}
@@ -128,40 +132,43 @@ export function Tabs({ tabs, value, onChange, children }) {
 /** Table with the SO header row (subtle fill, label caps) and 34–48 px rows. */
 export function Table({ columns, rows, rowKey, onRowClick, selectedKey, rowHeight = 'h-[34px]', empty = 'Nothing here.' }) {
   return (
-    <div className="flex flex-col">
-      <div className="flex bg-so-subtle pr-2 pl-4">
-        {columns.map((c) => (
-          <div key={c.key} className={`flex h-7 items-center px-1.5 ${c.width ?? 'min-w-0 flex-1'} ${c.align === 'right' ? 'justify-end' : ''}`}>
-            <span className="text-[11px] leading-4 font-semibold tracking-[0.6px] whitespace-nowrap text-so-text-secondary uppercase">{c.label}</span>
-          </div>
-        ))}
-        {onRowClick && <div className="w-7" />}
+    // CHANGED: horizontal scroll container so wide tables stay inside card frame
+    <div className="w-full overflow-x-auto">
+      <div className="flex min-w-[640px] flex-col">
+        <div className="flex bg-so-subtle pr-2 pl-4">
+          {columns.map((c) => (
+            <div key={c.key} className={`flex h-7 shrink-0 items-center px-1.5 ${c.width ?? 'min-w-[120px] flex-1'} ${c.align === 'right' ? 'justify-end' : ''}`}>
+              <span className="text-[11px] leading-4 font-semibold tracking-[0.6px] whitespace-nowrap text-so-text-secondary uppercase">{c.label}</span>
+            </div>
+          ))}
+          {onRowClick && <div className="w-7 shrink-0" />}
+        </div>
+        {rows.length === 0 && <p className="border-t border-so-border px-4 py-3 text-[13px] text-so-text-muted">{empty}</p>}
+        {rows.map((row) => {
+          const key = rowKey(row);
+          return (
+            <div
+              key={key}
+              role={onRowClick ? 'button' : undefined}
+              tabIndex={onRowClick ? 0 : undefined}
+              onClick={onRowClick ? () => onRowClick(row) : undefined}
+              onKeyDown={onRowClick ? (e) => e.key === 'Enter' && onRowClick(row) : undefined}
+              className={`flex items-center border-t border-so-border pr-2 pl-4 ${rowHeight} ${onRowClick ? 'cursor-pointer hover:bg-so-base' : ''} ${selectedKey === key ? 'bg-so-subtle' : ''}`}
+            >
+              {columns.map((c) => (
+                <div key={c.key} className={`flex h-full shrink-0 items-center overflow-hidden px-1.5 text-[13px] leading-5 whitespace-nowrap ${c.width ?? 'min-w-[120px] flex-1'} ${c.align === 'right' ? 'justify-end' : ''}`}>
+                  {c.render(row)}
+                </div>
+              ))}
+              {onRowClick && (
+                <div className="flex w-7 shrink-0 justify-center px-1.5 text-so-text-secondary">
+                  <SoIcon name="chevron-right" size={14} />
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
-      {rows.length === 0 && <p className="border-t border-so-border px-4 py-3 text-[13px] text-so-text-muted">{empty}</p>}
-      {rows.map((row) => {
-        const key = rowKey(row);
-        return (
-          <div
-            key={key}
-            role={onRowClick ? 'button' : undefined}
-            tabIndex={onRowClick ? 0 : undefined}
-            onClick={onRowClick ? () => onRowClick(row) : undefined}
-            onKeyDown={onRowClick ? (e) => e.key === 'Enter' && onRowClick(row) : undefined}
-            className={`flex items-center border-t border-so-border pr-2 pl-4 ${rowHeight} ${onRowClick ? 'cursor-pointer hover:bg-so-base' : ''} ${selectedKey === key ? 'bg-so-subtle' : ''}`}
-          >
-            {columns.map((c) => (
-              <div key={c.key} className={`flex h-full items-center overflow-hidden px-1.5 text-[13px] leading-5 whitespace-nowrap ${c.width ?? 'min-w-0 flex-1'} ${c.align === 'right' ? 'justify-end' : ''}`}>
-                {c.render(row)}
-              </div>
-            ))}
-            {onRowClick && (
-              <div className="flex w-7 justify-center px-1.5 text-so-text-secondary">
-                <SoIcon name="chevron-right" size={14} />
-              </div>
-            )}
-          </div>
-        );
-      })}
     </div>
   );
 }
@@ -170,7 +177,8 @@ export function Table({ columns, rows, rowKey, onRowClick, selectedKey, rowHeigh
 export function Drawer({ title, subtitle, onClose, footer, children }) {
   return (
     <div className="fixed inset-0 z-[1000] flex justify-end bg-[#10241a]/30" onClick={onClose}>
-      <aside className="flex h-full w-[480px] flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
+      {/* CHANGED: responsive max-width so drawer fits smaller viewports */}
+      <aside className="flex h-full w-full max-w-[480px] flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <div className="flex items-start gap-3 border-b border-so-border px-6 py-[18px]">
           <div className="min-w-0 flex-1">
             <h3 className="text-base leading-6 font-semibold">{title}</h3>
@@ -221,8 +229,9 @@ export function Segmented({ options, value, onChange }) {
 /** M-0x confirmation modal. */
 export function Confirm({ title, children, confirmLabel, danger, onConfirm, onCancel }) {
   return (
-    <div className="fixed inset-0 z-[1100] grid place-items-center bg-[#10241a]/40" role="dialog" aria-modal="true">
-      <Card className="w-[420px] p-5 shadow-2xl">
+    <div className="fixed inset-0 z-[1100] grid place-items-center bg-[#10241a]/40 px-4" role="dialog" aria-modal="true">
+      {/* CHANGED: responsive max-width so modal never clips on narrow screens */}
+      <Card className="w-full max-w-[420px] p-5 shadow-2xl">
         <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">{title}</h3>
         <div className="mt-2 text-[13px] leading-5 text-so-text-secondary">{children}</div>
         <div className="mt-5 flex justify-end gap-2">

@@ -11,6 +11,7 @@
     "dev": "concurrently -n client,server -c cyan,magenta \"npm run dev --workspace client\" \"npm run dev --workspace server\"",
     "dev:client": "npm run dev --workspace client",
     "dev:server": "npm run dev --workspace server",
+    "start:cluster": "npm run start:cluster --workspace server",
     "build": "npm run build --workspace client",
     "db:generate": "npm exec --workspace=server -- prisma generate",
     "postinstall": "npm run db:generate",

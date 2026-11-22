@@ -17,6 +17,19 @@ export interface ResolvedIncidentEquipment {
 export interface IncidentRecord extends Incident {
   hubName?: string | null | undefined;
   equipmentCode?: string | undefined;
+  // ADDED: Optional linked maintenanceTaskId for UI-14 -> UI-17/18 flow
+  maintenanceTaskId?: string | null | undefined;
+}
+
+export interface UpdateIncidentTxParams {
+  idOrCode: string;
+  severity?: IncidentSeverity;
+  status?: string;
+  assignedTo?: string | null;
+  resolutionResult?: string | null;
+  actorId: string;
+  actorName: string;
+  now: Date;
 }
 
 export interface CreateIncidentTxParams {
@@ -45,4 +58,7 @@ export interface IIncidentRepository {
   createAndLockEquipmentTx(params: CreateIncidentTxParams): Promise<IncidentRecord>;
   listByReporterId(reporterId: string): Promise<IncidentRecord[]>;
   listAll(hubId?: string): Promise<IncidentRecord[]>;
+  // ADDED: UI-14 Get by ID/code and update/triage/dispatch/dismiss in PostgreSQL
+  findByIdOrCode?(idOrCode: string): Promise<IncidentRecord | null>;
+  updateIncidentTx?(params: UpdateIncidentTxParams): Promise<IncidentRecord | null>;
 }

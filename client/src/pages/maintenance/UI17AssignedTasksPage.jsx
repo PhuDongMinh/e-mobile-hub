@@ -41,8 +41,9 @@ export default function UI17AssignedTasksPage() {
     .sort((a, b) => (done ? 0 : PRIORITY[a.priority][3] - PRIORITY[b.priority][3]));
 
   return (
-    <div className="flex h-full min-h-[780px] flex-col gap-3 px-6 py-4">
-      <div className="flex items-end gap-3">
+    // CHANGED: remove rigid min-h-[780px] so page fits cleanly inside viewport
+    <div className="flex h-full min-h-0 flex-col gap-3 px-6 py-4">
+      <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
         <h2 className="font-display text-2xl leading-8 font-bold tracking-[-0.3px]">Assigned tasks</h2>
         <p className="text-xs leading-4 text-so-text-secondary">Tasks the System Operator assigned to you · Team {TEAM.code.split(' ')[1]}</p>
       </div>
@@ -76,48 +77,51 @@ export default function UI17AssignedTasksPage() {
             <p className="text-xs text-so-text-muted">Last checked {new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · live</p>
           </div>
         ) : (
-          <>
-            <div className="flex items-center gap-4 border-b border-so-border bg-so-subtle px-4 py-2.5 text-[11px] leading-4 font-semibold tracking-[0.6px] text-so-text-secondary">
-              <span className="w-[110px]">PRIORITY</span>
-              <span className="flex-1">TASK</span>
-              <span className="w-[190px]">HUB</span>
-              <span className="w-[150px]">{done ? 'COMPLETED' : 'ASSIGNED'}</span>
-              <span className="w-[130px]">STATUS</span>
-              <span className="w-4" />
-            </div>
-            {rows.map((t) => {
-              const [tone, label, hollow] = STATUS_TAG[t.status];
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => navigate(APP_ROUTES.TASK_DETAIL.replace(':id', t.id))}
-                  className="group flex items-center gap-4 border-b border-so-border px-4 py-3 text-left hover:bg-so-base"
-                >
-                  <span className="w-[110px]">
-                    <PriorityLabel priority={t.priority} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] leading-5 font-medium">{t.title}</span>
-                    <span className="block text-xs leading-4 text-so-text-muted">
-                      {t.id} · from {t.incident}
+          // CHANGED: wrap table in overflow-x-auto + min-w-[740px] and shrink-0 columns to prevent horizontal clipping
+          <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+            <div className="flex min-w-[740px] flex-1 flex-col">
+              <div className="flex items-center gap-4 border-b border-so-border bg-so-subtle px-4 py-2.5 text-[11px] leading-4 font-semibold tracking-[0.6px] text-so-text-secondary">
+                <span className="w-[100px] shrink-0">PRIORITY</span>
+                <span className="min-w-[200px] flex-1">TASK</span>
+                <span className="w-[170px] shrink-0">HUB</span>
+                <span className="w-[130px] shrink-0">{done ? 'COMPLETED' : 'ASSIGNED'}</span>
+                <span className="w-[120px] shrink-0">STATUS</span>
+                <span className="w-4 shrink-0" />
+              </div>
+              {rows.map((t) => {
+                const [tone, label, hollow] = STATUS_TAG[t.status];
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => navigate(APP_ROUTES.TASK_DETAIL.replace(':id', t.id))}
+                    className="group flex items-center gap-4 border-b border-so-border px-4 py-3 text-left hover:bg-so-base"
+                  >
+                    <span className="w-[100px] shrink-0">
+                      <PriorityLabel priority={t.priority} />
                     </span>
-                  </span>
-                  <span className="w-[190px] text-[13px] leading-5 text-so-text-secondary">{t.hub}</span>
-                  <span className="w-[150px] text-[13px] leading-5 text-so-text-secondary">{done ? t.completedAt : t.assignedAt}</span>
-                  <span className="w-[130px]">
-                    <Tag tone={tone} hollow={hollow}>
-                      {label}
-                    </Tag>
-                  </span>
-                  <span className="text-so-text-secondary opacity-0 group-hover:opacity-100">
-                    <SoIcon name="chevron-right" />
-                  </span>
-                </button>
-              );
-            })}
-            <p className="px-4 py-3 text-xs leading-4 text-so-text-muted">{tab[3]}</p>
-          </>
+                    <span className="min-w-[200px] flex-1">
+                      <span className="block truncate text-[13px] leading-5 font-medium">{t.title}</span>
+                      <span className="block truncate text-xs leading-4 text-so-text-muted">
+                        {t.id} · from {t.incident}
+                      </span>
+                    </span>
+                    <span className="w-[170px] shrink-0 truncate text-[13px] leading-5 text-so-text-secondary">{t.hub}</span>
+                    <span className="w-[130px] shrink-0 truncate text-[13px] leading-5 text-so-text-secondary">{done ? t.completedAt : t.assignedAt}</span>
+                    <span className="w-[120px] shrink-0">
+                      <Tag tone={tone} hollow={hollow}>
+                        {label}
+                      </Tag>
+                    </span>
+                    <span className="w-4 shrink-0 text-so-text-secondary opacity-0 group-hover:opacity-100">
+                      <SoIcon name="chevron-right" />
+                    </span>
+                  </button>
+                );
+              })}
+              <p className="px-4 py-3 text-xs leading-4 text-so-text-muted">{tab[3]}</p>
+            </div>
+          </div>
         )}
       </div>
     </div>

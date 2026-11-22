@@ -156,9 +156,10 @@ export default function UI07ReturnVehiclePage() {
         <div className="flex flex-col gap-2 rounded-[20px] bg-hub-map p-4">
           <p className="text-[15px] font-medium text-hub-ink">{label}</p>
           <p className="text-xs text-hub-ink-muted">{tripBattery(trip, now)}% battery · Locked</p>
+          {/* CHANGED: clarify demo label & widen input so Auto (100%) is never clipped */}
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t border-hub-border/70 pt-2">
             <label htmlFor="return-sim-soc" className="text-[11px] font-medium text-hub-ink-muted">
-              Simulate return SoC % (optional)
+              Demo · Simulate return battery % (optional)
             </label>
             <div className="flex items-center gap-1.5">
               <input
@@ -169,7 +170,7 @@ export default function UI07ReturnVehiclePage() {
                 value={simulatedBattery}
                 onChange={(e) => setSimulatedBattery(e.target.value)}
                 placeholder={`Auto (${tripBattery(trip, now)}%)`}
-                className="h-7 w-24 rounded-lg border border-hub-border bg-hub-surface px-2 text-xs text-hub-ink outline-none focus:border-hub-primary-deep"
+                className="h-7 w-28 rounded-lg border border-hub-border bg-hub-surface px-2 text-xs text-hub-ink outline-none focus:border-hub-primary-deep"
               />
               <button
                 type="button"

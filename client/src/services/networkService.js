@@ -2,11 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
 import apiClient from './apiClient.js';
 import { fetchHubResources } from './hubService.js';
-import { getSoState, useSoStore } from './soStore.js';
+// CHANGED: Import hydrateOrdersFromApi so live dispatch orders from PostgreSQL populate soStore automatically
+import { getSoState, hydrateOrdersFromApi, useSoStore } from './soStore.js';
 
-const fetchIncidents = async () => {
-  const data = (await apiClient(API_V1_ROUTES.INCIDENTS)).data ?? [];
+const fetchIncidents = async (options) => {
+  const data = (await apiClient(API_V1_ROUTES.INCIDENTS, options)).data ?? [];
   return Array.isArray(data) ? data : data.items ?? [];
+};
+
+// ADDED: Fetch live dispatch orders, hubBalances, and suggestedPairs from PostgreSQL
+const fetchDispatchData = async (options) => {
+  const res = await apiClient('/api/v1/dispatch-orders', options);
+  return res?.data ?? null;
 };
 
 // The 8 hubs of the Figma SO screens. Used when the API is unreachable so the SO pages still
@@ -60,15 +67,27 @@ function demoResources() {
   return { vehicles, parking, charging, incidents };
 }
 
-async function loadBase() {
+async function loadBase(signal) {
+  const reqOpts = signal ? { signal } : undefined;
   try {
-    const [raw, incidents] = await Promise.all([fetchHubResources(), fetchIncidents().catch(() => [])]);
+    // CHANGED: Fetch dispatch orders + live hubBalances/suggestedPairs alongside hub resources & incidents with AbortSignal support
+    const [raw, incidents, dispatchData] = await Promise.all([
+      fetchHubResources(reqOpts),
+      fetchIncidents(reqOpts).catch(() => []),
+      fetchDispatchData(reqOpts).catch(() => null),
+    ]);
+    if (dispatchData?.items) {
+      hydrateOrdersFromApi(dispatchData.items);
+    }
+    const balanceByHub = Object.fromEntries((dispatchData?.hubBalances ?? []).map((b) => [b.hubId, b]));
     const hubs = raw.hubs
       .map((hub, i) => ({
         id: hub.id ?? hub.hubId,
         name: hub.name,
         address: hub.address ?? '',
-        operator: hub.hubOperatorName ?? null,
+        operator: balanceByHub[hub.id ?? hub.hubId]?.hubOperatorName ?? hub.hubOperatorName ?? null,
+        totalParkingCapacity: hub.totalParkingCapacity ?? 20,
+        balance: balanceByHub[hub.id ?? hub.hubId] ?? null,
         lat: Number(hub.location?.latitude ?? hub.latitude),
         lng: Number(hub.location?.longitude ?? hub.longitude),
         status: upper(hub.status) === 'INACTIVE' ? 'DEACTIVATED' : 'ACTIVE',
@@ -80,14 +99,20 @@ async function loadBase() {
     return {
       source: 'live',
       hubs,
-      vehicles: raw.vehicles.map((v) => ({ id: v.id, code: v.code ?? v.id, hubId: v.currentHubId, kind: VEHICLE_KINDS[v.vehicleTypeId] ?? 'Vehicle', status: upper(v.status), battery: v.currentBatterySoc ?? null })),
+      hubBalances: dispatchData?.hubBalances ?? [],
+      suggestedPairs: dispatchData?.suggestedPairs ?? [],
+      vehicles: raw.vehicles.map((v) => ({ id: v.id, code: v.code ?? v.id, hubId: v.currentHubId ?? null, kind: VEHICLE_KINDS[v.vehicleTypeId] ?? 'Vehicle', status: upper(v.status), battery: v.currentBatterySoc ?? null })),
       parking: raw.parking.map((p) => ({ id: p.id, code: p.slotNumber ?? p.id, hubId: p.hubId, status: upper(p.status), allowed: p.allowedVehicleType ?? '' })),
-      charging: raw.charging.map((c) => ({ id: c.id, code: c.code ?? c.id, hubId: c.hubId, power: c.maxPowerKw ?? null, connector: c.model ?? '', status: upper(c.status), busy: false })),
-      incidents: incidents.map((i) => ({ id: i.code ?? i.id, hubId: i.hubId, title: i.title, targetType: i.targetType, targetCode: i.targetId ?? '', reporter: i.reporterId ?? '', description: i.description ?? '', reportedAt: i.reportedAt ?? i.createdAt, status: upper(i.status ?? i.incidentStatus) })),
+      // CHANGED: Read live `busy` status from Backend active charging sessions/reservations instead of hardcoding false
+      charging: raw.charging.map((c) => ({ id: c.id, code: c.code ?? c.id, hubId: c.hubId, power: c.maxPowerKw ?? null, connector: c.model ?? '', status: upper(c.status), busy: Boolean(c.busy ?? c.isBusy ?? false) })),
+      incidents: incidents.map((i) => ({ id: i.code ?? i.id, uuid: i.id, hubId: i.hubId, title: i.title, targetType: i.targetType, targetCode: i.equipmentCode ?? i.targetId ?? '', reporter: i.reporterId ?? '', description: i.description ?? '', severity: upper(i.severity || 'MEDIUM'), reportedAt: i.reportedAt ?? i.createdAt, status: upper(i.status ?? i.incidentStatus) })),
     };
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
     return {
       source: 'demo',
+      hubBalances: [],
+      suggestedPairs: [],
       hubs: DEMO_HUBS.map((h, i) => ({ id: h.id, name: h.name, address: h.address, operator: h.operator, lat: h.lat, lng: h.lng, status: 'ACTIVE', createdAt: '2026-03-03', order: i })),
       ...demoResources(),
     };
@@ -122,14 +147,32 @@ export function buildNetwork(base, store) {
     return { ...summary, health: hubHealth(summary) };
   });
   const sum = (key) => hubs.reduce((a, h) => a + h[key], 0);
+  // CHANGED: Count full shared fleet including vehicles currently IN_USE (currentHubId === null)
+  const totalFleet = base.vehicles.length;
+  const atHubs = base.vehicles.filter((v) => Boolean(v.hubId)).length;
+  const inUse = base.vehicles.filter((v) => v.status === 'IN_USE' || !v.hubId).length;
+  const portsBusy = charging.filter((c) => c.busy).length;
   return {
     source: base.source,
     hubs,
+    hubBalances: base.hubBalances ?? [],
+    suggestedPairs: base.suggestedPairs ?? [],
     vehicles: base.vehicles,
     parking: base.parking,
     charging,
     incidents,
-    totals: { hubs: hubs.length, fleet: sum('fleet'), available: sum('vehiclesAvailable'), parkingUsed: sum('parkingUsed'), parkingTotal: sum('parkingTotal'), portsTotal: sum('portsTotal'), openIncidents: sum('openIncidents') },
+    totals: {
+      hubs: hubs.length,
+      fleet: totalFleet,
+      atHubs,
+      inUse,
+      available: sum('vehiclesAvailable'),
+      parkingUsed: sum('parkingUsed'),
+      parkingTotal: sum('parkingTotal'),
+      portsTotal: sum('portsTotal'),
+      portsBusy,
+      openIncidents: sum('openIncidents'),
+    },
   };
 }
 
@@ -143,28 +186,191 @@ export function hubHealth(hub) {
   return isShort(hub) || isParkingTight(hub) || isChargingLow(hub) || hub.openIncidents >= 3 ? 'limited' : 'normal';
 }
 
-let basePromise = null;
-let cachedBase = null; // lets pages after the first render synchronously instead of flashing "Loading"
-export function refreshNetwork() {
-  basePromise = loadBase().then((b) => (cachedBase = b));
-  return basePromise;
+// CHANGED: Shared reactive cache with TTL, AbortController cancellation, subscription notification,
+// invalidation debounce, periodic polling, and tab-visibility / focus / online re-sync.
+const CACHE_TTL_MS = 15_000;
+const POLL_INTERVAL_MS = 20_000;
+const INVALIDATE_DEBOUNCE_MS = 250;
+
+const networkCache = {
+  base: null,
+  loading: false,
+  error: null,
+  stale: true,
+  updatedAt: 0,
+};
+
+let inFlightPromise = null;
+let activeController = null;
+let invalidateTimer = null;
+let pollTimer = null;
+let autoRefreshActive = false;
+const listeners = new Set();
+
+function notifyListeners() {
+  const snapshotState = { ...networkCache };
+  listeners.forEach((fn) => fn(snapshotState));
 }
 
-/** React hook: the merged network, re-derived whenever soStore changes. */
+function isCacheFresh() {
+  return Boolean(networkCache.base) && !networkCache.stale && Date.now() - networkCache.updatedAt < CACHE_TTL_MS;
+}
+
+export function refreshNetwork({ force = true } = {}) {
+  if (!force && isCacheFresh()) {
+    return Promise.resolve(networkCache.base);
+  }
+  if (!force && inFlightPromise) {
+    return inFlightPromise;
+  }
+  if (activeController) {
+    activeController.abort();
+  }
+  const controller = new AbortController();
+  activeController = controller;
+  networkCache.loading = true;
+  networkCache.error = null;
+  notifyListeners();
+
+  const req = loadBase(controller.signal)
+    .then((b) => {
+      if (activeController === controller) {
+        activeController = null;
+      }
+      networkCache.base = b;
+      networkCache.loading = false;
+      networkCache.error = null;
+      networkCache.stale = false;
+      networkCache.updatedAt = Date.now();
+      inFlightPromise = null;
+      notifyListeners();
+      return b;
+    })
+    .catch((err) => {
+      if (err?.name === 'AbortError') {
+        return networkCache.base;
+      }
+      if (activeController === controller) {
+        activeController = null;
+      }
+      networkCache.loading = false;
+      networkCache.error = err?.message || 'Failed to load network';
+      inFlightPromise = null;
+      notifyListeners();
+      return networkCache.base;
+    });
+
+  inFlightPromise = req;
+  return req;
+}
+
+export function invalidateNetwork({ debounced = true } = {}) {
+  networkCache.stale = true;
+  notifyListeners();
+  if (listeners.size === 0) return;
+
+  if (!debounced) {
+    if (invalidateTimer) {
+      clearTimeout(invalidateTimer);
+      invalidateTimer = null;
+    }
+    refreshNetwork({ force: true });
+    return;
+  }
+
+  if (invalidateTimer) clearTimeout(invalidateTimer);
+  invalidateTimer = setTimeout(() => {
+    invalidateTimer = null;
+    if (listeners.size > 0) {
+      refreshNetwork({ force: true });
+    }
+  }, INVALIDATE_DEBOUNCE_MS);
+}
+
+function handleVisibilityOrFocus() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (listeners.size > 0 && !isCacheFresh()) {
+    refreshNetwork({ force: true });
+  }
+}
+
+function handleOnline() {
+  if (listeners.size > 0) {
+    refreshNetwork({ force: true });
+  }
+}
+
+function startAutoRefresh() {
+  if (autoRefreshActive || typeof window === 'undefined') return;
+  autoRefreshActive = true;
+  document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+  window.addEventListener('focus', handleVisibilityOrFocus);
+  window.addEventListener('online', handleOnline);
+  pollTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (listeners.size > 0) {
+      refreshNetwork({ force: true });
+    }
+  }, POLL_INTERVAL_MS);
+}
+
+function stopAutoRefresh() {
+  if (!autoRefreshActive || typeof window === 'undefined') return;
+  autoRefreshActive = false;
+  document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+  window.removeEventListener('focus', handleVisibilityOrFocus);
+  window.removeEventListener('online', handleOnline);
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  if (invalidateTimer) {
+    clearTimeout(invalidateTimer);
+    invalidateTimer = null;
+  }
+  if (activeController) {
+    activeController.abort();
+    activeController = null;
+    inFlightPromise = null;
+  }
+}
+
+/** React hook: reactive merged network, auto-updated on refreshNetwork(), Socket.IO invalidation, polling & tab focus. */
 export function useNetwork() {
-  const [base, setBase] = useState(() => cachedBase);
+  const [cacheState, setCacheState] = useState(() => ({ ...networkCache }));
   const store = useSoStore();
+
   useEffect(() => {
-    let alive = true;
-    (basePromise ?? refreshNetwork()).then((b) => alive && setBase(b));
+    const listener = (next) => setCacheState(next);
+    listeners.add(listener);
+    if (listeners.size === 1) startAutoRefresh();
+
+    if (!isCacheFresh()) {
+      refreshNetwork({ force: false });
+    } else {
+      setCacheState({ ...networkCache });
+    }
+
     return () => {
-      alive = false;
+      listeners.delete(listener);
+      if (listeners.size === 0) stopAutoRefresh();
     };
   }, []);
-  return useMemo(() => (base ? buildNetwork(base, store) : null), [base, store]);
+
+  return useMemo(() => {
+    if (!cacheState.base) return null;
+    return {
+      ...buildNetwork(cacheState.base, store),
+      loading: cacheState.loading,
+      error: cacheState.error,
+      stale: cacheState.stale,
+      updatedAt: cacheState.updatedAt ? new Date(cacheState.updatedAt) : null,
+    };
+  }, [cacheState, store]);
 }
 
 /** One-shot snapshot for the simulation engine (UI-16) — same shape as useNetwork().hubs. */
 export async function fetchNetworkSnapshot() {
-  return buildNetwork(await (basePromise ?? refreshNetwork()), getSoState());
+  const base = await refreshNetwork({ force: !isCacheFresh() });
+  return buildNetwork(base, getSoState());
 }

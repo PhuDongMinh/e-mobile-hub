@@ -8,19 +8,27 @@ import { configureSocket } from './realtime/socket.js';
 import { registerRealtimeHandlers } from './realtime/registerHandlers.js';
 import { eventBus } from './core/events/EventBus.js';
 import adminRoutes from './modules/admin/admin.routes.js';
-import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
+// CHANGED: Import dashboardRoutes, dispatchRoutes, and maintenanceRoutes from composition-root (PostgreSQL / Prisma)
 import {
   authRoutes,
   chargingRoutes,
+  dashboardRoutes,
+  dispatchRoutes,
   hubsRoutes,
   incidentRoutes,
+  maintenanceRoutes,
   parkingRoutes,
   tripsRoutes,
   userRoutes,
   vehicleRoutes,
 } from './composition-root.js';
-import dispatchRoutes from './modules/dispatch/dispatch.routes.js';
-import maintenanceRoutes from './modules/maintenance/maintenance.routes.js';
+// ADDED: Import simulationRoutes (UI-16) and load-balancer telemetry + singleflight middlewares
+import simulationRoutes from './modules/simulation/simulation.routes.js';
+import {
+  getLoadBalancerMetrics,
+  loadBalancerTelemetryMiddleware,
+  singleflightGetMiddleware,
+} from './core/middlewares/load-balancer.middleware.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -28,9 +36,14 @@ import { swaggerSpec } from './core/configs/swagger.config.js';
 export function createApp() {
   const app = express();
   app.use(cors());
-  app.use(express.json());
+  app.use(express.json({ limit: '1mb' }));
 
-  initializeState();
+  // ADDED: Track worker RAM/traffic telemetry and coalesce concurrent identical in-flight GET requests
+  app.use(loadBalancerTelemetryMiddleware);
+  app.use(singleflightGetMiddleware);
+
+  // CHANGED: Lazy-initialize fallback state once per process instead of duplicating initialization
+  globalThis.__EMH_STATE__ = initializeState();
 
   // Swagger Documentation Endpoints
   app.use(
@@ -50,11 +63,23 @@ export function createApp() {
     res.send(swaggerSpec);
   });
 
-  // Health check endpoint
-  app.get(API_ROUTES.HEALTH, (_req, res) => {
+  // Health check & Load Balancer RAM/Traffic metrics endpoint (/api/health and /api/v1/health)
+  const healthHandler = (_req, res) => {
     res.json({
       success: true,
       message: 'E-Mobile Hub API is running',
+      // ADDED: Include live worker RAM & traffic capacity metrics (requestsPerMbRam, RPS, coalescedRequestsSaved)
+      data: getLoadBalancerMetrics(),
+    });
+  };
+  app.get(API_ROUTES.HEALTH, healthHandler);
+  app.get('/api/v1/health', healthHandler);
+
+  app.get('/api/v1/metrics', (_req, res) => {
+    res.json({
+      success: true,
+      status: 'success',
+      data: getLoadBalancerMetrics(),
     });
   });
 
@@ -77,6 +102,9 @@ export function createApp() {
   v1Router.use('/dispatch-orders', dispatchRoutes);
   v1Router.use('/dispatch', dispatchRoutes);
   v1Router.use('/incidents', incidentRoutes);
+  // ADDED: Mount UI-16 Simulation routes
+  v1Router.use('/simulations', simulationRoutes);
+  v1Router.use('/simulation', simulationRoutes);
 
   v1Router.get('/maintenance', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.maintenance ?? [] });
@@ -103,7 +131,7 @@ export function createApp() {
     },
   });
 
-  globalThis.__EMH_STATE__ = initializeState();
+  // CHANGED:Removed duplicate initializeState() call since it is already assigned above
   globalThis.__EMH_EVENT_BUS__ = eventBus;
 
   configureSocket(io);

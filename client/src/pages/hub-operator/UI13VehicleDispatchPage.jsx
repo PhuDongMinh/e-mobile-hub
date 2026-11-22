@@ -109,8 +109,9 @@ function RequestView({ o, available }) {
   const rejected = o.status === 'rejected';
   return (
     <>
-      <div className="flex gap-5">
-        <div className="flex flex-1 flex-col gap-4">
+      {/* CHANGED: stack request & effect panels on narrower viewports */}
+      <div className="flex flex-col gap-5 xl:flex-row">
+        <div className="flex min-w-0 flex-1 flex-col gap-4">
           <div className="flex flex-col gap-2">
             <Caps>THE REQUEST</Caps>
             <Rows rows={[['Vehicle type', 'E-bike'], ['Quantity', o.qty], ['To', `${o.peer} ${o.peerFull ?? o.peerName} · ${o.distance}`], ['Travel', o.travel], ['Deliver by', o.due]]} />
@@ -122,7 +123,7 @@ function RequestView({ o, available }) {
             </div>
           )}
         </div>
-        <div className="flex w-[300px] flex-col gap-4">
+        <div className="flex w-full shrink-0 flex-col gap-4 xl:w-[300px]">
           <div className="flex flex-col gap-2">
             <Caps>EFFECT ON {HUB.id}</Caps>
             <div className={`flex flex-col gap-1 rounded-so-md px-3 py-2.5 ${rejected ? 'bg-so-subtle' : 'bg-so-available-bg'}`}>
@@ -297,8 +298,9 @@ function RejectModal({ o, onCancel, onConfirm }) {
   const [reason, setReason] = useState(REJECT_REASONS[0]);
   const [detail, setDetail] = useState('Van 59-X1 is at HUB-05 until 15:30');
   return (
-    <div className="fixed inset-0 z-[1100] grid place-items-center bg-so-inverse/40" role="dialog" aria-modal="true">
-      <div className="flex w-[440px] flex-col gap-4 rounded-so-lg bg-white p-5 shadow-2xl">
+    <div className="fixed inset-0 z-[1100] grid place-items-center bg-so-inverse/40 px-4" role="dialog" aria-modal="true">
+      {/* CHANGED: responsive modal width */}
+      <div className="flex w-full max-w-[440px] flex-col gap-4 rounded-so-lg bg-white p-5 shadow-2xl">
         <div>
           <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">Reject {o.code}?</h3>
           <p className="mt-1 text-[13px] leading-5 text-so-text-secondary">Pick a reason. The System Operator sees it and can send the order to another hub.</p>
@@ -460,14 +462,15 @@ export default function UI13VehicleDispatchPage() {
   }
 
   return (
-    <div className="flex h-full min-h-[780px] flex-col gap-3 px-6 py-4">
-      <div className="flex items-baseline gap-3">
+    // CHANGED: remove rigid min-h-[780px] & use responsive list width
+    <div className="flex h-full min-h-0 flex-col gap-3 px-6 py-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="font-display text-2xl leading-8 font-bold tracking-[-0.3px]">Orders</h2>
         <p className="text-xs text-so-text-secondary">Redistribution orders sent to {HUB.id} by the System Operator</p>
       </div>
 
       <div className="flex min-h-0 flex-1 overflow-hidden rounded-so-lg border border-so-border bg-white">
-        <div className="flex w-[360px] shrink-0 flex-col overflow-auto border-r border-so-border">
+        <div className="flex w-[280px] shrink-0 flex-col overflow-auto border-r border-so-border lg:w-[320px] xl:w-[360px]">
           {GROUPS.map(([group, statuses]) => {
             const rows = s.orders.filter((x) => statuses.includes(x.status));
             return (

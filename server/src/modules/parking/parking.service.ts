@@ -766,6 +766,9 @@ export class ParkingService {
       markSpaceReserved: shouldMarkReserved,
     });
 
+    // ADDED: Emit realtime parking & hub resource updates after successful reservation transaction
+    this.emitParkingRealtime(hub.id, { action: 'created', bookingCode, slotId: assignedSlot.id });
+
     const freeCancellationUntil = subHours(startTime, parkingPolicy.freeCancellationHours);
 
     return {
@@ -1017,6 +1020,13 @@ export class ParkingService {
       reservationId: reservation.id,
       parkingSpaceId: reservation.parkingSpaceId,
       session: newSession,
+    });
+
+    // ADDED: Emit realtime parking & hub resource updates after successful check-in transaction
+    this.emitParkingRealtime(reservation.hubId, {
+      action: 'checked_in',
+      bookingCode: this.resolveBookingCode(reservation),
+      slotId: reservation.parkingSpaceId,
     });
 
     const [hub, slot, linkedCode] = await Promise.all([
@@ -1520,6 +1530,13 @@ export class ParkingService {
       arriveGraceMinutes: parkingPolicy.arriveGraceMinutes,
     });
 
+    // ADDED: Emit realtime parking & hub resource updates after cancellation
+    this.emitParkingRealtime(reservation.hubId, {
+      action: 'cancelled',
+      bookingCode: this.resolveBookingCode(reservation),
+      slotId: reservation.parkingSpaceId,
+    });
+
     const freeCancellationUntil = subHours(
       new Date(reservation.startTime),
       parkingPolicy.freeCancellationHours
@@ -1581,6 +1598,13 @@ export class ParkingService {
       arriveGraceMinutes: parkingPolicy.arriveGraceMinutes,
     });
 
+    // ADDED: Emit realtime parking & hub resource updates after ending parking
+    this.emitParkingRealtime(reservation.hubId, {
+      action: 'ended',
+      bookingCode: this.resolveBookingCode(reservation),
+      slotId: reservation.parkingSpaceId,
+    });
+
     const offset = reservation.timezoneOffset || '+07:00';
 
     return {
@@ -1614,6 +1638,12 @@ export class ParkingService {
 
       if (swept) {
         expiredBookingCodes.push(this.resolveBookingCode(res));
+        // ADDED: Emit realtime update when worker expires a parking reservation
+        this.emitParkingRealtime(res.hubId, {
+          action: 'expired',
+          bookingCode: this.resolveBookingCode(res),
+          slotId: res.parkingSpaceId,
+        });
       }
     }
 
@@ -1622,6 +1652,19 @@ export class ParkingService {
       expiredBookingCodes,
       timestamp: formatIsoWithOffset(now, '+07:00'),
     };
+  }
+
+  // ADDED: Shared post-transaction realtime emitter for parking mutations & expiry sweeps
+  private emitParkingRealtime(hubId: string, payload: Record<string, unknown>): void {
+    try {
+      const bus = (globalThis as any).__EMH_EVENT_BUS__;
+      if (bus && typeof bus.emit === 'function') {
+        bus.emit(SOCKET_EVENTS.PARKING_UPDATED, { hubId, payload });
+        bus.emit(SOCKET_EVENTS.HUB_RESOURCES_UPDATED, { hubId, payload });
+      }
+    } catch {
+      // Best-effort realtime notification
+    }
   }
 
   async handleBayFault(
