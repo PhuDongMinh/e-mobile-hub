@@ -8,6 +8,7 @@
     "./events": "./src/events/socketEvents.js",
     "./routes": "./src/routes/index.js",
     "./domain/enum": "./src/domain/enum.ts",
-    "./domain/error-codes": "./src/domain/error-codes.ts"
+    "./domain/error-codes": "./src/domain/error-codes.ts",
+    "./time": "./src/time/index.ts"
   }
 }

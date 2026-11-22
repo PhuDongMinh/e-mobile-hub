@@ -9,6 +9,7 @@ Monorepo for the **E-Mobile Hub** campus electric micro-mobility & smart parking
 - `shared/` — Shared TypeScript domain enums, error codes, routes, and socket event contracts
 - `server/prisma/` — PostgreSQL schema (`schema.prisma`), migrations, and deterministic seeder (`seed.ts`)
 - `docs/` — Architecture notes, screen specs, and realtime design docs
+- `tools/student-simulator/` — k6 student simulator for shared rides, private parking, charging and equipment reports, with VU/arrival-rate load profiles. See [commands and configuration](tools/student-simulator/README.md) and [performance testing](tools/student-simulator/LOAD_TESTING.md).
 
 ---
 
