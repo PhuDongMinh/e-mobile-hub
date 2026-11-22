@@ -56,6 +56,8 @@ function HubMarker({ hub, selected, onSelect }) {
   );
 }
 
+const TILE_URL = import.meta.env.VITE_MAP_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+
 const FLOW_STYLE = {
   transit: { color: '#13281e', weight: 2 },
   accepted: { color: '#13281e', weight: 2, dashArray: '8 6' },
@@ -91,8 +93,9 @@ export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, 
     <MapContainer center={[10.85, 106.77]} zoom={12} zoomControl={false} attributionControl={false} className="isolate size-full bg-hub-map">
       <AttributionControl position="bottomright" prefix={false} />
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        url={TILE_URL}
+        maxZoom={19}
       />
       <FitBounds hubs={hubs} />
       {flows.map((flow, i) => {
@@ -110,7 +113,7 @@ export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, 
             key={m.id}
             center={at(a, b, m.progress)}
             radius={3.5}
-            pathOptions={{ color: '#fff', weight: 1, fillColor: '#057a0e', fillOpacity: 1 }}
+            pathOptions={{ color: '#fff', weight: 1, fillColor: m.color ?? '#057a0e', fillOpacity: 1 }}
             interactive={false}
           />
         );

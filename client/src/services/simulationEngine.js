@@ -28,6 +28,9 @@ export function profileOf(hour) {
 }
 
 const SHORTAGE_RATIO = 0.15;
+const PARKING_PER_VEHICLE = 0.3;
+
+export const DISPATCH_DEFAULTS = { horizon: 3, reservePct: 0.15, maxTakePct: 0.3, safety: 1, minMove: 2, maxDonorHarm: 5, redirectAt: 0.9, redirectWeight: 0.15 };
 const FULL_RATIO = 0.95;
 
 export function validateConfig({ days, policyId }) {
@@ -145,11 +148,157 @@ function weightedPick(rand, items, weights) {
   return items[items.length - 1];
 }
 
+function expectedDemand(fleet, hubId, t, cases) {
+  const active = cases.filter((c) => c.hubId === hubId && t >= c.start && t < c.start + c.duration);
+  if (active.some((c) => c.type === 'unavailable')) return 0;
+  const spike = active.find((c) => c.type === 'demandSpike');
+  return fleet * 0.22 * PROFILE[profileOf(t % 24)] * (spike ? spike.magnitude : 1);
+}
+
+function forecastTroughs(state, hubs, roles, cases, t, totalHours, horizon) {
+  let stock = state.map((s) => s.available);
+  const trough = stock.slice();
+  const troughAfterLanding = stock.map(() => Infinity);
+  const demand = stock.map(() => 0);
+  for (let j = 0; j < horizon && t + j < totalHours; j++) {
+    const at = t + j;
+    const open = state.map((s) => !cases.some((c) => c.type === 'unavailable' && c.hubId === s.id && at >= c.start && at < c.start + c.duration));
+    const wanted = stock.map((v, i) => (open[i] ? expectedDemand(state[i].fleet, state[i].id, at, cases) : 0));
+    wanted.forEach((w, i) => {
+      demand[i] += w;
+    });
+    const served = stock.map((v, i) => Math.min(wanted[i], v));
+    const arrivals = stock.map(() => 0);
+    hubs.forEach((hub, i) => {
+      if (!served[i]) return;
+      const weights = destinationWeights(hubs, hub, at % 24, roles).map((w, k) => (open[k] ? w : 0));
+      const total = weights.reduce((a, b) => a + b, 0);
+      if (total <= 0) {
+        arrivals[i] += served[i];
+        return;
+      }
+      weights.forEach((w, k) => {
+        arrivals[k] += (served[i] * w) / total;
+      });
+    });
+    stock = stock.map((v, i) => v - served[i]);
+    stock.forEach((v, i) => {
+      if (v < trough[i]) trough[i] = v;
+      if (j >= 1 && v < troughAfterLanding[i]) troughAfterLanding[i] = v;
+    });
+    stock = stock.map((v, i) => v + arrivals[i]);
+  }
+  return { trough, troughAfterLanding, demand };
+}
+
+const distance = (a, b) => (a.lat != null && b.lat != null ? (a.lat - b.lat) ** 2 + (a.lng - b.lng) ** 2 : 0);
+
+function planMoves(state, hubs, roles, cases, t, totalHours, cfg) {
+  const { trough, troughAfterLanding, demand } = forecastTroughs(state, hubs, roles, cases, t, totalHours, cfg.horizon);
+  const used = state.map((s) => s.parkingUsed);
+  const redirectAt = hubs.map((h) => (h.settings?.redirectAt ?? cfg.redirectAt * 100) / 100);
+  const give = state.map(() => 0);
+  const want = state.map(() => 0);
+  state.forEach((s, i) => {
+    if (!s.open) return;
+    const reserve = Math.ceil(cfg.reservePct * s.fleet);
+    const donorReserve = Math.ceil(cfg.reservePct * s.fleet + cfg.safety * Math.sqrt(demand[i]));
+    give[i] = Math.max(0, Math.min(Math.floor(trough[i]) - donorReserve, Math.floor(cfg.maxTakePct * s.available)));
+    const need = Math.ceil(reserve - troughAfterLanding[i]);
+    if (Number.isFinite(need) && need > 0) want[i] = need;
+  });
+  const freeSlots = (j, limit) => (state[j].parkingTotal ? Math.max(0, Math.floor(limit * state[j].parkingTotal) - used[j]) : Infinity);
+  const slotsToVehicles = (slots) => (Number.isFinite(slots) ? Math.floor((slots + 0.49) / PARKING_PER_VEHICLE) : Infinity);
+  const byDistance = (from) => (a, b) => distance(hubs[a], hubs[from]) - distance(hubs[b], hubs[from]);
+  const moves = [];
+  const commit = (i, j, count, kind) => {
+    const slots = Math.round(count * PARKING_PER_VEHICLE);
+    moves.push({ from: state[i].id, to: state[j].id, count, kind });
+    give[i] -= count;
+    used[i] = Math.max(0, used[i] - slots);
+    used[j] += slots;
+  };
+  const indices = state.map((_, i) => i);
+
+  indices
+    .filter((i) => want[i] > 0)
+    .sort((a, b) => want[b] - want[a])
+    .forEach((r) => {
+      indices
+        .filter((d) => d !== r && give[d] > 0)
+        .sort((a, b) => byDistance(r)(a, b) || give[b] - give[a])
+        .forEach((d) => {
+          const count = Math.min(want[r], give[d], slotsToVehicles(freeSlots(r, 1)));
+          if (count < cfg.minMove) return;
+          want[r] -= count;
+          commit(d, r, count, 'stock');
+        });
+    });
+
+  indices
+    .filter((i) => state[i].open && state[i].parkingTotal && used[i] / state[i].parkingTotal >= redirectAt[i])
+    .sort((a, b) => used[b] / state[b].parkingTotal - used[a] / state[a].parkingTotal)
+    .forEach((i) => {
+      const over = used[i] - Math.floor((redirectAt[i] - 0.1) * state[i].parkingTotal);
+      let remaining = Math.min(Math.ceil(over / PARKING_PER_VEHICLE), give[i]);
+      indices
+        .filter((j) => j !== i && state[j].open)
+        .sort(byDistance(i))
+        .forEach((j) => {
+          const count = Math.min(remaining, slotsToVehicles(freeSlots(j, redirectAt[j] - 0.05)));
+          if (count < cfg.minMove) return;
+          remaining -= count;
+          commit(i, j, count, 'parking');
+        });
+    });
+  return moves;
+}
+
+const failed = (run) => run.totals.unmet + run.totals.turnedAway;
+
+export function compareDispatch(network, options) {
+  const cfg = { ...DISPATCH_DEFAULTS, ...options.dispatch };
+  const base = runSimulation(network, { ...options, dispatch: { ...cfg, maxTakePct: 0, redirectWeight: 1 } });
+  let best = null;
+  let reason = 'No hub had spare vehicles to move.';
+  for (const scale of [1, 0.5, 0.25]) {
+    const run = runSimulation(network, { ...options, dispatch: { ...cfg, maxTakePct: cfg.maxTakePct * scale } });
+    if (!run.dispatch.moves.length) continue;
+    const donors = [...new Set(run.dispatch.moves.map((m) => m.from))];
+    const harm = Math.max(0, ...donors.map((id) => (run.unmetByHub[id] ?? 0) - (base.unmetByHub[id] ?? 0)));
+    if (failed(run) >= failed(base)) {
+      reason = 'Moving vehicles did not reduce unmet rentals or turned-away returns.';
+    } else if (harm > cfg.maxDonorHarm) {
+      reason = `A donor hub would miss more than ${cfg.maxDonorHarm} extra rentals.`;
+    } else if (!best || failed(run) < failed(best.run)) {
+      best = { scale, run, harm };
+    }
+  }
+  if (!best) return { accepted: false, scale: 0, reason, base, run: base, donorHarm: 0, delta: { unmet: 0, turnedAway: 0, shortageHours: 0, trips: 0, moved: 0 } };
+  const { run } = best;
+  return {
+    accepted: true,
+    scale: best.scale,
+    reason: null,
+    base,
+    run,
+    donorHarm: best.harm,
+    delta: {
+      unmet: run.totals.unmet - base.totals.unmet,
+      turnedAway: run.totals.turnedAway - base.totals.turnedAway,
+      shortageHours: run.totals.shortageHours - base.totals.shortageHours,
+      trips: run.totals.trips - base.totals.trips,
+      moved: run.totals.moved,
+    },
+  };
+}
+
 /**
  * Plays every hour chronologically (main flow 15–21). Each frame holds the hub states at the
  * end of that hour plus the trips that departed during it, so the map can interpolate.
  */
-export function runSimulation(network, { masterSeed, days, policy, cases }) {
+export function runSimulation(network, { masterSeed, days, policy, cases, dispatch = null }) {
+  const plan = dispatch ? { ...DISPATCH_DEFAULTS, ...dispatch } : null;
   const hubs = network.hubs;
   const roles = hubs.map(hubRole);
   const seeds = hourlySeeds(masterSeed, days);
@@ -163,25 +312,44 @@ export function runSimulation(network, { masterSeed, days, policy, cases }) {
     portsTotal: hub.portsTotal,
     chargeQueue: 0,
     incidents: 0,
+    turnedAway: 0,
     open: true,
   }));
   const initial = state.map((s) => ({ ...s }));
   let inbound = []; // trips that land at the start of the next hour
+  let landing = [];
+  const allMoves = [];
+  const unmetByHub = {};
   const frames = [];
   const events = [];
-  const totals = { trips: 0, unmet: 0, charged: 0, shortageHours: 0 };
+  const totals = { trips: 0, unmet: 0, charged: 0, shortageHours: 0, moved: 0, turnedAway: 0 };
 
   for (let t = 0; t < days * 24; t++) {
     const day = Math.floor(t / 24);
     const hour = t % 24;
     const rand = mulberry32(seeds[day][hour]);
     const active = cases.filter((c) => t >= c.start && t < c.start + c.duration);
-    const next = state.map((s) => ({ ...s }));
+    const next = state.map((s) => ({ ...s, turnedAway: 0 }));
+    const park = (hub, count) => {
+      const slots = Math.round(count * PARKING_PER_VEHICLE);
+      const over = Math.max(0, hub.parkingUsed + slots - hub.parkingTotal);
+      if (hub.parkingTotal && over) {
+        const refused = Math.round(over / PARKING_PER_VEHICLE);
+        hub.turnedAway += refused;
+        totals.turnedAway += refused;
+      }
+      hub.parkingUsed = Math.min(hub.parkingTotal, hub.parkingUsed + slots);
+    };
 
     for (const trip of inbound) {
       const hub = next.find((s) => s.id === trip.to);
       hub.available += trip.count;
-      hub.parkingUsed = Math.min(hub.parkingTotal, hub.parkingUsed + Math.round(trip.count * 0.3));
+      park(hub, trip.count);
+    }
+    for (const move of landing) {
+      const hub = next.find((s) => s.id === move.to);
+      hub.available += move.count;
+      park(hub, move.count);
     }
 
     next.forEach((s) => {
@@ -190,20 +358,39 @@ export function runSimulation(network, { masterSeed, days, policy, cases }) {
       s.portsOnline = damage ? Math.floor(s.portsTotal * (1 - damage.magnitude)) : s.portsTotal;
     });
 
+    const moves = plan && plan.maxTakePct > 0 ? planMoves(next, hubs, roles, cases, t, days * 24, plan) : [];
+    moves.forEach((m) => {
+      const from = next.find((s) => s.id === m.from);
+      from.available -= m.count;
+      from.parkingUsed = Math.max(0, from.parkingUsed - Math.round(m.count * PARKING_PER_VEHICLE));
+      totals.moved += m.count;
+      allMoves.push({ ...m, t });
+    });
+
+    const meanOf = (s) => {
+      const spike = active.find((c) => c.hubId === s.id && c.type === 'demandSpike');
+      return s.fleet * 0.22 * PROFILE[profileOf(hour)] * (spike ? spike.magnitude : 1);
+    };
+    const preWanted = dispatch ? next.map((s) => (s.open ? poisson(rand, meanOf(s)) : 0)) : null;
+
     const departures = [];
     next.forEach((s, i) => {
       if (!s.open) return;
-      const spike = active.find((c) => c.hubId === s.id && c.type === 'demandSpike');
-      const mean = s.fleet * 0.22 * PROFILE[profileOf(hour)] * (spike ? spike.magnitude : 1);
-      const wanted = poisson(rand, mean);
+      const wanted = preWanted ? preWanted[i] : poisson(rand, meanOf(s));
       const served = Math.min(wanted, s.available);
       totals.unmet += wanted - served;
+      unmetByHub[s.id] = (unmetByHub[s.id] ?? 0) + wanted - served;
       s.available -= served;
       s.parkingUsed = Math.max(0, s.parkingUsed - Math.round(served * 0.3));
-      const weights = destinationWeights(hubs, hubs[i], hour, roles).map((w, j) => (next[j].open ? w : 0));
+      const weights = destinationWeights(hubs, hubs[i], hour, roles).map((w, j) => {
+        if (!next[j].open) return 0;
+        const full = plan && next[j].parkingTotal && next[j].parkingUsed / next[j].parkingTotal >= (hubs[j].settings?.redirectAt ?? plan.redirectAt * 100) / 100;
+        return full ? w * plan.redirectWeight : w;
+      });
       const perDest = {};
+      const pickRand = dispatch ? mulberry32(hashSeed(seeds[day][hour], 'dest', s.id)) : rand;
       for (let k = 0; k < served; k++) {
-        const dest = weightedPick(rand, hubs, weights) ?? hubs[i];
+        const dest = weightedPick(pickRand, hubs, weights) ?? hubs[i];
         perDest[dest.id] = (perDest[dest.id] ?? 0) + 1;
       }
       Object.entries(perDest).forEach(([to, count]) => departures.push({ from: s.id, to, count }));
@@ -245,12 +432,13 @@ export function runSimulation(network, { masterSeed, days, policy, cases }) {
       .filter((e) => e.type !== 'shortage' || !frames.at(-1)?.events.some((p) => p.type === 'shortage' && p.hubId === e.hubId))
       .forEach((e) => events.push({ ...e, t }));
 
-    frames.push({ t, day: day + 1, hour, hubs: next, trips: departures, events: hourEvents });
+    frames.push({ t, day: day + 1, hour, hubs: next, trips: departures, moves, events: hourEvents });
     inbound = departures;
+    landing = moves;
     state = next;
   }
 
-  return { initial, frames, events, totals, recommendations: recommend(hubs, frames) };
+  return { initial, frames, events, totals, unmetByHub, dispatch: { moves: allMoves }, recommendations: recommend(hubs, frames) };
 }
 
 /** Rule-based recommendations from where shortages and full hubs piled up (main flow 22). */
