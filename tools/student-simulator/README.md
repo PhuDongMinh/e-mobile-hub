@@ -37,6 +37,7 @@ Mật khẩu trên là của account mô phỏng trong seed phát triển; dùng
 - `students:simulate` chạy một hành trình xe chung cho mỗi VU theo cấu hình giai đoạn 2.
 - `students:mixed` chạy hỗn hợp mượn xe, đỗ và sạc. Mỗi VU giữ phiên đăng nhập riêng và có thể thực hiện nhiều hành trình liên tiếp. Trước mỗi lượt, tool dùng snapshot mới nhất. Nếu còn hold/trip/parking/charging, kết quả là `skipped_busy` kèm ID phiên cần kiểm tra.
 - `students:load` mặc định chạy baseline 5 VU trong 2 phút, liên tục đặt/hủy chỗ đỗ. Chọn profile và mức tải theo [hướng dẫn hiệu năng](LOAD_TESTING.md).
+- `students:scale` chạy hỗn hợp ở một mốc cố định (mặc định 5 user); có sẵn các file cho **5, 10, 20, 50, 200, 500, 700, 1.000, 1.500 và 2.000 user**. `students:ladder` tăng lần lượt qua cả 10 mốc. Xem [quy trình tăng tải và theo dõi RAM/CPU](SCALING.md).
 
 ## Cấu hình
 
@@ -73,7 +74,8 @@ Các trường `ride` chỉnh trong JSON, không có CLI riêng:
 | `cancelProbability` | 0.15; đặt 1 để chỉ đặt/hủy, 0 để chỉ đi/trả |
 | `speedKmh` | E_BIKE 15, E_MOPED 25, E_MOTORCYCLE 30; giới hạn cấu hình 5–40 |
 | `pickupHubWeights`, `destinationHubWeights` | `{}` chọn đều; khi khai báo, chỉ hub có weight > 0 được chọn; điểm đi/đến khác nhau |
-| `vehicleLimit`, `selectionAttempts` | 30 xe mỗi hub, tối đa 3 lần tìm |
+| `vehicleLimit`, `selectionAttempts` | Tối đa 30 ứng viên đúng loại mỗi hub sau khi lọc tại tool; tối đa 3 lần tìm |
+| `vehicleCategoryWeights` | E_BIKE 30, E_MOPED 30, E_MOTORCYCLE 40; chọn loại trước mỗi hành trình mượn xe |
 | `returnAttempts` | 3; đọc lại điều kiện nếu hub đầy hoặc bị tranh chỗ trả |
 | `reconcileAttempts`, `reconcileDelaySeconds` | 3 lần, chờ 1 giây để quan sát kết quả ghi chưa rõ |
 
@@ -88,13 +90,20 @@ Một VU dùng một account theo `accountOffset + idInTest - 1`; phải đủ p
 | `actionWeights` | ride 4, parking 3, charging 3 | Chọn một hành trình cho mỗi lượt. Dùng 0 để tắt nhóm. |
 | `variantWeights` | normal 80, cancel 8, reschedule 6, extend 3, late 2, no_show 1 | Nhánh của đỗ/sạc. Gia hạn áp dụng cho đỗ. Xe chung dùng cấu hình `ride` riêng. |
 | `journeysPerStudent`, `startJitterSeconds`, `thinkSeconds` | 1, 5 giây, 2 giây | Số lượt tối đa, độ lệch lúc bắt đầu và khoảng nghỉ giữa các lượt. |
-| `hubIds`, `vehicleCategory` | mọi hub ACTIVE, E_MOTORCYCLE | Lọc hub và loại xe cho đỗ/sạc. |
+| `hubIds` | mọi hub ACTIVE | Lọc hub cho đỗ/sạc. |
+| `vehicleCategoryWeights` | E_BIKE 30, E_MOPED 30, E_MOTORCYCLE 40 | Chọn loại xe cá nhân một lần cho mỗi VU, giữ nguyên qua các lượt đỗ/sạc. |
 | `bookingLeadSeconds`, `bookingMinutes`, `dwellSeconds` | 15 giây, 35 phút, 30 giây | Khoảng chuẩn bị trước giờ đặt, độ dài lịch và thời gian sử dụng trước khi kết thúc sớm. |
 | `rescheduleSeconds`, `lateSeconds` | 20, 90 | Dịch lịch về sau hoặc đến muộn trong cửa sổ còn hợp lệ. |
 | `noShowPollSeconds`, `noShowWaitSeconds` | 10, 120 | Khoảng đọc và giới hạn quan sát sau thời hạn đến. Worker cần chạy để lưu `EXPIRED`. |
 | `issueProbability` | 0 | Xác suất báo sự cố sau một phiên đã hoàn tất. Thiết bị phải vừa được VU sử dụng và còn rảnh khi kiểm tra. Backend có thể chuyển thiết bị sang bảo trì. |
 
 Để thử riêng một nhánh, đặt trọng số của hành trình và nhánh cần thử thành 1, rồi đặt các trọng số còn lại thành 0. Với no-show, để `maxDuration` ít nhất 20 phút để đủ thời gian chờ cửa sổ 15 phút và worker. Tránh dùng cùng tài khoản cho các lần chạy song song.
+
+Tất cả preset đã dùng ba loại xe theo trọng số 30/30/40. `mixed.vehicleCategoryWeights` áp dụng cho xe cá nhân; `ride.vehicleCategoryWeights` áp dụng cho mượn xe chung. Xe cá nhân giữ loại trong suốt phiên VU, xe chung chọn lại mỗi hành trình. Có thể đặt weight bằng 0 để tắt một loại. Trọng số là phân phối ngẫu nhiên, không bảo đảm đúng tỷ lệ hoặc đủ ba loại trong một run 5 user. Muốn thử chắc chắn từng loại, đặt trọng số loại đó bằng 1 và hai loại còn lại bằng 0.
+
+Config cũ `mixed.vehicleCategory` vẫn chạy như chế độ một loại; không khai báo đồng thời với `mixed.vehicleCategoryWeights`. Hết xe/chỗ đúng loại sẽ báo unavailable/no_vehicle, không âm thầm đổi loại. Log có `privateVehicleCategory`/`vehicleCategory`; summary và report có `byVehicleCategory` tách kết quả theo loại và hành vi.
+
+Simulator dùng API backend hiện có `GET /hubs/:hubId/vehicles`, không truyền `category` hoặc `limit`. Tool nhận toàn bộ danh sách, lọc xe AVAILABLE đúng loại đã chọn rồi mới áp dụng `ride.vehicleLimit`. Backend không cần hỗ trợ lọc loại xe; nếu danh sách chỉ có loại khác thì kết quả là `no_vehicle`. Response có thể lớn hơn do lấy toàn bộ xe tại hub, cần tính chi phí này khi đọc số đo tải. Giới hạn ứng viên tại tool không làm giảm kích thước response.
 
 ## Kết quả và kiểm tra
 
@@ -172,6 +181,6 @@ Giai đoạn 5 đã kiểm tra 71 ca test và typecheck; chạy thật 4 profile
 | 2. Mượn xe | **Xong** | Một hành trình/VU, hủy, đối soát, kiểm tra persisted state và metrics; giờ thực, chưa GPS. |
 | 3. Đỗ/sạc/tình huống | **Đã triển khai** | Cấu hình hỗn hợp, kiểm tra bundle và trạng thái từ API. |
 | 4. Correctness/report | **Đã triển khai** | Log theo run, snapshot API/DB, invariant, ID của phiên dang dở và báo cáo JSON/Markdown. |
-| 5. Hiệu năng/vận hành | **Đã triển khai** | 9 profile giới hạn tải, session qua nhiều iteration, arrival-rate, thresholds, thống kê theo API, dashboard k6 và báo cáo. Đã chạy tải nhỏ; các mốc 100–2.000 cần benchmark riêng. |
+| 5. Hiệu năng/vận hành | **Đã triển khai** | 10 profile và 10 preset quy mô 5–2.000 user, session qua nhiều iteration, arrival-rate, thresholds, thống kê theo API, dashboard k6 và báo cáo. Đã chạy tải nhỏ; sức chịu tải tại các mốc lớn cần benchmark riêng. |
 
 Backend giai đoạn 3 bổ sung `linkedParking` vào chi tiết sạc và lọc theo loại xe nếu đổi sang chỗ sạc khác. Khởi động lại backend nếu tiến trình không có chế độ watch. Xem [kế hoạch 5 giai đoạn](IMPLEMENTATION_PLAN.md) và [ghi chú API](API_NOTES.md).

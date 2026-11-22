@@ -1,5 +1,7 @@
 # Hiệu năng và mô phỏng sinh viên
 
+Đã bổ sung [preset 5–2.000 user và bài tăng tải theo từng mốc](SCALING.md). Dùng `students:scale` để quan sát và tăng thủ công, hoặc `students:ladder` cho lịch k6 liên tục có dừng theo ngưỡng. Các profile cũ dưới đây vẫn giữ nguyên để tương thích.
+
 Chuẩn bị backend, database, manifest và `STUDENT_SIMULATOR_PASSWORD` theo [README](README.md). Chạy lệnh dưới đây từ root. Cấu hình tải nằm trong `config/load-*.json`; chọn **cả profile lẫn JSON** khi đổi workload.
 
 ```bash

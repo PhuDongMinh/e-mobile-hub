@@ -1,7 +1,7 @@
 import http from 'k6/http';
 import exec from 'k6/execution';
 import { sleep } from 'k6';
-import { Counter, Trend } from 'k6/metrics';
+import { Counter, Rate, Trend } from 'k6/metrics';
 import { durationMs, isRecord, type SimulatorConfig } from '../config.ts';
 import { failureClass, failureClasses, metricSuffix, operations } from '../performance.ts';
 import {ladderPlan, ladderTags} from '../load.ts';
@@ -27,6 +27,7 @@ export function ambiguous(error: unknown): boolean {
 }
 
 const failures = new Counter('api_failures');
+const technicalFailures = new Rate('api_technical_failed');
 const classified = Object.fromEntries(failureClasses.map((name) => [name, new Counter('api_failure_' + name)]));
 const operationMetrics = Object.fromEntries(operations.map((operation) => [operation, {
   count: new Counter('api_requests_' + metricSuffix(operation)),
@@ -43,6 +44,7 @@ export class ApiClient {
   request<T>(method: 'GET' | 'POST' | 'PATCH', path: string, operation: string,
     decode: (data: unknown) => T, token?: string, body?: unknown): T {
     let status: number | null = null;
+    const loadTags = this.ladder.length ? ladderTags(this.ladder, Date.now() - exec.scenario.startTime) : {};
     try {
       const response = http.request(method, this.config.baseUrl + path,
         body === undefined ? null : JSON.stringify(body), {
@@ -55,7 +57,7 @@ export class ApiClient {
           redirects: 0,
           responseType: 'text',
           tags: { name: operation, operation,
-            ...(this.ladder.length ? ladderTags(this.ladder, Date.now() - exec.scenario.startTime) : {}) },
+            ...loadTags },
         });
       status = response.status;
       operationMetrics[operation]?.count.add(1);
@@ -70,13 +72,18 @@ export class ApiClient {
           ? value.code : null;
         throw new ApiError(status >= 200 && status < 300 ? 'contract' : 'http', status, code);
       }
-      return decode(value.data);
+      const result = decode(value.data);
+      technicalFailures.add(false, loadTags);
+      return result;
     } catch (error) {
       const safe = error instanceof ApiError
         ? new ApiError(error.kind, error.status ?? status, error.code, operation)
         : new ApiError('contract', status, null, operation);
       failures.add(1, { operation, kind: safe.kind });
       classified[failureClass(safe.kind, safe.status)]!.add(1);
+      // Known business rejections are classified by journeys. Unknown ones still fail students_failed.
+      technicalFailures.add(safe.kind !== 'http' || safe.status === 401 || safe.status === 403 ||
+        safe.status === 429 || (safe.status !== null && safe.status >= 500), loadTags);
       throw safe;
     }
   }

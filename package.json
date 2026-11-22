@@ -21,6 +21,8 @@
     "students:simulate": "npm run start --workspace @e-mobile-hub/student-simulator --",
     "students:mixed": "npm run mixed --workspace @e-mobile-hub/student-simulator --",
     "students:load": "npm run load --workspace @e-mobile-hub/student-simulator --",
+    "students:scale": "npm run scale --workspace @e-mobile-hub/student-simulator --",
+    "students:ladder": "npm run ladder --workspace @e-mobile-hub/student-simulator --",
     "students:report": "npm run report --workspace @e-mobile-hub/student-simulator --",
     "students:smoke": "npm run smoke --workspace @e-mobile-hub/student-simulator --",
     "students:prepare": "npm run prepare:accounts --workspace @e-mobile-hub/student-simulator --",

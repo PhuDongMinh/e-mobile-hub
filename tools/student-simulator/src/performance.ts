@@ -38,5 +38,6 @@ export function performanceSummary(metrics: Record<string, Metric>) {
     apiFailureClasses: Object.fromEntries(failureClasses.map((name) => [name, metrics['api_failure_' + name]?.values.count ?? 0])),
     observedVUs: metrics.vus?.values ?? null,
     allocatedVUs: metrics.vus_max?.values ?? null,
+    technicalFailureRate: metrics.api_technical_failed?.values.rate ?? null,
   };
 }

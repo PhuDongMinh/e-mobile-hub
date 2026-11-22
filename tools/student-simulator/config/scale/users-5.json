@@ -1,0 +1,63 @@
+{
+  "baseUrl": "http://localhost:4000/api/v1",
+  "students": 5,
+  "accountOffset": 0,
+  "accountsFile": "../../.local/accounts.json",
+  "maxDuration": "5m30s",
+  "gracefulStop": "2m",
+  "requestTimeout": "5s",
+  "readRetries": 1,
+  "maxPages": 100,
+  "mixed": {
+    "journeysPerStudent": 1,
+    "startJitterSeconds": 2,
+    "thinkSeconds": 2,
+    "bookingLeadSeconds": 15,
+    "bookingMinutes": 35,
+    "dwellSeconds": 30,
+    "rescheduleSeconds": 20,
+    "lateSeconds": 90,
+    "noShowPollSeconds": 10,
+    "noShowWaitSeconds": 120,
+    "issueProbability": 0,
+    "hubIds": [],
+    "actionWeights": {
+      "ride": 4,
+      "parking": 3,
+      "charging": 3
+    },
+    "variantWeights": {
+      "normal": 80,
+      "cancel": 8,
+      "reschedule": 6,
+      "extend": 3,
+      "late": 2,
+      "no_show": 0
+    },
+    "vehicleCategoryWeights": {
+      "E_BIKE": 30,
+      "E_MOPED": 30,
+      "E_MOTORCYCLE": 40
+    }
+  },
+  "load": {
+    "rate": 1,
+    "preAllocatedVUs": 5,
+    "p95Ms": 2000,
+    "maxFailureRate": 0.05,
+    "levels": [
+      5
+    ],
+    "rampDuration": "30s",
+    "holdDuration": "5m",
+    "stopOnThreshold": true,
+    "abortAfter": "30s"
+  },
+  "ride": {
+    "vehicleCategoryWeights": {
+      "E_BIKE": 30,
+      "E_MOPED": 30,
+      "E_MOTORCYCLE": 40
+    }
+  }
+}

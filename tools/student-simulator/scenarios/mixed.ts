@@ -9,11 +9,12 @@ import { StudentSession, type ActiveState } from '../src/api/session.ts';
 import { durationMs } from '../src/config.ts';
 import { actions, parseMixedConfig, variants, weighted } from '../src/journeys/mixed-config.ts';
 import { PrivateEvJourney } from '../src/journeys/private-ev.ts';
-import { parseRideConfig } from '../src/journeys/ride-config.ts';
+import { categories, chooseCategory, parseRideConfig, type Category } from '../src/journeys/ride-config.ts';
 import { RideJourney } from '../src/journeys/ride.ts';
 import { assertWorkload, loadRuntime, workload } from '../src/runtime.ts';
 import { auditMetadata, snapshotEvidence } from '../src/audit/evidence.ts';
 import { journeySummary, performanceSummary } from '../src/performance.ts';
+import {ladderSummary} from '../src/load.ts';
 
 const { config, accounts } = loadRuntime(import.meta.resolve('./mixed.ts'), '../config/mixed.json');
 const profile = __ENV.SIM_PROFILE;
@@ -34,6 +35,9 @@ const flags = [...actions, 'issue', 'state'];
 const breakdown = flags.flatMap((action) => outcomeNames.map((outcome) => ({
   action, outcome, metric: 'journey_outcomes{action:' + action + ',outcome:' + outcome + '}',
 })));
+const categoryBreakdown = categories.flatMap((category) => actions.flatMap((action) => outcomeNames.map((outcome) => ({
+  category, action, outcome, metric: 'journey_outcomes{action:' + action + ',outcome:' + outcome + ',vehicle_category:' + category + '}',
+}))));
 
 export const options: Options = {
   ...workload(config),
@@ -42,6 +46,7 @@ export const options: Options = {
     students_failed: ['count==0'],
     checks: ['rate==1'],
     ...Object.fromEntries(breakdown.map(({ metric }) => [metric, ['count>=0']])),
+    ...Object.fromEntries(categoryBreakdown.map(({ metric }) => [metric, ['count>=0']])),
     ...(profile ? workload(config).thresholds : {}),
   },
 };
@@ -62,10 +67,13 @@ function activeIds(state: ActiveState): string[] {
 let persistentSession: StudentSession | undefined;
 let nextStep = 0;
 let stopped = false;
+let privateCategory: Category | undefined;
 export default function ({ runId }: { runId: string }): void {
   const account = accounts[config.accountOffset + exec.vu.idInTest - 1];
   if (!account) { exec.test.abort('No exclusive student account for VU.'); return; }
   if (!persistentSession) randomSeed(ride.randomSeed + config.accountOffset + exec.vu.idInTest);
+  privateCategory ??= chooseCategory(behavior.vehicleCategoryWeights);
+  const privateBehavior = {...behavior, vehicleCategory: privateCategory};
   const deadline = exec.scenario.startTime + durationMs(config.maxDuration, 'maxDuration', 86_400_000) +
     durationMs(config.gracefulStop, 'gracefulStop', 120_000, true);
   let studentFailed = false;
@@ -78,13 +86,14 @@ export default function ({ runId }: { runId: string }): void {
   const session = persistentSession ?? new StudentSession(account, __ENV.STUDENT_SIMULATOR_PASSWORD!, new ApiClient(config), config.maxPages,
     audit.id ? (operation) => log('audit.operation', { ...operation, step: nextStep }) : undefined);
   const rideApi = new RideApi(session);
-  const record = (action: string, result: { outcome: string; reason: string }, began: number, details: object): void => {
-    outcomes.add(1, { action, outcome: result.outcome });
-    duration.add(Date.now() - began, { action, outcome: result.outcome });
+  const record = (action: string, result: { outcome: string; reason: string }, began: number, details: object, category?: Category): void => {
+    const tags = {action, outcome: result.outcome, ...(category ? {vehicle_category: category} : {})};
+    outcomes.add(1, tags);
+    duration.add(Date.now() - began, tags);
     const passed = !causesFailure.has(result.outcome);
     studentFailed ||= !passed;
     check(passed, { 'journey resolved': (value) => value }, { action });
-    log('journey.finished', { action, ...result, ...details });
+    log('journey.finished', { action, vehicleCategory: category, ...result, ...details });
   };
 
   try {
@@ -103,7 +112,7 @@ export default function ({ runId }: { runId: string }): void {
     if (audit.id && isFirst) log('audit.snapshot', { side: 'before', active: snapshotEvidence(state) });
     if (isFirst) ready.add(1);
     check(true, { 'student synchronized': (value) => value });
-    log('student.ready', { activeIds: activeIds(state) });
+    log('student.ready', { activeIds: activeIds(state), privateVehicleCategory: privateCategory });
     for (let localStep = 1; localStep <= (profile ? 1 : behavior.journeysPerStudent); localStep += 1) {
       step = ++nextStep;
       const began = Date.now();
@@ -126,7 +135,7 @@ export default function ({ runId }: { runId: string }): void {
         if (audit.id) log('journey.started', { action });
         const result = new RideJourney(rideApi, ride, () => deadline - Date.now(), runId, step).run();
         outcome = result.outcome;
-        record(action, result, began, {});
+        record(action, result, began, {}, result.vehicleCategory);
         if (outcome === 'completed' && result.vehicleId && behavior.issueProbability > 0) {
           target = { targetType: 'VEHICLE', targetId: result.vehicleId };
           targetHub = result.destinationHubId ?? undefined;
@@ -134,11 +143,11 @@ export default function ({ runId }: { runId: string }): void {
       } else {
         const choices = action === 'charging' ? variants.filter((value) => value !== 'extend') : variants;
         const variant = weighted(behavior.variantWeights, choices);
-        log('journey.started', { action, variant });
-        const result = new PrivateEvJourney(new PrivateEvApi(session, action), behavior, deadline,
+        log('journey.started', { action, variant, vehicleCategory: privateCategory });
+        const result = new PrivateEvJourney(new PrivateEvApi(session, action), privateBehavior, deadline,
           (stage, details = {}) => log('journey.progress', { action, variant, stage, ...details })).run(variant);
         outcome = result.outcome;
-        record(action, { outcome, reason: result.reason }, began, { variant, booking: result.booking });
+        record(action, { outcome, reason: result.reason }, began, { variant, booking: result.booking }, privateCategory);
         target = result.target;
         targetHub = result.booking?.hubId;
       }
@@ -216,11 +225,16 @@ export function handleSummary(data: Summary): Record<string, string> {
     planned: config.students, ready: count('students_ready'), finished: count('students_finished'),
     failed: studentFailures, incomplete, results, httpRequests: count('http_reqs'),
     journeys: journeySummary(results),
+    byVehicleCategory: Object.fromEntries(categories.map((category) => [category,
+      Object.fromEntries(actions.map((action) => [action, Object.fromEntries(categoryBreakdown
+        .filter((row) => row.category === category && row.action === action && count(row.metric))
+        .map((row) => [row.outcome, count(row.metric)]))]))])),
     iterationStarts: count('student_iterations_started'), iterationFinishes: count('student_iterations_finished'),
     nativeIterations: count('iterations'),
     interruptedIterations: Math.max(0, count('student_iterations_started') - count('iterations')),
     uniqueStudentsReady: count('students_ready'),
     ...performanceSummary(data.metrics),
+    ...(profile === 'ladder' ? {scale: ladderSummary(config, data.metrics, data.state?.testRunDurationMs ?? 0)} : {}),
     workload: workload(config).scenarios,
     droppedIterations: count('dropped_iterations'), httpRps: data.metrics.http_reqs?.values.rate ?? 0,
     thresholdsPassed: Object.values(data.metrics).every((metric) =>

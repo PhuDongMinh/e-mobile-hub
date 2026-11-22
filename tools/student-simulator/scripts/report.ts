@@ -41,6 +41,7 @@ async function main(): Promise<void> {
   const report = buildReport(runId, { events, malformedLines, metrics: record(json(metrics ?? '')),
     beforeDb: json(beforeDb ?? ''), afterDb: json(afterDb ?? '') });
   const notes = report.gaps.map((gap) => '- ' + cell(gap));
+  const scale = record(report.metrics.scale).levels;
   const linesOut = [
     '# Student simulator audit for ' + runId,
     '',
@@ -63,14 +64,29 @@ async function main(): Promise<void> {
     '| HTTP p95 (ms) | ' + cell(record(report.metrics.httpLatencyMs)['p(95)']) + ' |',
     '| HTTP p50 / p99 (ms) | ' + [record(report.metrics.httpLatencyMs).med, record(report.metrics.httpLatencyMs)['p(99)']].map(cell).join(' / ') + ' |',
     '| Commit / môi trường | ' + cell(report.run.gitCommit) + ' / ' + cell(report.run.environment) + ' |',
+    '| Mốc tải đạt cuối / vượt ngưỡng đầu tiên | ' +
+      [record(report.metrics.scale).lastPassedLevel, record(report.metrics.scale).firstFailedLevel].map(cell).join(' / ') + ' |',
     '| Lượt bị ngắt / thao tác chưa rõ / phiên cần đối chiếu | ' +
       [report.interruptedJourneys.length, report.unresolved.length, report.pending.length].join(' / ') + ' |',
     '| Bản ghi hoạt động mới ở cuối lượt chạy | ' + report.newActive.length + ' |',
+    ...(Array.isArray(scale) ? [
+      '', '| Mốc VU mục tiêu | HTTP khi giữ tải | p95 ms | HTTP / technical failure rate | Trạng thái HTTP/API |',
+      '| --- | --- | --- | --- | --- |',
+      ...scale.map((value) => {
+        const step = record(value);
+        return '| ' + [step.targetVUs, step.httpRequests, record(step.httpLatencyMs)['p(95)'],
+          cell(step.httpFailureRate) + ' / ' + cell(step.technicalFailureRate), step.status].map(cell).join(' | ') + ' |';
+      }),
+    ] : []),
     '',
     '| Hành vi | Kết quả từ API | Đã xác minh / Kết thúc / Gián đoạn |',
     '| --- | --- | --- |',
     ...report.workflows.map((row) => '| ' + row.action + ' | ' + row.status + ' | ' +
       [row.verified, row.finished, row.interrupted].join(' / ') + ' |'),
+    '', '| Loại xe | Hành vi | Kết quả |', '| --- | --- | --- |',
+    ...Object.entries(record(report.metrics.byVehicleCategory)).flatMap(([category, actions]) =>
+      Object.entries(record(actions)).map(([action, results]) => '| ' + [category, action,
+        JSON.stringify(results)].map(cell).join(' | ') + ' |')),
     '',
     '| API operation | Requests | p50 / p95 / p99 (ms) |',
     '| --- | --- | --- |',

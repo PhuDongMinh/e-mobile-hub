@@ -3,6 +3,7 @@ import { ambiguous, ApiError } from '../api/client.ts';
 import { PrivateEvApi, type Booking, type IncidentTarget, type Window } from '../api/private-ev.ts';
 import { RideApi } from '../api/ride.ts';
 import type { MixedConfig, Variant } from './mixed-config.ts';
+import type {Category} from './ride-config.ts';
 
 export type PrivateOutcome = 'completed' | 'cancelled' | 'no_show' | 'unavailable' | 'rejected' |
   'insufficient_time' | 'unfinished' | 'uncertain' | 'failed';
@@ -27,7 +28,7 @@ function capacityRejection(error: unknown): error is ApiError {
 
 export class PrivateEvJourney {
   private booking: Booking | null = null;
-  constructor(private readonly api: PrivateEvApi, private readonly config: MixedConfig,
+  constructor(private readonly api: PrivateEvApi, private readonly config: MixedConfig & {vehicleCategory: Category},
     private readonly deadline: number, private readonly progress: (stage: string, details?: object) => void) {}
 
   private waitUntil(when: number): void {

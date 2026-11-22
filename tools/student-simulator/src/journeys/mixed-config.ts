@@ -1,5 +1,5 @@
 import { isRecord } from '../config.ts';
-import { categories, type Category } from './ride-config.ts';
+import { categories, categoryWeights, type Category } from './ride-config.ts';
 
 export const actions = ['ride', 'parking', 'charging'] as const;
 export const variants = ['normal', 'cancel', 'reschedule', 'extend', 'late', 'no_show'] as const;
@@ -18,7 +18,8 @@ export interface MixedConfig {
   noShowPollSeconds: number;
   noShowWaitSeconds: number;
   issueProbability: number;
-  vehicleCategory: Category;
+  vehicleCategory: Category | undefined;
+  vehicleCategoryWeights: Record<Category, number>;
   hubIds: string[];
   actionWeights: Record<Action, number>;
   variantWeights: Record<Variant, number>;
@@ -40,7 +41,8 @@ export function parseMixedConfig(raw: unknown): MixedConfig {
     journeysPerStudent: 1, startJitterSeconds: 5, thinkSeconds: 2,
     bookingLeadSeconds: 15, bookingMinutes: 35, dwellSeconds: 30,
     rescheduleSeconds: 20, lateSeconds: 90, noShowPollSeconds: 10, noShowWaitSeconds: 120,
-    issueProbability: 0, vehicleCategory: 'E_MOTORCYCLE', hubIds: [],
+    issueProbability: 0, vehicleCategory: undefined, hubIds: [],
+    vehicleCategoryWeights: {E_BIKE: 30, E_MOPED: 30, E_MOTORCYCLE: 40},
     actionWeights: { ride: 4, parking: 3, charging: 3 },
     variantWeights: { normal: 80, cancel: 8, reschedule: 6, extend: 3, late: 2, no_show: 1 },
   };
@@ -62,7 +64,12 @@ export function parseMixedConfig(raw: unknown): MixedConfig {
       (name !== 'issueProbability' && !Number.isInteger(value))) throw new Error('Invalid mixed.' + name);
   }
   if (config.dwellSeconds >= config.bookingMinutes * 60) throw new Error('Dwell time must fit inside the booking.');
-  if (!categories.includes(config.vehicleCategory)) throw new Error('Invalid mixed.vehicleCategory.');
+  if (config.vehicleCategory !== undefined && !categories.includes(config.vehicleCategory)) throw new Error('Invalid mixed.vehicleCategory.');
+  if (isRecord(raw) && raw.vehicleCategory !== undefined && raw.vehicleCategoryWeights !== undefined) {
+    throw new Error('Use mixed.vehicleCategory or vehicleCategoryWeights, not both.');
+  }
+  config.vehicleCategoryWeights = categoryWeights(config.vehicleCategory === undefined ? config.vehicleCategoryWeights :
+    Object.fromEntries(categories.map((key) => [key, Number(key === config.vehicleCategory)])), 'mixed.vehicleCategoryWeights');
   if (!Array.isArray(config.hubIds) || config.hubIds.some((id) => typeof id !== 'string' || !id.trim()) ||
     new Set(config.hubIds).size !== config.hubIds.length) throw new Error('Invalid mixed.hubIds.');
   const validate = (name: string, value: unknown, keys: readonly string[]): void => {

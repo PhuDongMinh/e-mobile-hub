@@ -20,9 +20,31 @@
     "noShowPollSeconds": 10,
     "noShowWaitSeconds": 120,
     "issueProbability": 0,
-    "vehicleCategory": "E_MOTORCYCLE",
     "hubIds": [],
-    "actionWeights": { "ride": 4, "parking": 3, "charging": 3 },
-    "variantWeights": { "normal": 80, "cancel": 8, "reschedule": 6, "extend": 3, "late": 2, "no_show": 1 }
+    "actionWeights": {
+      "ride": 4,
+      "parking": 3,
+      "charging": 3
+    },
+    "variantWeights": {
+      "normal": 80,
+      "cancel": 8,
+      "reschedule": 6,
+      "extend": 3,
+      "late": 2,
+      "no_show": 1
+    },
+    "vehicleCategoryWeights": {
+      "E_BIKE": 30,
+      "E_MOPED": 30,
+      "E_MOTORCYCLE": 40
+    }
+  },
+  "ride": {
+    "vehicleCategoryWeights": {
+      "E_BIKE": 30,
+      "E_MOPED": 30,
+      "E_MOTORCYCLE": 40
+    }
   }
 }

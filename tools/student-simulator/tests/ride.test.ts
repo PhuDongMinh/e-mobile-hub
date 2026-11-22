@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { parseRideConfig } from '../src/journeys/ride-config.ts';
+import { categories, parseRideConfig, type Category } from '../src/journeys/ride-config.ts';
 
 const workspace = fileURLToPath(new URL('../', import.meta.url));
 const base = JSON.parse(await readFile(new URL('../config/ride.json', import.meta.url), 'utf8'));
@@ -20,7 +20,7 @@ test('ride config rejects unsafe speeds, probabilities, weights and unknown fiel
   assert.equal(parseRideConfig(undefined).speedKmh.E_BIKE, 15);
 });
 
-async function run(mode: string, ride: Record<string, unknown> = {}) {
+async function run(mode: string, ride: Record<string, unknown> = {}, category: Category = 'E_BIKE') {
   const dir = await mkdtemp(join(tmpdir(), 'emh ride-'));
   const histories: Record<string, any> = {};
   const trips: Record<string, any> = {};
@@ -40,7 +40,7 @@ async function run(mode: string, ride: Record<string, unknown> = {}) {
       res.end(JSON.stringify({ success: status < 300, data, code, message: secret }));
     };
     const page = (items: unknown[]) => ({ items, pagination: { page: Number(url.searchParams.get('page')), hasNextPage: false } });
-    const vehicle = () => ({ id: 'v', code: 'EV-1', category: 'E_BIKE', status: state,
+    const vehicle = () => ({ id: 'v', code: 'EV-1', category, status: state,
       currentHubId: vehicleHub, currentParkingSpaceId: vehicleSpace,
       tripEstimate: { destinationHubId: 'b', estimatedDistanceKm: mode === 'budget' ? 1 : 0.00001, isBatterySufficient: true } });
     const hold = histories[user];
@@ -104,7 +104,13 @@ async function run(mode: string, ride: Record<string, unknown> = {}) {
       respond([{ id: 'a', name: 'Origin', status: 'ACTIVE' }, { id: 'b', name: 'Destination', status: 'ACTIVE' }]); return;
     }
     if (/\/hubs\/[^/]+\/vehicles$/.test(url.pathname)) {
-      respond({ hub: { id: 'a' }, vehicles: mode === 'empty' ? [] : [vehicle()] }); return;
+      assert.equal(url.searchParams.has('category'), false);
+      assert.equal(url.searchParams.has('limit'), false);
+      const otherCategory = category === 'E_MOTORCYCLE' ? 'E_BIKE' : 'E_MOTORCYCLE';
+      const others = Array.from({length: 35}, (_, index) => ({...vehicle(), id: 'other-' + index,
+        code: 'OTHER-' + index, category: otherCategory}));
+      respond({hub: {id: 'a'}, vehicles: mode === 'empty' ? [] : mode === 'other-categories-only' ? others :
+        mode === 'mixed-categories' ? [...others, vehicle()] : [vehicle()]}); return;
     }
     if (url.pathname.endsWith('/vehicles/v')) { respond(vehicle()); return; }
     if (url.pathname.endsWith('/vehicles/reservations')) {
@@ -124,7 +130,7 @@ async function run(mode: string, ride: Record<string, unknown> = {}) {
     }
     if (/\/trips\/[^/]+$/.test(url.pathname)) { respond(summary()); return; }
     if (url.pathname.endsWith('/parking/slots')) {
-      respond([{ id: 'dest-slot', hubId: 'b', allowedVehicleType: mode === 'wrong-slot' ? 'E_MOPED' : 'E_BIKE',
+      respond([{ id: 'dest-slot', hubId: 'b', allowedVehicleType: mode === 'wrong-slot' ? 'E_MOPED' : category,
         allocationType: 'SHARED_ONLY', status: vehicleSpace === 'dest-slot' ? 'OCCUPIED' : 'AVAILABLE' }]); return;
     }
     if (url.pathname.endsWith('/parking/reservations') || url.pathname.endsWith('/charging/reservations')) {
@@ -143,6 +149,7 @@ async function run(mode: string, ride: Record<string, unknown> = {}) {
       thinkTimeSeconds: [0, 0], cancelProbability: 0, selectionAttempts: 1,
       returnAttempts: 2, reconcileAttempts: 2, reconcileDelaySeconds: 0.01,
       pickupHubWeights: { a: 1 }, destinationHubWeights: { b: 1 }, ...ride,
+      vehicleCategoryWeights: Object.fromEntries(categories.map((key) => [key, Number(key === category)])),
     } }));
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith('SIM_') || key.startsWith('K6_')) delete env[key];
@@ -177,6 +184,32 @@ test('ride: complete journey verifies persisted trip, hold and compatible parkin
   assert.equal(result.vehicleSpace, 'dest-slot');
   assert.equal(Object.values(result.trips)[0].status, 'COMPLETED');
   assert.ok(result.writes.every((row) => !('endBatterySoc' in row.body) && !('latitude' in row.body)));
+});
+
+test('ride: all three categories can reserve, pick up and return to a matching bay', async () => {
+  for (const category of categories) {
+    const result = await run('complete', {}, category);
+    assert.equal(result.code, 0, result.output);
+    assert.deepEqual(result.writes.map((row) => row.operation), ['reserve', 'pickup', 'return']);
+    assert.equal(result.count('ride_outcomes{outcome:completed,vehicle_category:' + category + '}'), 1);
+    assert.match(result.output, new RegExp('"vehicleCategory":"' + category + '"'));
+  }
+});
+
+test('ride: filters a mixed backend list before the local candidate limit for every category', async () => {
+  for (const category of categories) {
+    const result = await run('mixed-categories', {vehicleLimit: 1}, category);
+    assert.equal(result.code, 0, result.output);
+    assert.deepEqual(result.writes.map((row) => row.operation), ['reserve', 'pickup', 'return']);
+    assert.equal(result.count('ride_outcomes{outcome:completed,vehicle_category:' + category + '}'), 1);
+  }
+});
+
+test('ride: other categories in the backend list are valid but do not satisfy the requested category', async () => {
+  const result = await run('other-categories-only');
+  assert.equal(result.code, 0, result.output);
+  assert.deepEqual(result.writes, []);
+  assert.equal(result.count('ride_outcomes{outcome:no_vehicle}'), 1);
 });
 test('ride: cancellation verifies hold released without pickup/trip', async () => {
   const result = await run('complete', { cancelProbability: 1 });

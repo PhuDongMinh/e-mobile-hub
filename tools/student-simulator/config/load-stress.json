@@ -20,7 +20,6 @@
     "noShowPollSeconds": 10,
     "noShowWaitSeconds": 120,
     "issueProbability": 0,
-    "vehicleCategory": "E_MOTORCYCLE",
     "hubIds": [],
     "actionWeights": {
       "ride": 4,
@@ -34,6 +33,11 @@
       "extend": 3,
       "late": 2,
       "no_show": 1
+    },
+    "vehicleCategoryWeights": {
+      "E_BIKE": 30,
+      "E_MOPED": 30,
+      "E_MOTORCYCLE": 40
     }
   },
   "load": {
@@ -41,5 +45,12 @@
     "preAllocatedVUs": 5,
     "p95Ms": 2000,
     "maxFailureRate": 0.05
+  },
+  "ride": {
+    "vehicleCategoryWeights": {
+      "E_BIKE": 30,
+      "E_MOPED": 30,
+      "E_MOTORCYCLE": 40
+    }
   }
 }

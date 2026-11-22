@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { buildReport } from '../src/audit/report.ts';
 import { record } from '../src/audit/invariants.ts';
 import { parseMixedConfig, variants, type PrivateAction, type Variant } from '../src/journeys/mixed-config.ts';
+import {categories, type Category} from '../src/journeys/ride-config.ts';
 
 const runBinary = promisify(execFile);
 const account = { id: 'user-sim-student-0001', email: 'sim.student0001@hcmut.edu.vn', role: 'STUDENT' };
@@ -26,6 +27,28 @@ test('mixed config rejects a charging-only workload with no eligible branch', ()
   }), /Charging needs a variant/);
 });
 
+test('mixed: parking and bundled charging complete for every configured vehicle category', async () => {
+  const results = await Promise.all(categories.flatMap((category) => (['parking', 'charging'] as const).map(async (action) => {
+    const result = await run({action, category, useCategoryWeights: true, variant: 'normal'});
+    assert.equal(result.exit, 0, result.output);
+    assert.match(result.output, new RegExp('"vehicleCategory":"' + category + '"'));
+    assert.ok(result.writes.includes(action === 'parking' ? 'end' : 'stop'));
+    assert.match(result.output, /"byVehicleCategory"/);
+    return result;
+  })));
+  assert.equal(results.length, 6);
+});
+
+test('mixed: a private vehicle category remains stable across repeated load iterations', async () => {
+  const result = await run({action: 'parking', category: 'E_BIKE', useCategoryWeights: true,
+    allCategoryWeights: true, variant: 'cancel', profile: 'baseline', maxDuration: '8s'});
+  assert.equal(result.exit, 0, result.output);
+  const assigned = [...result.output.matchAll(/"privateVehicleCategory":"([A-Z_]+)"/g)].map((match) => match[1]);
+  assert.ok(assigned.length > 1);
+  assert.equal(new Set(assigned).size, 1);
+  assert.ok(categories.includes(assigned[0] as Category));
+});
+
 interface Fixture {
   action: PrivateAction;
   variant: Variant;
@@ -38,8 +61,14 @@ interface Fixture {
   interrupt?: boolean;
   profile?: string;
   nativeArgs?: string[];
+  slowReads?: boolean;
+  capacityConflict?: boolean;
+  category?: Category;
+  useCategoryWeights?: boolean;
+  allCategoryWeights?: boolean;
 }
 async function run(fixture: Fixture) {
+  const category = fixture.category ?? 'E_MOTORCYCLE';
   const dir = await mkdtemp(join(tmpdir(), 'emh mixed-'));
   const booking = { id: 'booking-fixture', code: 'CODE-fixture', start: '', end: '',
     status: '', checkInAt: null as string | null, checkOutAt: null as string | null };
@@ -60,7 +89,14 @@ async function run(fixture: Fixture) {
     };
     const page = (items: unknown[]) => ({ items, pagination: { page: 1, hasNextPage: false } });
     const body: Buffer[] = [];
-    for await (const chunk of req) body.push(chunk as Buffer);
+    try {
+      for await (const chunk of req) body.push(chunk as Buffer);
+    } catch (error) {
+      if (req.aborted) return;
+      throw error;
+    }
+    if (fixture.slowReads && req.method === 'GET') await new Promise((resolve) => setTimeout(resolve, 25));
+    if (res.destroyed) return;
     const input = body.length ? JSON.parse(Buffer.concat(body).toString()) : {};
     if (path === '/auth/login') {
       loginCount += 1;
@@ -77,7 +113,7 @@ async function run(fixture: Fixture) {
     }
     if (path === '/vehicles/reservations') { reply(page([])); return; }
     if (path === '/parking/slots') {
-      reply([{ id: slotId, hubId, allowedVehicleType: 'E_MOTORCYCLE', allocationType: 'PRIVATE_ONLY',
+      reply([{ id: slotId, hubId, allowedVehicleType: category, allocationType: 'PRIVATE_ONLY',
         status: fixture.staleResource && booking.status === 'COMPLETED' ? 'OCCUPIED' : 'AVAILABLE' }]);
       return;
     }
@@ -101,16 +137,17 @@ async function run(fixture: Fixture) {
     const parked = booking.status === 'CHARGING' ? 'CHECKED_IN' : booking.status;
     const row = { hubId, slotId, status: booking.status, startTime: booking.start, endTime: booking.end };
     const parkingRow = { ...row, id: parkId, bookingCode: parkCode, origin: 'DIRECT_PARKING',
-      vehicleCategory: 'E_MOTORCYCLE', arriveBy: booking.start ? expiry() : '', checkInAt: booking.checkInAt,
+      vehicleCategory: category, arriveBy: booking.start ? expiry() : '', checkInAt: booking.checkInAt,
       checkOutAt: booking.checkOutAt };
     const chargingRow = { ...row, id: booking.code, reservationId: booking.id, parkingReservationId: parkId,
       parkingBookingCode: parkCode, chargerId, userId: account.id, source: 'MY_EV', origin: 'CHARGING_BUNDLE',
       chargingSessionId: checked ? 'charging-session-fixture' : null };
     if (path === acts && req.method === 'POST') {
+      if (fixture.capacityConflict) { reply(null, 409, 'PARKING_SLOT_UNAVAILABLE'); return; }
       writes.push('create');
       assert.equal(input.hubId, hubId);
       assert.equal(input.slotId, slotId);
-      assert.equal(input.vehicleCategory, 'E_MOTORCYCLE');
+      assert.equal(input.vehicleCategory, category);
       assert.equal(Date.parse(input.endTime) - Date.parse(input.startTime), 35 * 60000);
       booking.start = input.startTime;
       booking.end = input.endTime;
@@ -135,7 +172,7 @@ async function run(fixture: Fixture) {
         expiryObservedByDetail = true;
       }
       reply(charging ? { ...chargingRow, linkedParking: { status: fixture.corruptBundle ? 'CONFIRMED' : parked,
-        vehicleCategory: 'E_MOTORCYCLE', checkedIn: checked, checkedOut: booking.checkOutAt !== null },
+        vehicleCategory: category, checkedIn: checked, checkedOut: booking.checkOutAt !== null },
         schedule: { startTime: booking.start, endTime: booking.end, holdUntil: expiry(),
           parkingStartTime: booking.start, parkingEndTime: booking.end } } : parkingRow);
       return;
@@ -175,7 +212,13 @@ async function run(fixture: Fixture) {
       maxDuration: fixture.maxDuration ?? '20m',
       accountsFile: 'accounts.json', gracefulStop: fixture.profile ? '2s' : '0s',
       requestTimeout: fixture.profile ? '100ms' : '2s', readRetries: 0, maxPages: 2,
+      ...(fixture.profile === 'ladder' ? {load: {levels: [1], rampDuration: '1s', holdDuration: '7s',
+        ...(fixture.slowReads ? {p95Ms: 1, stopOnThreshold: true, abortAfter: '1s'} : {}),
+        ...(fixture.capacityConflict ? {maxFailureRate: 0, stopOnThreshold: true, abortAfter: '1s'} : {})}} : {}),
       mixed: { startJitterSeconds: 0, thinkSeconds: 0, bookingLeadSeconds: 5, dwellSeconds: 1, noShowPollSeconds: 1,
+        ...(fixture.useCategoryWeights ? {vehicleCategoryWeights: fixture.allCategoryWeights
+          ? {E_BIKE: 30, E_MOPED: 30, E_MOTORCYCLE: 40}
+          : Object.fromEntries(categories.map((key) => [key, Number(key === category)]))} : {vehicleCategory: category}),
         actionWeights: { ride: 0, parking: Number(!charging), charging: Number(charging) },
         variantWeights: Object.fromEntries(variants.map((name) => [name, Number(name === fixture.variant)])),
         issueProbability: fixture.issue ? 1 : 0 },
@@ -295,7 +338,7 @@ test('load: repeated iterations keep one login and can create and cancel several
 });
 
 test('load: native arrival and ramping executors preserve exclusive sessions; login profile explicitly relogs', async () => {
-  const profiles = ['arrival', 'normal', 'login'];
+  const profiles = ['arrival', 'normal', 'login', 'ladder'];
   const results = await Promise.all(profiles.map((profile) =>
     run({ action: 'parking', variant: 'cancel', profile, maxDuration: '8s' })));
   for (const [index, result] of results.entries()) {
@@ -304,7 +347,24 @@ test('load: native arrival and ramping executors preserve exclusive sessions; lo
     if (profiles[index] === 'login') assert.deepEqual(result.writes, []);
     assert.match(result.output, /"droppedIterations": 0/);
     assert.match(result.output, /"thresholdsPassed": true/);
+    if (profiles[index] === 'ladder') assert.match(result.output, /"lastPassedLevel": 1/);
   }
+});
+
+test('load: ladder aborts on slow API responses and identifies the failed plateau', async () => {
+  const result = await run({action: 'parking', variant: 'cancel', profile: 'ladder', maxDuration: '8s', slowReads: true});
+  assert.notEqual(result.exit, 0, result.output);
+  assert.match(result.output, /"firstFailedLevel": 1/);
+  assert.match(result.output, /"targetVUs": 1/);
+  assert.match(result.output, /"status": "FAIL"/);
+});
+
+test('load: legitimate capacity conflicts are recorded without triggering the technical failure threshold', async () => {
+  const result = await run({action: 'parking', variant: 'cancel', profile: 'ladder', maxDuration: '8s', capacityConflict: true});
+  assert.equal(result.exit, 0, result.output);
+  assert.match(result.output, /"technicalFailureRate": 0/);
+  assert.match(result.output, /"unavailable"/);
+  assert.match(result.output, /"lastPassedLevel": 1/);
 });
 
 test('load: overriding native VU allocation is rejected before login', async () => {

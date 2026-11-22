@@ -1,11 +1,21 @@
 import { isRecord } from '../config.ts';
 export const categories = ['E_BIKE', 'E_MOPED', 'E_MOTORCYCLE'] as const;
 export type Category = typeof categories[number];
+export function categoryWeights(raw: unknown, field: string): Record<Category, number> {
+  if (!isRecord(raw) || Object.keys(raw).length !== categories.length || categories.some((key) =>
+    typeof raw[key] !== 'number' || !Number.isFinite(raw[key]) || raw[key] < 0 || raw[key] > 10000) ||
+    !categories.some((key) => Number(raw[key]) > 0)) throw new Error('Invalid ' + field);
+  return {...raw} as Record<Category, number>;
+}
+export function chooseCategory(weights: Record<Category, number>): Category {
+  return choose(categories.map((id) => ({id})), weights)!.id;
+}
 export interface RideConfig {
   randomSeed: number; thinkTimeSeconds: [number, number]; cancelProbability: number;
   speedKmh: Record<Category, number>; vehicleLimit: number; selectionAttempts: number;
   returnAttempts: number; reconcileAttempts: number; reconcileDelaySeconds: number;
   pickupHubWeights: Record<string, number>; destinationHubWeights: Record<string, number>;
+  vehicleCategoryWeights: Record<Category, number>;
 }
 export function parseRideConfig(raw: unknown): RideConfig {
   const defaults: RideConfig = {
@@ -13,6 +23,7 @@ export function parseRideConfig(raw: unknown): RideConfig {
     speedKmh: { E_BIKE: 15, E_MOPED: 25, E_MOTORCYCLE: 30 }, vehicleLimit: 30,
     selectionAttempts: 3, returnAttempts: 3, reconcileAttempts: 3, reconcileDelaySeconds: 1,
     pickupHubWeights: {}, destinationHubWeights: {},
+    vehicleCategoryWeights: {E_BIKE: 30, E_MOPED: 30, E_MOTORCYCLE: 40},
   };
   if (raw !== undefined && !isRecord(raw)) throw new Error('ride must be an object.');
   const value = { ...defaults, ...(raw as Record<string, unknown> | undefined) };
@@ -44,6 +55,7 @@ export function parseRideConfig(raw: unknown): RideConfig {
       throw new Error('Invalid ride.' + key);
     }
   }
+  value.vehicleCategoryWeights = categoryWeights(value.vehicleCategoryWeights, 'ride.vehicleCategoryWeights');
   return value as RideConfig;
 }
 export function choose<T extends { id: string }>(items: T[], weights: Record<string, number>): T | undefined {

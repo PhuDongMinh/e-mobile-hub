@@ -29,6 +29,28 @@ export function ladderTags(plan: LadderStep[], elapsedMs: number): {load_level: 
   return step ? {load_level: String(step.target), load_phase: elapsedMs < step.holdStartMs ? 'ramp' : 'hold'}
     : {load_level: String(plan.at(-1)?.target ?? 0), load_phase: 'grace'};
 }
+export function ladderSummary(config: SimulatorConfig, metrics: Record<string, {
+  values: Record<string, number>; thresholds?: Record<string, {ok: boolean}>;
+}>, durationMs: number) {
+  const levels = ladderPlan(config).map((step) => {
+    const tags = '{load_level:' + step.target + ',load_phase:hold}';
+    const latency = metrics['http_req_duration' + tags];
+    const failures = metrics['http_req_failed' + tags];
+    const technical = metrics['api_technical_failed' + tags];
+    const requests = metrics['http_reqs' + tags]?.values.count ?? 0;
+    const thresholdFailed = [latency, technical].some((metric) =>
+      Object.values(metric?.thresholds ?? {}).some((threshold) => !threshold.ok));
+    const completeEvidence = [latency, technical].every((metric) =>
+      metric && Object.values(metric.thresholds ?? {}).some((threshold) => typeof threshold.ok === 'boolean'));
+    const status = !requests ? 'NOT EXECUTED' : thresholdFailed ? 'FAIL' :
+      !completeEvidence ? 'INCONCLUSIVE' : durationMs < step.endMs ? 'INCOMPLETE' : 'PASS';
+    return {targetVUs: step.target, status, holdStartMs: step.holdStartMs, holdEndMs: step.endMs,
+      httpRequests: requests, httpLatencyMs: latency?.values ?? null, httpFailureRate: failures?.values.rate ?? null,
+      technicalFailureRate: technical?.values.rate ?? null};
+  });
+  return {levels, lastPassedLevel: levels.filter((step) => step.status === 'PASS').at(-1)?.targetVUs ?? null,
+    firstFailedLevel: levels.find((step) => step.status === 'FAIL')?.targetVUs ?? null};
+}
 export function loadOptions(config: SimulatorConfig, name: string): Options {
   if (!(profiles as readonly string[]).includes(name)) throw new Error('Unknown SIM_PROFILE.');
   const raw = config.load ?? {};
@@ -79,13 +101,17 @@ export function loadOptions(config: SimulatorConfig, name: string): Options {
     scenarios: { students: scenario },
     thresholds: {
       students_failed: [threshold('count==0')], checks: [threshold('rate==1')],
-      http_req_duration: [threshold('p(95)<' + p95)], http_req_failed: [threshold('rate<=' + failureRate)],
+      ...(plan.length ? {students_ready: plan.map((step) => threshold('count>=' + step.target, step.holdStartMs + abortMs))} : {}),
+      http_req_duration: [threshold('p(95)<' + p95)],
+      http_req_failed: [name === 'ladder' ? 'rate<=1' : threshold('rate<=' + failureRate)],
+      ...(name === 'ladder' ? {api_technical_failed: [threshold('rate<=' + failureRate)]} : {}),
       ...(name === 'arrival' ? { dropped_iterations: [threshold('count==0')] } : {}),
       ...Object.fromEntries(plan.flatMap((step) => {
         const tags = '{load_level:' + step.target + ',load_phase:hold}';
         const delay = step.holdStartMs + abortMs;
         return [['http_req_duration' + tags, [threshold('p(95)<' + p95, delay)]],
-          ['http_req_failed' + tags, [threshold('rate<=' + failureRate, delay)]], ['http_reqs' + tags, ['count>=1']]];
+          ['http_req_failed' + tags, ['rate<=1']],
+          ['api_technical_failed' + tags, [threshold('rate<=' + failureRate, delay)]], ['http_reqs' + tags, ['count>=1']]];
       })),
     },
   };

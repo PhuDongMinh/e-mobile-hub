@@ -1,7 +1,7 @@
 import { sleep } from 'k6';
 import { ambiguous, ApiError } from '../api/client.ts';
 import { RideApi, type Hold, type Vehicle } from '../api/ride.ts';
-import { choose, type RideConfig } from './ride-config.ts';
+import { choose, chooseCategory, type Category, type RideConfig } from './ride-config.ts';
 
 export type RideOutcome = 'completed' | 'cancelled' | 'rejected' | 'no_vehicle' |
   'skipped_busy' | 'insufficient_time' | 'blocked_return' | 'uncertain' | 'failed';
@@ -10,6 +10,7 @@ export interface RideResult {
   vehicleId: string | null; reservationId: string | null; tripId: string | null;
   pickupHubId: string | null; destinationHubId: string | null;
   startedAt?: number | null; endedAt?: number | null;
+  vehicleCategory?: Category;
 }
 class Stop extends Error {
   constructor(readonly outcome: RideOutcome, readonly reason: string) { super(reason); }
@@ -26,7 +27,8 @@ export class RideJourney {
     console.log(JSON.stringify({ event: 'ride.progress', runId: this.runId,
       accountId: this.api.session.account.id, step: this.step, at: Date.now(), stage, vehicleId: this.result.vehicleId,
       reservationId: this.result.reservationId, tripId: this.result.tripId,
-      pickupHubId: this.result.pickupHubId, destinationHubId: this.result.destinationHubId, ...extra }));
+      pickupHubId: this.result.pickupHubId, destinationHubId: this.result.destinationHubId,
+      vehicleCategory: this.result.vehicleCategory, ...extra }));
   }
   private assert(value: unknown, code: string): asserts value {
     if (!value) throw new ApiError('contract', null, code, this.result.stage);
@@ -105,6 +107,8 @@ export class RideJourney {
       this.assert(Object.keys(weights).every((id) => hubs.some((hub) => hub.id === id)), 'UNKNOWN_WEIGHTED_HUB');
     }
     const cancellation = Math.random() < this.config.cancelProbability;
+    const category = chooseCategory(this.config.vehicleCategoryWeights);
+    this.result.vehicleCategory = category;
     let selected: (Vehicle & { distanceKm: number; sufficient: boolean }) | undefined;
     for (let attempt = 0; attempt < this.config.selectionAttempts; attempt += 1) {
       this.progress('searching');
@@ -112,11 +116,14 @@ export class RideJourney {
       const destination = choose(hubs.filter((hub) => hub.id !== pickup?.id), this.config.destinationHubWeights);
       if (!pickup || !destination) throw new Stop('no_vehicle', 'NO_ELIGIBLE_ROUTE');
       this.result.pickupHubId = pickup.id; this.result.destinationHubId = destination.id;
-      const vehicles = this.api.vehicles(pickup.id, this.config.vehicleLimit).filter((row) => row.status === 'AVAILABLE');
+      const vehicles = this.api.vehicles(pickup.id)
+        .filter((row) => row.status === 'AVAILABLE' && row.category === category)
+        .slice(0, this.config.vehicleLimit);
       const candidate = vehicles[Math.floor(Math.random() * vehicles.length)];
       if (!candidate) { this.think(); continue; }
       const detail = this.api.detail(candidate.id, destination.id);
       this.assert(detail.id === candidate.id && detail.code === candidate.code, 'VEHICLE_IDENTITY_MISMATCH');
+      this.assert(detail.category === category, 'VEHICLE_CATEGORY_MISMATCH');
       if (detail.status !== 'AVAILABLE' || detail.currentHubId !== pickup.id || !detail.sufficient) continue;
       selected = detail;
       break;

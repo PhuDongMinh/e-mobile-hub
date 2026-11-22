@@ -7,7 +7,7 @@ import { assertWorkload, loadRuntime, workload } from '../src/runtime.ts';
 import { ApiClient, ApiError } from '../src/api/client.ts';
 import { StudentSession } from '../src/api/session.ts';
 import { RideApi } from '../src/api/ride.ts';
-import { parseRideConfig } from '../src/journeys/ride-config.ts';
+import { categories, parseRideConfig } from '../src/journeys/ride-config.ts';
 import { RideJourney, type RideOutcome, type RideResult } from '../src/journeys/ride.ts';
 
 const { config, accounts } = loadRuntime(import.meta.resolve('./ride.ts'), '../config/ride.json');
@@ -39,8 +39,9 @@ export function setup(): { runId: string } {
 }
 function report(result: RideResult, runId: string, accountId: string, began: number): void {
   finished.add(1);
-  outcomes.add(1, { outcome: result.outcome });
-  duration.add(Date.now() - began, { outcome: result.outcome });
+  const tags = {outcome: result.outcome, ...(result.vehicleCategory ? {vehicle_category: result.vehicleCategory} : {})};
+  outcomes.add(1, tags);
+  duration.add(Date.now() - began, tags);
   if (result.outcome === 'failed') failed.add(1);
   if (result.outcome === 'uncertain') uncertain.add(1);
   if (result.outcome === 'blocked_return') unfinished.add(1);
@@ -90,10 +91,13 @@ export function handleSummary(data: Summary): Record<string, string> {
     finished: count('rides_finished'), incomplete, failed: count('rides_failed'),
     uncertain: count('rides_uncertain'), unfinished: count('rides_unfinished'), outcomes: byOutcome,
     httpRequests: count('http_reqs'), httpLatencyMs: data.metrics.http_req_duration?.values ?? {},
+    byVehicleCategory: Object.fromEntries(categories.map((category) => [category, Object.fromEntries(outcomeNames.map((outcome) =>
+      [outcome, count('ride_outcomes{outcome:' + outcome + ',vehicle_category:' + category + '}')]))])),
   }, null, 2) + '\n' };
 }
 const outcomeNames: RideOutcome[] = ['completed', 'cancelled', 'rejected', 'no_vehicle', 'skipped_busy',
   'insufficient_time', 'blocked_return', 'uncertain', 'failed'];
 for (const outcome of outcomeNames) {
   options.thresholds!['ride_outcomes{outcome:' + outcome + '}'] = ['count>=0'];
+  for (const category of categories) options.thresholds!['ride_outcomes{outcome:' + outcome + ',vehicle_category:' + category + '}'] = ['count>=0'];
 }

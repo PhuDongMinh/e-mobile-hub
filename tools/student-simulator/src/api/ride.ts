@@ -69,8 +69,8 @@ export class RideApi {
         return { id: text(row, 'id'), name: text(row, 'name'), status: text(row, 'status') }; });
     });
   }
-  vehicles(hubId: string, limit: number): Vehicle[] {
-    return this.session.get('/hubs/' + encodeURIComponent(hubId) + '/vehicles?limit=' + limit, 'hubs.vehicles', (data) => {
+  vehicles(hubId: string): Vehicle[] {
+    return this.session.get('/hubs/' + encodeURIComponent(hubId) + '/vehicles', 'hubs.vehicles', (data) => {
       const row = object(data);
       if (text(object(row.hub), 'id') !== hubId || !Array.isArray(row.vehicles)) throw new ApiError('contract');
       return row.vehicles.map((data) => ({ ...vehicle(data), currentHubId: hubId }));

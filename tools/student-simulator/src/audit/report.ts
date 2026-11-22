@@ -246,6 +246,7 @@ export function buildReport(runId: string, input: AuditInput) {
     Object.entries(record(record(value).thresholds)).filter(([, threshold]) => typeof record(threshold).ok === 'boolean')
       .map(([expression, threshold]) => ({ metric, expression, passed: record(threshold).ok === true })));
   const expectedThresholds = loadProfile ? ['checks', 'students_failed', 'http_req_duration', 'http_req_failed',
+    ...(record(metrics.config).profile === 'ladder' ? ['api_technical_failed', 'students_ready'] : []),
     ...(record(metrics.config).profile === 'arrival' ? ['dropped_iterations'] : [])] :
     ['checks', 'students_ready', 'students_finished', 'students_failed'];
   if (Object.keys(metrics).length && expectedThresholds
@@ -279,12 +280,15 @@ export function buildReport(runId: string, input: AuditInput) {
       nativeIterations: metrics.nativeIterations ?? null, interruptedIterations: metrics.interruptedIterations ?? null,
       incomplete: metrics.incomplete ?? null, droppedIterations: metrics.droppedIterations ?? null,
       operations: metrics.operations ?? null, apiFailureClasses: metrics.apiFailureClasses ?? null,
+      scale: metrics.scale ?? null,
+      technicalFailureRate: metrics.technicalFailureRate ?? null,
       performance: { status: !loadProfile ? 'NOT EXECUTED' :
         expectedThresholds.some((name) => !thresholds.some((threshold) => threshold.metric === name)) ? 'INCONCLUSIVE' :
         thresholds.some((threshold) => !threshold.passed) || Number(metrics.incomplete) > 0 ? 'FAIL' : 'PASS',
         workload: metrics.workload ?? null },
       httpLatencyMs: metrics.httpLatencyMs ?? null, business: metrics.results ?? null,
       journeys: metrics.journeys ?? null,
+      byVehicleCategory: metrics.byVehicleCategory ?? null,
       checks: record(k6Metrics.checks).values ?? null,
       httpFailures: record(k6Metrics.http_req_failed).values ?? null, apiFailures: record(k6Metrics.api_failures).values ?? null,
       journeyDurationMs: record(k6Metrics.journey_duration).values ?? null, thresholds, writeResponses: operationResults },
