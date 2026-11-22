@@ -1,144 +1,21 @@
-// UI-08 parking for private EVs (23 Reserve Parking, 35 Parking Booking, Popup — Schedule).
-// Planned endpoints (docs/ui06-ui10.md §UI08): GET /parking/availability, POST /parking/reservations,
-// GET /parking/reservations/{code}, POST …/cancel, …/extend, …/check-in. Until they exist, bookings are
-// stored on this device; the bay list and bay status come from the server (GET /hubs/{id}/parking).
-import { fetchHubParking } from './hubService.js';
-import { load, newCode, pushNotification, save, simulateRequest, updateItem } from './studentStore.js';
-import { DAY, HOUR, MINUTE, dayName, dayOffset, fmtTime, startOfDay } from '../utils/time.js';
+// UI-08 Private Parking service wired to PostgreSQL endpoints (/api/v1/parking/* + Use Case B handoff).
+import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
+import apiClient, { ApiError } from './apiClient.js';
+import { AUTH_SESSION_EVENT, getSession } from './authService.js';
+import { HOUR, MINUTE, dayOffset, toIsoOffsetVn } from '../utils/time.js';
 
-export const ARRIVE_GRACE = 15 * MINUTE; // the bay is held 15 min after the start
-export const END_GRACE = 15 * MINUTE; // leave within 15 min after the end
-export const EARLY_CHECK_IN = 15 * MINUTE; // the bay sensor accepts the car up to 15 min early
+export const ARRIVE_GRACE = 15 * MINUTE; // held 15 min after start
+export const END_GRACE = 15 * MINUTE; // leave within 15 min after end
+export const EARLY_CHECK_IN = 15 * MINUTE; // check-in allowed up to 15 min before start
 export const FREE_CANCEL_BEFORE = HOUR;
 export const MIN_WINDOW = 30 * MINUTE;
 export const MAX_WINDOW = 4 * HOUR;
 export const MAX_EXTENSION = 2 * HOUR;
 export const NO_SHOW_LIMIT = 3;
-const NO_SHOW_PAUSE = 7 * DAY;
-const BOOKINGS = 'parkingBookings';
+
+export const PARKING_SUMMARY_EVENT = 'emh:parking-summary';
 
 const ALLOCATION = { PRIVATE_ONLY: 'Standard', FLEXIBLE: 'Flexible' };
-
-export function gateOf(slot) {
-  const match = /gate\s+([a-z0-9]+)/i.exec(slot?.description ?? '');
-  return match ? `Gate ${match[1].toUpperCase()}` : null;
-}
-
-export function slotTitle(slot) {
-  const gate = gateOf(slot);
-  return `${slot.slotNumber} · ${ALLOCATION[slot.allocationType] ?? 'Standard'}${gate ? ` · Near ${gate}` : ''}`;
-}
-
-export const slotKind = (slot) => ALLOCATION[slot.allocationType] ?? 'Standard';
-
-// Students' own vehicles use private or flexible bays; shared-only bays are kept for hub vehicles.
-export const eligibleSlots = (slots) => slots.filter((s) => s.allocationType !== 'SHARED_ONLY' && s.status === 'AVAILABLE');
-
-export const listBookings = () => load(BOOKINGS, []);
-export const getBooking = (code) => listBookings().find((b) => b.code === code) ?? null;
-
-export function bookingStatus(b, now = Date.now()) {
-  if (b.cancelledAt) return 'CANCELLED';
-  if (b.endedAt) return 'COMPLETED';
-  if (b.checkedInAt) return 'PARKED';
-  if (now < b.start) return 'BOOKED';
-  if (now < b.start + ARRIVE_GRACE) return 'HELD';
-  return 'EXPIRED';
-}
-
-export const isActiveBooking = (b, now = Date.now()) => ['BOOKED', 'HELD', 'PARKED'].includes(bookingStatus(b, now));
-export const canCheckIn = (b, now = Date.now()) =>
-  ['BOOKED', 'HELD'].includes(bookingStatus(b, now)) && now >= b.start - EARLY_CHECK_IN;
-export const freeCancellation = (b, now = Date.now()) => now < b.start - FREE_CANCEL_BEFORE;
-
-// Other students' bookings are not exposed by the server yet. Until GET /parking/availability exists,
-// each bay has one fixed busy hour a day (odd bays 10:30–11:30, even bays 13:00–14:00) so clashes,
-// suggestions and extension limits behave like they will with real data.
-function othersBusy(slot, day) {
-  const n = Number(String(slot.slotNumber).replace(/\D/g, '')) || 0;
-  const start = startOfDay(day);
-  if (n % 2 === 1) start.setHours(10, 30, 0, 0);
-  else start.setHours(13, 0, 0, 0);
-  return { start: start.getTime(), end: start.getTime() + HOUR, mine: false };
-}
-
-function busyWindows(slot, day, excludeCode) {
-  const mine = listBookings()
-    .filter((b) => b.slotId === slot.id && b.code !== excludeCode && isActiveBooking(b) && dayOffset(b.start, day) === 0)
-    .map((b) => ({ start: b.start, end: b.end, mine: true }));
-  return [othersBusy(slot, day), ...mine].sort((a, b) => a.start - b.start);
-}
-
-const overlaps = (w, start, end) => w.start < end && start < w.end;
-
-// Half of a hub's bookable bays are kept for same-day parking (Cannot Book).
-export function advanceInfo(hubId, slots, excludeCode) {
-  const capacity = Math.max(1, Math.floor(eligibleSlots(slots).length / 2));
-  const taken = listBookings().filter(
-    (b) => b.hubId === hubId && b.code !== excludeCode && isActiveBooking(b) && dayOffset(b.start) === 1,
-  ).length;
-  return { capacity, left: Math.max(0, capacity - taken) };
-}
-
-export function noShowsThisMonth(now = Date.now()) {
-  const d = new Date(now);
-  return listBookings().filter((b) => {
-    const s = new Date(b.start);
-    return bookingStatus(b, now) === 'EXPIRED' && s.getMonth() === d.getMonth() && s.getFullYear() === d.getFullYear();
-  }).length;
-}
-
-// After 3 no-shows in a month, booking ahead pauses for 7 days.
-export function advancePausedUntil(now = Date.now()) {
-  const expired = listBookings().filter((b) => bookingStatus(b, now) === 'EXPIRED' && now - b.start < 31 * DAY);
-  if (noShowsThisMonth(now) < NO_SHOW_LIMIT) return null;
-  const until = Math.max(...expired.map((b) => b.start + ARRIVE_GRACE)) + NO_SHOW_PAUSE;
-  return until > now ? until : null;
-}
-
-// GET /parking/availability — validates the window for one bay.
-// kind: noSlot | noWindow | invalid | conflict | paused | advanceFull | advance | free
-export function checkWindow({ hubId, slot, slots, start, end, excludeCode, now = Date.now() }) {
-  if (!slot) return { ok: false, kind: 'noSlot', message: 'Parking space is required.' };
-  if (!start || !end) return { ok: false, kind: 'noWindow', message: 'Select a start and an end time.' };
-  if (end <= start) return { ok: false, kind: 'invalid', message: 'The end must be after the start.' };
-  if (end - start < MIN_WINDOW) return { ok: false, kind: 'invalid', message: 'Book at least 30 minutes.' };
-  if (end - start > MAX_WINDOW) return { ok: false, kind: 'invalid', message: 'Book at most 4 hours.' };
-  const offset = dayOffset(start, now);
-  if (offset < 0 || offset > 1) return { ok: false, kind: 'invalid', message: 'You can book up to 1 day ahead.' };
-  if (start < now - MINUTE) return { ok: false, kind: 'invalid', message: 'This start time has already passed.' };
-
-  const conflict = busyWindows(slot, start, excludeCode).find((w) => overlaps(w, start, end));
-  if (conflict) {
-    return {
-      ok: false,
-      kind: 'conflict',
-      conflict,
-      message: `${slot.slotNumber} is booked ${fmtTime(conflict.start)}–${fmtTime(conflict.end)}`,
-    };
-  }
-  if (offset === 1) {
-    const paused = advancePausedUntil(now);
-    if (paused) {
-      return { ok: false, kind: 'paused', message: `Booking ahead is paused until ${dayName(paused)} ${fmtTime(paused)} after 3 no-shows.` };
-    }
-    const { capacity, left } = advanceInfo(hubId, slots, excludeCode);
-    const message = `${left} of ${capacity} advance space${capacity === 1 ? '' : 's'} left for tomorrow`;
-    return left === 0 ? { ok: false, kind: 'advanceFull', capacity, left, message } : { ok: true, kind: 'advance', capacity, left, message };
-  }
-  return { ok: true, kind: 'free', message: `${slot.slotNumber} is free for the whole window` };
-}
-
-// Time Slot Full: another bay free for the same window, or the same bay up to / after the clash.
-export function suggestAlternatives({ hubId, slot, slots, start, end }) {
-  const otherSlot = eligibleSlots(slots).find((s) => s.id !== slot.id && checkWindow({ hubId, slot: s, slots, start, end }).ok) ?? null;
-  const conflict = busyWindows(slot, start).find((w) => overlaps(w, start, end));
-  let shorter = null;
-  if (conflict && conflict.start - start >= MIN_WINDOW) shorter = { start, end: conflict.start };
-  else if (conflict && end - conflict.end >= MIN_WINDOW) shorter = { start: conflict.end, end };
-  if (shorter && !checkWindow({ hubId, slot, slots, ...shorter }).ok) shorter = null;
-  return { otherSlot, shorter };
-}
 
 export class SlotTakenError extends Error {
   constructor(message = 'Space just taken') {
@@ -147,144 +24,365 @@ export class SlotTakenError extends Error {
   }
 }
 
-// POST /parking/reservations
-export async function createBooking({ hub, slot, slots, start, end, needCharging = false, batteryNow = null, leaveBy = null }) {
-  await simulateRequest();
-  // Re-read the bay right before booking: another student may have taken it (33 — Result / Failure / Parking).
-  const fresh = await fetchHubParking(hub.id);
-  if (!fresh.some((s) => s.id === slot.id && s.status === 'AVAILABLE')) throw new SlotTakenError();
-  const check = checkWindow({ hubId: hub.id, slot, slots, start, end });
-  if (!check.ok) throw new SlotTakenError(check.message);
+export function gateOf(slot) {
+  const match = /gate\s+([a-z0-9]+)/i.exec(slot?.description ?? '');
+  return match ? `Gate ${match[1].toUpperCase()}` : null;
+}
 
-  const booking = {
-    code: newCode('PK'),
-    hubId: hub.id,
-    hubName: hub.name,
-    slotId: slot.id,
-    slotNumber: slot.slotNumber,
-    slotKind: slotKind(slot),
-    gate: gateOf(slot),
+export function slotTitle(slot, { recommended = false } = {}) {
+  const gate = gateOf(slot);
+  const label = `${slot.slotNumber} · ${ALLOCATION[slot.allocationType] ?? 'Standard'}${gate ? ` · Near ${gate}` : ''}`;
+  return recommended ? `${label} (Recommended)` : label;
+}
+
+export const slotKind = (slot) => ALLOCATION[slot?.allocationType] ?? slot?.slotKind ?? 'Standard';
+
+export const eligibleSlots = (slots) =>
+  (slots ?? []).filter((s) => s.allocationType !== 'SHARED_ONLY' && s.status !== 'MAINTENANCE');
+
+function parseMs(value) {
+  if (!value) return null;
+  const ts = typeof value === 'number' ? value : Date.parse(value);
+  return Number.isFinite(ts) ? ts : null;
+}
+
+export function normalizeParkingBooking(dto) {
+  if (!dto) return null;
+  const start = parseMs(dto.startTime);
+  const end = parseMs(dto.endTime);
+  const arriveBy = parseMs(dto.arriveBy) ?? (start != null ? start + ARRIVE_GRACE : null);
+  const freeCancellationUntil =
+    parseMs(dto.freeCancellationUntil) ?? (start != null ? start - FREE_CANCEL_BEFORE : null);
+
+  return {
+    ...dto,
+    code: dto.bookingCode ?? dto.code ?? dto.id,
+    slotKind: dto.slotKind ?? 'Standard',
+    gate: null,
     start,
     end,
-    createdAt: Date.now(),
-    checkedInAt: null,
-    endedAt: null,
-    cancelledAt: null,
-    changedFrom: null,
-    needCharging,
-    batteryNow,
-    leaveBy,
+    arriveBy,
+    freeCancellationUntil,
+    checkedInAt: parseMs(dto.checkInAt),
+    endedAt: parseMs(dto.checkOutAt),
+    cancelledAt: dto.status === 'CANCELLED' ? parseMs(dto.updatedAt) ?? Date.now() : null,
+    createdAt: parseMs(dto.createdAt) ?? Date.now(),
   };
-  save(BOOKINGS, [booking, ...listBookings()]);
-  const tomorrow = dayOffset(start) === 1;
-  pushNotification({
-    title: tomorrow ? `Parking tomorrow ${fmtTime(start)}–${fmtTime(end)}` : `Arrive by ${fmtTime(start + ARRIVE_GRACE)}`,
-    body: tomorrow
-      ? `${hub.name} · free cancellation until ${fmtTime(start - FREE_CANCEL_BEFORE)}.`
-      : `Your space at ${hub.name} is held for 15 minutes.`,
-    to: `/student/parking/${booking.code}`,
-  });
-  return booking;
 }
 
-// Runs when a booking is opened: records a no-show, and moves a booking whose bay has stopped
-// being available (sensor fault, maintenance) to another free bay at the same hub and time (Bay Changed).
-export async function syncBooking(code, now = Date.now()) {
-  const b = getBooking(code);
-  if (!b) return null;
-  const status = bookingStatus(b, now);
-  if (status === 'EXPIRED') {
-    pushNotification({
-      title: 'Booking expired',
-      body: `${b.slotNumber} at ${b.hubName} was released at ${fmtTime(b.start + ARRIVE_GRACE)}.`,
-      to: `/student/parking/${b.code}`,
-      dedupeKey: `expired-${b.code}`,
-    });
+export function bookingStatus(b, now = Date.now()) {
+  if (!b) return 'EXPIRED';
+  if (b.status === 'CANCELLED' || b.cancelledAt) return 'CANCELLED';
+  if (b.status === 'COMPLETED' || b.endedAt) return 'COMPLETED';
+  if (b.status === 'EXPIRED') return 'EXPIRED';
+  if (b.status === 'CHECKED_IN' || b.checkedInAt) return 'PARKED';
+  if (now < b.start) return 'BOOKED';
+  if (now < (b.arriveBy ?? b.start + ARRIVE_GRACE)) return 'HELD';
+  return 'EXPIRED';
+}
+
+export const isActiveBooking = (b, now = Date.now()) => ['BOOKED', 'HELD', 'PARKED'].includes(bookingStatus(b, now));
+export const canCheckIn = (b, now = Date.now()) => bookingStatus(b, now) === 'HELD' && now >= b.start;
+export const freeCancellation = (b, now = Date.now()) => {
+  if (typeof b?.isFreeCancellation === 'boolean') return b.isFreeCancellation;
+  return now < (b?.freeCancellationUntil ?? b.start - FREE_CANCEL_BEFORE);
+};
+
+// Immediate client-side bounds check (30m min, maxWindow cap, today/tomorrow, not in the past).
+export function validateParkingWindowClient(start, end, { maxWindow = MAX_WINDOW, now = Date.now() } = {}) {
+  if (!start || !end) return { ok: false, kind: 'noWindow', message: 'Select a start and an end time.' };
+  if (end <= start) return { ok: false, kind: 'invalid', message: 'The end must be after the start.' };
+  if (end - start < MIN_WINDOW) return { ok: false, kind: 'invalid', message: 'Book at least 30 minutes.' };
+  if (end - start > maxWindow) {
+    const maxHours = Math.round((maxWindow / HOUR) * 10) / 10;
+    return { ok: false, kind: 'invalid', message: `Book at most ${maxHours} hours.` };
   }
-  if (status !== 'BOOKED' && status !== 'HELD') return b;
-  const slots = await fetchHubParking(b.hubId);
-  if (slots.some((s) => s.id === b.slotId)) return b;
-  const checkAt = Math.min(now, b.start); // a held booking has already started
-  const replacement = eligibleSlots(slots).find(
-    (s) => checkWindow({ hubId: b.hubId, slot: s, slots, start: b.start, end: b.end, excludeCode: b.code, now: checkAt }).ok,
-  );
-  if (!replacement) return b;
-  const updated = updateItem(BOOKINGS, 'code', b.code, {
-    slotId: replacement.id,
-    slotNumber: replacement.slotNumber,
-    slotKind: slotKind(replacement),
-    gate: gateOf(replacement),
-    changedFrom: b.slotNumber,
+  const offset = dayOffset(start, now);
+  if (offset < 0 || offset > 1) return { ok: false, kind: 'invalid', message: 'You can book up to 1 day ahead.' };
+  if (start < now - MINUTE) return { ok: false, kind: 'invalid', message: 'This start time has already passed.' };
+  return { ok: true, kind: 'valid', message: '' };
+}
+
+// ---------------------------------------------------------------------------
+// Lightweight reactive summary cache (replaces 1s localStorage polling)
+// ---------------------------------------------------------------------------
+let cachedBookings = [];
+let cacheTimestamp = 0;
+let inFlightSummary = null;
+
+function emitSummaryUpdate() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(PARKING_SUMMARY_EVENT));
+  }
+}
+
+function upsertCachedBooking(normalized) {
+  if (!normalized?.code) return;
+  const exists = cachedBookings.some((item) => item.code === normalized.code);
+  cachedBookings = exists
+    ? cachedBookings.map((item) => (item.code === normalized.code ? { ...item, ...normalized } : item))
+    : [normalized, ...cachedBookings];
+  emitSummaryUpdate();
+}
+
+export function clearParkingSummaryCache() {
+  cachedBookings = [];
+  cacheTimestamp = 0;
+  inFlightSummary = null;
+  emitSummaryUpdate();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(AUTH_SESSION_EVENT, (event) => {
+    if (!event?.detail?.session?.token) {
+      clearParkingSummaryCache();
+    } else {
+      cacheTimestamp = 0;
+    }
   });
-  pushNotification({
-    title: `Your space changed to ${replacement.slotNumber}`,
-    body: `${b.slotNumber} has a sensor fault. Same hub, same time.`,
-    to: `/student/parking/${b.code}`,
-    dedupeKey: `moved-${b.code}-${replacement.slotNumber}`,
-  });
-  return updated;
 }
 
-// POST /parking/reservations/{code}/check-in (the bay sensor does this on site)
-export async function checkInBooking(code) {
-  await simulateRequest();
-  const b = updateItem(BOOKINGS, 'code', code, { checkedInAt: Date.now(), changedFrom: null });
-  pushNotification({ title: `Parked at ${b.slotNumber}`, body: `Your booking at ${b.hubName} ends at ${fmtTime(b.end)}.`, to: `/student/parking/${code}` });
-  return b;
+export function subscribeParkingSummary(listener) {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener(PARKING_SUMMARY_EVENT, listener);
+  return () => window.removeEventListener(PARKING_SUMMARY_EVENT, listener);
 }
 
-// POST /parking/reservations/{code}/cancel
-export async function cancelBooking(code) {
-  await simulateRequest();
-  return updateItem(BOOKINGS, 'code', code, { cancelledAt: Date.now() });
-}
+export const listBookings = () => cachedBookings;
 
-// The sensor closes the booking when the bay is empty; "End parking now" does it right away.
-export async function endParking(code) {
-  await simulateRequest();
-  return updateItem(BOOKINGS, 'code', code, { endedAt: Date.now() });
-}
-
-// Extend options limited by the next booking of the same bay and a 2 h cap.
-export function extendOptions(b) {
-  const next = busyWindows({ id: b.slotId, slotNumber: b.slotNumber }, b.start, b.code).find((w) => w.start >= b.end);
-  const limit = Math.min(next ? next.start : Infinity, b.end + MAX_EXTENSION);
-  const options = [30, 60, 120].map((minutes) => ({
-    minutes,
-    label: minutes === 30 ? '+30 min' : `+${minutes / 60} h`,
-    newEnd: b.end + minutes * MINUTE,
-    ok: b.end + minutes * MINUTE <= limit,
-  }));
-  const allowed = options.filter((o) => o.ok);
-  return { options, nextStart: next?.start ?? null, possibleUntil: allowed.length ? allowed[allowed.length - 1].newEnd : null };
-}
-
-// POST /parking/reservations/{code}/extend
-export async function extendBooking(code, minutes) {
-  await simulateRequest();
-  const b = getBooking(code);
-  const option = extendOptions(b).options.find((o) => o.minutes === minutes);
-  if (!option?.ok) throw new SlotTakenError(`${b.slotNumber} is booked by someone else after ${fmtTime(b.end)}.`);
-  return updateItem(BOOKINGS, 'code', code, { end: option.newEnd });
-}
-
-// Change time (35 → Popup — Schedule): same bay, new window.
-export async function changeBookingTime(code, start, end, slots) {
-  await simulateRequest();
-  const b = getBooking(code);
-  const check = checkWindow({ hubId: b.hubId, slot: { id: b.slotId, slotNumber: b.slotNumber }, slots, start, end, excludeCode: code });
-  if (!check.ok) throw new SlotTakenError(check.message);
-  return updateItem(BOOKINGS, 'code', code, { start, end });
-}
-
-// The most relevant booking for the global status bar / charging check-in.
 export function currentBooking(now = Date.now()) {
   const order = { PARKED: 0, HELD: 1, BOOKED: 2 };
   return (
-    listBookings()
+    cachedBookings
       .filter((b) => isActiveBooking(b, now))
       .sort((a, b) => order[bookingStatus(a, now)] - order[bookingStatus(b, now)] || a.start - b.start)[0] ?? null
   );
 }
 
-export const parkedBooking = (now = Date.now()) => listBookings().find((b) => bookingStatus(b, now) === 'PARKED') ?? null;
+export async function refreshActiveParkingSummary({ force = false } = {}) {
+  if (!getSession()?.token) {
+    clearParkingSummaryCache();
+    return [];
+  }
+  if (!force && cacheTimestamp > 0 && Date.now() - cacheTimestamp < 15_000) {
+    return cachedBookings;
+  }
+  if (inFlightSummary) return inFlightSummary;
+
+  inFlightSummary = (async () => {
+    try {
+      const { items } = await listBookingsPaginated({ page: 1, limit: 20 });
+      cachedBookings = items;
+      cacheTimestamp = Date.now();
+      emitSummaryUpdate();
+      return items;
+    } catch {
+      return cachedBookings;
+    } finally {
+      inFlightSummary = null;
+    }
+  })();
+
+  return inFlightSummary;
+}
+
+// ---------------------------------------------------------------------------
+// Live PostgreSQL API wrappers (/api/v1/parking/* + Use Case B)
+// ---------------------------------------------------------------------------
+export async function fetchParkingSlots(hubId, { includeCharging = false, signal } = {}) {
+  const params = new URLSearchParams({
+    hubId,
+    includeCharging: String(Boolean(includeCharging)),
+  });
+  const res = await apiClient(`${API_V1_ROUTES.PARKING_API.SLOTS}?${params}`, { signal });
+  return res.data ?? [];
+}
+
+export async function checkParkingAvailability(
+  { hubId, slotId, start, end, excludeBookingCode },
+  { signal } = {}
+) {
+  const params = new URLSearchParams({
+    hubId,
+    startTime: toIsoOffsetVn(start),
+    endTime: toIsoOffsetVn(end),
+  });
+  if (slotId) params.set('slotId', slotId);
+  if (excludeBookingCode) params.set('excludeBookingCode', excludeBookingCode);
+  const res = await apiClient(`${API_V1_ROUTES.PARKING_API.AVAILABILITY}?${params}`, { signal });
+  return res.data;
+}
+
+export async function prepareChargingBooking({ hubId, slotId, start, end }, { signal } = {}) {
+  const params = new URLSearchParams({
+    hubId,
+    startTime: toIsoOffsetVn(start),
+    endTime: toIsoOffsetVn(end),
+  });
+  if (slotId) params.set('slotId', slotId);
+  const res = await apiClient(`${API_V1_ROUTES.PARKING_API.PREPARE_CHARGING}?${params}`, { signal });
+  return res.data;
+}
+
+export async function listBookingsPaginated({ page = 1, limit = 20, status, hubId } = {}) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+  if (status) params.set('status', status);
+  if (hubId) params.set('hubId', hubId);
+
+  const res = await apiClient(`${API_V1_ROUTES.PARKING_API.RESERVATIONS}?${params}`);
+  const payload = res.data;
+  const rawItems = Array.isArray(payload) ? payload : payload?.items ?? [];
+  const items = rawItems.map(normalizeParkingBooking);
+  const pagination = Array.isArray(payload)
+    ? {
+        page,
+        limit,
+        totalItems: items.length,
+        totalPages: 1,
+        hasNextPage: false,
+        hasPrevPage: page > 1,
+      }
+    : payload?.pagination;
+
+  return { items, pagination };
+}
+
+export async function fetchBookingDetail(code) {
+  const res = await apiClient(API_V1_ROUTES.PARKING_API.RESERVATION_DETAIL(code));
+  const detail = normalizeParkingBooking(res.data);
+  upsertCachedBooking(detail);
+  return detail;
+}
+
+export async function fetchExtendOptions(code) {
+  const res = await apiClient(API_V1_ROUTES.PARKING_API.EXTEND_OPTIONS(code));
+  const options = (res.data?.options ?? []).map((opt) => ({
+    ...opt,
+    newEnd: parseMs(opt.newEndTime),
+  }));
+  const allowed = options.filter((opt) => opt.ok);
+  return {
+    bookingCode: res.data?.bookingCode ?? code,
+    options,
+    possibleUntil: allowed.length ? allowed[allowed.length - 1].newEnd : null,
+  };
+}
+
+export async function createBooking({ hubId, slotId, start, end, vehicleCategory = 'E_MOTORCYCLE' }) {
+  try {
+    const res = await apiClient(API_V1_ROUTES.PARKING_API.RESERVATIONS, {
+      method: 'POST',
+      body: JSON.stringify({
+        hubId,
+        ...(slotId ? { slotId } : {}),
+        startTime: toIsoOffsetVn(start),
+        endTime: toIsoOffsetVn(end),
+        vehicleCategory,
+      }),
+    });
+    const booking = normalizeParkingBooking(res.data);
+    upsertCachedBooking(booking);
+    refreshActiveParkingSummary({ force: true }).catch(() => {});
+    return booking;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409 && error.code !== 'PARKING_ADVANCE_QUOTA_EXCEEDED') {
+      throw new SlotTakenError(error.message);
+    }
+    throw error;
+  }
+}
+
+export async function createBundledParkingCharging({
+  hubId,
+  slotId,
+  chargerId,
+  parkingStart,
+  parkingEnd,
+  chargingStart,
+  chargingEnd,
+  vehicleCategory = 'E_MOTORCYCLE',
+  vehicleLabel,
+}) {
+  try {
+    const res = await apiClient(API_V1_ROUTES.CHARGING_API.RESERVATIONS, {
+      method: 'POST',
+      body: JSON.stringify({
+        hubId,
+        startTime: toIsoOffsetVn(chargingStart),
+        endTime: toIsoOffsetVn(chargingEnd),
+        parkingStartTime: toIsoOffsetVn(parkingStart),
+        parkingEndTime: toIsoOffsetVn(parkingEnd),
+        fromParkingFlow: true,
+        ...(slotId ? { slotId } : {}),
+        ...(chargerId ? { chargerId } : {}),
+        vehicleCategory,
+        ...(vehicleLabel?.trim() ? { vehicleLabel: vehicleLabel.trim() } : {}),
+        timezoneOffset: '+07:00',
+      }),
+    });
+    cacheTimestamp = 0;
+    refreshActiveParkingSummary({ force: true }).catch(() => {});
+    return res.data;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      throw new SlotTakenError(error.message);
+    }
+    throw error;
+  }
+}
+
+export async function checkInBooking(code) {
+  const res = await apiClient(API_V1_ROUTES.PARKING_API.CHECK_IN(code), { method: 'POST' });
+  const updated = normalizeParkingBooking(res.data);
+  upsertCachedBooking(updated);
+  refreshActiveParkingSummary({ force: true }).catch(() => {});
+  return updated;
+}
+
+export async function cancelBooking(code) {
+  const res = await apiClient(API_V1_ROUTES.PARKING_API.CANCEL(code), { method: 'POST' });
+  cacheTimestamp = 0;
+  refreshActiveParkingSummary({ force: true }).catch(() => {});
+  return res.data;
+}
+
+export async function endParking(code) {
+  const res = await apiClient(API_V1_ROUTES.PARKING_API.END(code), { method: 'POST' });
+  const updated = normalizeParkingBooking(res.data);
+  upsertCachedBooking(updated);
+  refreshActiveParkingSummary({ force: true }).catch(() => {});
+  return updated;
+}
+
+export async function extendBooking(code, extensionMinutes) {
+  const res = await apiClient(API_V1_ROUTES.PARKING_API.EXTEND(code), {
+    method: 'POST',
+    body: JSON.stringify({ extensionMinutes }),
+  });
+  cacheTimestamp = 0;
+  refreshActiveParkingSummary({ force: true }).catch(() => {});
+  return res.data;
+}
+
+export async function changeBookingTime(
+  code,
+  { start, end, chargingStart, chargingEnd, chargerId }
+) {
+  const res = await apiClient(API_V1_ROUTES.PARKING_API.CHANGE_TIME(code), {
+    method: 'POST',
+    body: JSON.stringify({
+      startTime: toIsoOffsetVn(start),
+      endTime: toIsoOffsetVn(end),
+      ...(chargingStart != null ? { chargingStartTime: toIsoOffsetVn(chargingStart) } : {}),
+      ...(chargingEnd != null ? { chargingEndTime: toIsoOffsetVn(chargingEnd) } : {}),
+      ...(chargerId ? { chargerId } : {}),
+    }),
+  });
+  const updated = normalizeParkingBooking(res.data);
+  upsertCachedBooking(updated);
+  refreshActiveParkingSummary({ force: true }).catch(() => {});
+  return updated;
+}

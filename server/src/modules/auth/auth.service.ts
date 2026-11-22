@@ -2,15 +2,21 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { StringValue } from 'ms';
 import { Role, UserStatus } from '@e-mobile-hub/shared/domain/enum';
-import { IUserRepository } from '../users/repository/user.repo.js';
-import { userMockRepository } from '../users/repository/user.mock.repo.js';
+import type { IUserRepository } from '../users/repository/user.repo.js';
 import { RegisterStudentDto, LoginDto } from './auth.dto.js';
 import { User } from '../users/user.model.js';
 import { AuthErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { BadRequestError, ConflictError, UnauthorizedError, ForbiddenError } from '../../core/errors/app.error.js';
 
+const DEMO_EMAIL_BY_ROLE: Partial<Record<Role, string>> = {
+  [Role.STUDENT]: 'student@hcmut.edu.vn',
+  [Role.SYSTEM_OPERATOR]: 'sys@demo.com',
+  [Role.HUB_OPERATOR]: 'hub@demo.com',
+  [Role.MAINTENANCE_STAFF]: 'maint@demo.com',
+};
+
 export class AuthService {
-  constructor(private readonly userRepo: IUserRepository = userMockRepository) {}
+  constructor(private readonly userRepo: IUserRepository) {}
 
   async registerStudent(dto: RegisterStudentDto): Promise<Omit<User, 'passwordHash'>> {
     const { email, password, fullName, studentId, phoneNumber } = dto;
@@ -105,12 +111,32 @@ export class AuthService {
   }
 
   async loginDemoUser(role: string): Promise<{ token: string; user: Omit<User, 'passwordHash'> }> {
-    const allUsers = await this.userRepo.findAll();
-    const user = allUsers.find((u) => u.role === role);
+    const normalizedRole = typeof role === 'string' ? (role.trim().toUpperCase() as Role) : undefined;
+    if (!normalizedRole || !Object.values(Role).includes(normalizedRole)) {
+      throw new UnauthorizedError(
+        'Invalid demo account role',
+        AuthErrorCode.INVALID_DEMO_ROLE
+      );
+    }
+
+    const preferredEmail = DEMO_EMAIL_BY_ROLE[normalizedRole];
+    let user = preferredEmail ? await this.userRepo.findByEmail(preferredEmail) : null;
+    if (!user) {
+      const roleMatches = await this.userRepo.findByRole(normalizedRole);
+      user = roleMatches.find((u) => u.status === UserStatus.ACTIVE) ?? roleMatches[0] ?? null;
+    }
+
     if (!user) {
       throw new UnauthorizedError(
         'Invalid demo account role',
         AuthErrorCode.INVALID_DEMO_ROLE
+      );
+    }
+
+    if (user.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenError(
+        `Account is currently ${user.status}. Please contact administrator.`,
+        AuthErrorCode.ACCOUNT_UNAVAILABLE
       );
     }
 
@@ -146,5 +172,3 @@ export class AuthService {
     );
   }
 }
-
-export const authService = new AuthService();

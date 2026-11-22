@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import { UserService, userService as defaultUserService } from './user.service.js';
+import { UserService } from './user.service.js';
 
 export class UserController {
-  constructor(private readonly userService: UserService = defaultUserService) {}
+  constructor(private readonly userService: UserService) {}
 
   createStaff = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -52,5 +52,3 @@ export class UserController {
     }
   };
 }
-
-export const userController = new UserController();

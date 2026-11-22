@@ -1,10 +1,10 @@
-import { ROLES } from '@e-mobile-hub/shared/constants';
+import { Role } from '@e-mobile-hub/shared/domain/enum';
 
 export const rolePermissions = {
-  [ROLES.STUDENT]: ['student'],
-  [ROLES.SYSTEM_OPERATOR]: ['system_operator'],
-  [ROLES.HUB_OPERATOR]: ['hub_operator'],
-  [ROLES.MAINTENANCE]: ['maintenance'],
+  [Role.STUDENT]: ['student'],
+  [Role.SYSTEM_OPERATOR]: ['system_operator'],
+  [Role.HUB_OPERATOR]: ['hub_operator'],
+  [Role.MAINTENANCE_STAFF]: ['maintenance'],
 };
 
 export function hasAccess(userRole, requiredRole) {

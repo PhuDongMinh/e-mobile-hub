@@ -1,14 +1,15 @@
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
 import apiClient from './apiClient.js';
+import { AUTH_SESSION_EVENT, getSession } from './authService.js';
 
 export const HOLD_MINUTES = 15;
+export const RESERVATION_SUMMARY_EVENT = 'emh:reservation-summary';
 
 const DESTINATION_KEY = 'emh.destination';
 const START_KEY = 'emh.startPoint';
 const DROPOFF_KEY = 'emh.dropoffHub';
-const HOLD_KEY = 'emh.activeHold';
 
-function read(key) {
+function readStorage(key) {
   try {
     return JSON.parse(sessionStorage.getItem(key));
   } catch {
@@ -16,79 +17,179 @@ function read(key) {
   }
 }
 
-function write(key, value) {
+function writeStorage(key, value) {
   try {
     if (value == null) sessionStorage.removeItem(key);
     else sessionStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Storage can be unavailable (private mode); the flow still works for the current page.
+    // Storage can be unavailable (private mode); flow state falls back gracefully.
   }
-  // Lets the global status bar and Reservations follow holds and trips started on another screen.
-  window.dispatchEvent(new Event('emh:store'));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('emh:store'));
+  }
 }
 
-export const getDestination = () => read(DESTINATION_KEY);
-export const saveDestination = (destination) => write(DESTINATION_KEY, destination);
+export const getDestination = () => readStorage(DESTINATION_KEY);
+export const saveDestination = (destination) => writeStorage(DESTINATION_KEY, destination);
+export const getStartPoint = () => readStorage(START_KEY);
+export const saveStartPoint = (start) => writeStorage(START_KEY, start);
+export const getDropoffHub = () => readStorage(DROPOFF_KEY);
+export const saveDropoffHub = (hub) => writeStorage(DROPOFF_KEY, hub);
 
-// Route search on Explore (Ride): start point → pickup hubs, destination → drop-off hubs.
-export const getStartPoint = () => read(START_KEY);
-export const saveStartPoint = (start) => write(START_KEY, start);
-// { id, name } of the drop-off hub the student picked; UI-04 falls back to the hub nearest the destination.
-export const getDropoffHub = () => read(DROPOFF_KEY);
-export const saveDropoffHub = (hub) => write(DROPOFF_KEY, hub);
+export function normalizeVehicleReservation(dto) {
+  if (!dto) return null;
+  const reservationId = dto.reservationId ?? dto.id;
+  const heldUntil = dto.heldUntil ?? dto.endTime ?? null;
+  const parsedExpires = heldUntil ? Date.parse(heldUntil) : NaN;
+  return {
+    ...dto,
+    id: reservationId,
+    reservationId,
+    reservation: dto,
+    heldUntil,
+    expiresAt: Number.isFinite(parsedExpires) ? parsedExpires : Date.now() + HOLD_MINUTES * 60 * 1000,
+  };
+}
 
-export const getActiveHold = () => read(HOLD_KEY);
-export const clearActiveHold = () => write(HOLD_KEY, null);
+let cachedActiveHold = null;
+let cacheTimestamp = 0;
+let inFlightSummary = null;
 
-export async function reserveVehicle({ userId, vehicle, pickupHub, destinationHub }) {
-  const { data } = await apiClient(API_V1_ROUTES.BOOKINGS.RESERVE_VEHICLE, {
+function emitReservationUpdate() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(RESERVATION_SUMMARY_EVENT));
+  }
+}
+
+export function clearActiveHoldCache() {
+  cachedActiveHold = null;
+  cacheTimestamp = 0;
+  emitReservationUpdate();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(AUTH_SESSION_EVENT, () => {
+    if (!getSession()?.token) {
+      clearActiveHoldCache();
+    }
+  });
+}
+
+export function subscribeReservationSummary(listener) {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener(RESERVATION_SUMMARY_EVENT, listener);
+  return () => window.removeEventListener(RESERVATION_SUMMARY_EVENT, listener);
+}
+
+export function getActiveHold() {
+  if (!cachedActiveHold) return null;
+  if (cachedActiveHold.status !== 'CONFIRMED') return null;
+  if (cachedActiveHold.expiresAt && cachedActiveHold.expiresAt <= Date.now()) return null;
+  return cachedActiveHold;
+}
+
+export async function refreshActiveHoldSummary({ force = false } = {}) {
+  if (!getSession()?.token) {
+    clearActiveHoldCache();
+    return null;
+  }
+  if (!force && cacheTimestamp > 0 && Date.now() - cacheTimestamp < 15_000) {
+    return getActiveHold();
+  }
+  if (inFlightSummary) return inFlightSummary;
+
+  inFlightSummary = (async () => {
+    try {
+      const { items } = await listVehicleReservationsPaginated({ status: 'active', page: 1, limit: 5 });
+      const active = items.find((item) => item.status === 'CONFIRMED' && item.expiresAt > Date.now()) ?? null;
+      cachedActiveHold = active;
+      cacheTimestamp = Date.now();
+      emitReservationUpdate();
+      return active;
+    } catch {
+      return getActiveHold();
+    } finally {
+      inFlightSummary = null;
+    }
+  })();
+
+  return inFlightSummary;
+}
+
+export async function fetchActiveHold() {
+  return refreshActiveHoldSummary({ force: true });
+}
+
+export async function listVehicleReservationsPaginated({ page = 1, limit = 20, status = 'all' } = {}) {
+  const params = new URLSearchParams({
+    status,
+    page: String(page),
+    limit: String(limit),
+  });
+  const res = await apiClient(`${API_V1_ROUTES.VEHICLES_API.RESERVATIONS}?${params}`);
+  const payload = res.data;
+  const rawItems = Array.isArray(payload) ? payload : payload?.items ?? [];
+  const items = rawItems.map(normalizeVehicleReservation);
+  const pagination = Array.isArray(payload)
+    ? {
+        page,
+        limit,
+        totalItems: items.length,
+        totalPages: 1,
+        hasNextPage: false,
+        hasPrevPage: page > 1,
+      }
+    : payload?.pagination;
+
+  return { items, pagination };
+}
+
+export async function fetchReservationDetail(reservationId) {
+  const res = await apiClient(API_V1_ROUTES.VEHICLES_API.RESERVATION_DETAIL(reservationId));
+  return normalizeVehicleReservation(res.data);
+}
+
+export async function reserveVehicle({ vehicleId, pickupHubId, destinationHubId, vehicle, pickupHub, destinationHub }) {
+  const res = await apiClient(API_V1_ROUTES.VEHICLES_API.RESERVATIONS, {
     method: 'POST',
     body: JSON.stringify({
-      userId,
-      vehicleId: vehicle.id,
-      pickupHubId: pickupHub.id,
-      destinationHubId: destinationHub.id,
+      vehicleId: vehicleId ?? vehicle?.id,
+      pickupHubId: pickupHubId ?? pickupHub?.id,
+      destinationHubId: destinationHubId ?? destinationHub?.id,
     }),
   });
 
-  const hold = {
-    reservation: data,
-    vehicle,
-    pickupHub,
-    destinationHub,
-    expiresAt: Date.parse(data?.endTime) || Date.now() + HOLD_MINUTES * 60 * 1000,
-  };
-  write(HOLD_KEY, hold);
+  const hold = normalizeVehicleReservation(res.data);
+  cachedActiveHold = hold;
+  cacheTimestamp = Date.now();
+  emitReservationUpdate();
   return hold;
 }
 
-const TRIP_KEY = 'emh.activeTrip';
-
-export const getActiveTrip = () => read(TRIP_KEY);
-
-// The server has no pickup/trip endpoint yet, so the started trip is kept on this device.
-// destinationHub: the drop-off hub chosen on Explore / UI-04; the return screen checks that hub first.
-export function startTrip({ vehicle, pickupHub, destinationHub = null }) {
-  const trip = {
-    vehicle,
-    pickupHub,
-    destinationHub: destinationHub ?? getActiveHold()?.destinationHub ?? getDropoffHub() ?? null,
-    startBattery: vehicle.currentBatterySoc ?? vehicle.battery ?? 100,
-    startedAt: Date.now(),
-  };
-  write(TRIP_KEY, trip);
-  clearActiveHold();
-  return trip;
+export async function cancelReservation(reservationId) {
+  const id = reservationId ?? getActiveHold()?.id;
+  if (!id) return null;
+  const res = await apiClient(API_V1_ROUTES.VEHICLES_API.CANCEL_RESERVATION(id), {
+    method: 'PATCH',
+  });
+  clearActiveHoldCache();
+  return res.data;
 }
 
-export const endTrip = () => write(TRIP_KEY, null);
+export async function pickupVehicle({ vehicleCode, reservationId = null, destinationHubId = null }) {
+  const body = { vehicleCode };
+  if (reservationId) body.reservationId = reservationId;
+  if (destinationHubId) body.destinationHubId = destinationHubId;
 
-// Clears everything this tab keeps for the Explore → Trip flow (used on log out).
+  const res = await apiClient(API_V1_ROUTES.VEHICLES_API.PICKUP, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  clearActiveHoldCache();
+  return res.data;
+}
+
 export function clearFlowState() {
-  [DESTINATION_KEY, START_KEY, DROPOFF_KEY, HOLD_KEY, TRIP_KEY].forEach((key) => write(key, null));
-}
-
-// The server has no cancel endpoint yet, so cancelling only releases the hold on this device.
-export async function cancelReservation() {
-  clearActiveHold();
+  [DESTINATION_KEY, START_KEY, DROPOFF_KEY].forEach((key) => writeStorage(key, null));
+  clearActiveHoldCache();
 }

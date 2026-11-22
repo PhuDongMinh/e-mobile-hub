@@ -1,28 +1,45 @@
+export const SESSION_STORAGE_KEY = 'emh.session';
+export const SYSTEM_ERROR_EVENT = 'emh:system-error';
+
 export class ApiError extends Error {
-  constructor(message, { status, code } = {}) {
+  constructor(message, { status, code, details } = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
-// The student layout shows 34 — System Dialog for these (connection lost / server error / session expired).
-export const SYSTEM_ERROR_EVENT = 'emh:system-error';
+export function getStoredToken() {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return typeof parsed?.token === 'string' && parsed.token.trim() ? parsed.token.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 function reportSystemError(kind) {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SYSTEM_ERROR_EVENT, { detail: { kind } }));
 }
 
 export async function apiClient(endpoint, options = {}) {
+  const token = getStoredToken();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers ?? {}),
+  };
+
   let response;
   try {
-    response = await fetch(`${import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000'}${endpoint}`, {
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.headers ?? {}),
-      },
+    const baseUrl = import.meta.env?.VITE_API_BASE_URL || 'http://localhost:4000';
+    response = await fetch(`${baseUrl}${endpoint}`, {
       ...options,
+      headers,
     });
   } catch (error) {
     if (error.name !== 'AbortError') reportSystemError('connection');
@@ -30,18 +47,26 @@ export async function apiClient(endpoint, options = {}) {
   }
 
   if (!response.ok) {
-    if (response.status === 401) reportSystemError('session');
+    const sentAuth = Boolean(headers.Authorization);
+    if (response.status === 401 && sentAuth) reportSystemError('session');
     else if (response.status >= 500) reportSystemError('server');
+
     const errorText = await response.text();
-    let code;
+    let parsedError;
     try {
-      code = JSON.parse(errorText).code;
+      parsedError = JSON.parse(errorText);
     } catch {
-      code = undefined;
+      parsedError = null;
     }
-    throw new ApiError(errorText || 'Request failed', { status: response.status, code });
+
+    throw new ApiError(parsedError?.message || errorText || 'Request failed', {
+      status: response.status,
+      code: parsedError?.code,
+      details: parsedError?.details,
+    });
   }
 
+  if (response.status === 204) return null;
   return response.json();
 }
 

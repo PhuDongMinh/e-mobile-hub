@@ -9,7 +9,8 @@ export interface Incident {
   targetType: IncidentTargetType;
   vehicleId?: string | null; // Assigned if targetType = VEHICLE
   chargingPointId?: string | null; // Assigned if targetType = CHARGING_POINT
-  connectorId?: string | null; // Assigned if targetType = CONNECTOR
+  // [DEPRECATED / REMOVED]: IncidentTargetType.CONNECTOR & ChargingConnector were removed
+  // connectorId?: string | null; // Assigned if targetType = CONNECTOR
   parkingSpaceId?: string | null; // Assigned if targetType = PARKING_SPACE
   title: string;
   description: string;

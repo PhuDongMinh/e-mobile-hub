@@ -1,8 +1,9 @@
 import { Router } from 'express';
-import { authController } from './auth.controller.js';
+import { AuthController } from './auth.controller.js';
 import { verifyToken } from '../../core/auth/auth.middleware.js';
 
-export const authRoutes = Router();
+export function createAuthRoutes(authController: AuthController): Router {
+  const authRoutes = Router();
 
 /**
  * @openapi
@@ -254,6 +255,7 @@ authRoutes.post('/demo-login', authController.loginDemoUser);
  *                   code: INVALID_TOKEN
  *                   message: "Access token is missing or invalid"
  */
-authRoutes.get('/me', verifyToken, authController.getMe);
+  authRoutes.get('/me', verifyToken, authController.getMe);
 
-export default authRoutes;
+  return authRoutes;
+}

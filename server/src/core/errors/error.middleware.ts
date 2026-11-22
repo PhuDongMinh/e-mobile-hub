@@ -14,11 +14,6 @@ export const errorMiddleware = (
       code: error.errorCode,
       message: error.message,
       ...(error.details !== undefined ? { details: error.details } : {}),
-      error: {
-        code: error.errorCode,
-        message: error.message,
-        ...(error.details !== undefined ? { details: error.details } : {}),
-      },
     });
     return;
   }
@@ -28,9 +23,5 @@ export const errorMiddleware = (
     success: false,
     code: SystemErrorCode.INTERNAL_SERVER_ERROR,
     message: 'Something went wrong on the server',
-    error: {
-      code: SystemErrorCode.INTERNAL_SERVER_ERROR,
-      message: 'Something went wrong on the server',
-    },
   });
 };

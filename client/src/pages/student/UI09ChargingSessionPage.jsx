@@ -1,204 +1,287 @@
-import { useState } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { Card, CardTitle, ConfirmDialog, InfoRow, NoteCard, PageBody } from '../../components/student/Blocks.jsx';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Card, CardTitle, ConfirmDialog, CountdownCard, InfoRow, NoteCard, PageBody } from '../../components/student/Blocks.jsx';
+import SchedulePopup from '../../components/student/SchedulePopup.jsx';
 import StudentTopBar from '../../components/student/StudentTopBar.jsx';
-import BatteryIndicator from '../../components/ui/BatteryIndicator.jsx';
 import Button from '../../components/ui/Button.jsx';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
 import Toast from '../../components/ui/Toast.jsx';
-import { cancelSession, getSession, sessionState, stopSession } from '../../services/chargingService.js';
-import { useNow, useStoreVersion } from '../../services/studentStore.js';
-import { dayName, fmtTime } from '../../utils/time.js';
+import {
+  PORT_HOLD,
+  canPlugInCharging,
+  cancelSession,
+  checkChargingAvailability,
+  effectiveChargingStatus,
+  fetchSessionDetail,
+  plugInSession,
+  rescheduleSession,
+  stopSession,
+} from '../../services/chargingService.js';
+import { useNow } from '../../services/studentStore.js';
+import { MINUTE, dayName, fmtCountdown, fmtDuration, fmtTime, fmtWindow } from '../../utils/time.js';
 
 const BADGES = {
-  QUEUED: ['queued', 'Queued'],
   CONFIRMED: ['available', 'Confirmed'],
   CHARGING: ['charging', 'Charging'],
   COMPLETED: ['available', 'Completed'],
-  REJECTED: ['unavailable', 'Rejected'],
+  EXPIRED: ['unavailable', 'Expired'],
   CANCELLED: ['neutral', 'Cancelled'],
 };
 
-const at = (ts, now) => `${dayName(ts, now)} · ${fmtTime(ts)}`;
+const at = (ts, now) => (ts ? `${dayName(ts, now)} · ${fmtTime(ts)}` : '—');
 
-// 25 — Charging Session (Confirmed · In Progress (A2) · E1–E3 Rejected · Cancel Confirmation (A1)), plus Queued / Completed.
+// UI-09 — Charging Session Detail (PostgreSQL: Plug-in, Stop, Reschedule, Cancel, Expired & Paired Parking).
 export default function UI09ChargingSessionPage() {
   const navigate = useNavigate();
   const { id } = useParams();
   const now = useNow(1000);
-  useStoreVersion();
-  const [dialog, setDialog] = useState(null); // cancel | stop
+  const [session, setSession] = useState(null);
+  const [loadState, setLoadState] = useState('loading'); // loading | ready | notfound | error
+  const [dialog, setDialog] = useState(null); // cancel | stop | schedule
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState(null);
 
-  const session = getSession(id);
-  if (!session) return <Navigate to="/student/reservations?tab=charging" replace />;
-  const state = sessionState(session, now);
-  const { status } = state;
-  const rejected = status === 'REJECTED';
+  const loadDetail = useCallback(async () => {
+    setError(null);
+    try {
+      const detail = await fetchSessionDetail(id);
+      setSession(detail);
+      setLoadState('ready');
+    } catch (err) {
+      if (err?.status === 404) setLoadState('notfound');
+      else setLoadState('error');
+    }
+  }, [id]);
 
-  const act = async (fn, after) => {
+  useEffect(() => {
+    setLoadState('loading');
+    loadDetail();
+  }, [loadDetail]);
+
+  const act = async (fn) => {
     setBusy(true);
-    setError(false);
+    setError(null);
     try {
       await fn();
-      after?.();
-    } catch {
-      setError(true);
+      await loadDetail();
+      setDialog(null);
+    } catch (err) {
+      setError(err?.message || 'Action failed. Please try again.');
+      setDialog(null);
     } finally {
       setBusy(false);
-      setDialog(null);
     }
   };
 
-  const subtitle = rejected
-    ? `${session.hubName} · Charger ${session.chargerCode}`
-    : status === 'QUEUED'
-      ? `${session.hubName} · Queue request`
-      : `${session.hubName} · Port ${session.port}`;
+  if (loadState === 'loading') {
+    return (
+      <>
+        <StudentTopBar title="Charging session" onBack={() => navigate('/student/reservations?tab=charging')} />
+        <PageBody>
+          <p className="text-sm text-hub-ink-muted">Loading charging session…</p>
+        </PageBody>
+      </>
+    );
+  }
 
-  const schedule = {
-    CONFIRMED: [
-      ['Assigned', at(state.assignedAt, now)],
-      ['Leave by', session.leaveBy],
-    ],
-    QUEUED: [
-      ['Queue position', `${state.position}`],
-      ['Estimated start', fmtTime(state.estimatedStart)],
-    ],
-    CHARGING: [
-      ['Started', at(state.startedAt, now)],
-      ['Time remaining', `${state.remainingMinutes} min`],
-    ],
-    COMPLETED: [
-      ['Started', at(state.startedAt, now)],
-      ['Finished', fmtTime(state.endedAt)],
-    ],
-    REJECTED: [
-      ['Requested', at(session.createdAt, now)],
-      ['Reason', session.rejectReason],
-    ],
-    CANCELLED: [
-      ['Requested', at(session.createdAt, now)],
-      ['Cancelled', fmtTime(session.cancelledAt)],
-    ],
-  }[status];
+  if (loadState === 'notfound') {
+    return (
+      <>
+        <StudentTopBar title="Charging session" onBack={() => navigate('/student/reservations?tab=charging')} />
+        <PageBody>
+          <NoteCard tone="warning" title="Session not found">
+            No charging reservation matched {id}.
+          </NoteCard>
+          <Button className="!h-10" onClick={() => navigate('/student/reservations?tab=charging')}>
+            Back to reservations
+          </Button>
+        </PageBody>
+      </>
+    );
+  }
 
-  const note = {
-    CONFIRMED: ['success', 'Plug in within 10 min', `Port ${session.port} is held for you until ${fmtTime(state.holdUntil)}, then it goes to the next vehicle in the queue.`],
-    QUEUED: ['neutral', 'You’re in the queue', 'We’ll notify you when a charging port becomes available.'],
-    CHARGING: ['neutral', 'Charging in progress', 'Keep the vehicle connected until the session is complete.'],
-    COMPLETED: ['success', 'Charging complete', 'Unplug the vehicle so the port is free for the next student.'],
-    REJECTED: ['danger', 'Request rejected', 'Choose a nearby hub with a compatible charging port.'],
-    CANCELLED: ['neutral', 'Request cancelled', 'You can request charging again while your vehicle is at the hub.'],
-  }[status];
+  if (loadState === 'error' || !session) {
+    return (
+      <>
+        <StudentTopBar title="Charging session" onBack={() => navigate('/student/reservations?tab=charging')} />
+        <PageBody>
+          <Toast>Couldn’t load charging session</Toast>
+          <Button className="!h-10" onClick={loadDetail}>
+            Try again
+          </Button>
+        </PageBody>
+      </>
+    );
+  }
 
-  const toHub = () => navigate(`/student/hub/${session.hubId}?tab=charging`);
+  const status = effectiveChargingStatus(session, now);
   const back = () => navigate('/student/reservations?tab=charging');
-  const firstAlt = session.alternatives?.[0];
+  const holdUntil = session.holdUntil ?? session.start + PORT_HOLD;
+  const plugInReady = canPlugInCharging(session, now);
+  const isDirectParking = session.origin === 'DIRECT_PARKING';
+
+  let countdownCard = null;
+  if (status === 'CONFIRMED') {
+    const beforeStart = now < session.start - MINUTE;
+    countdownCard = (
+      <CountdownCard
+        tone={beforeStart ? 'neutral' : 'success'}
+        title={beforeStart ? 'Charger confirmed' : `Plug in before ${fmtTime(holdUntil)}`}
+        subtitle={
+          beforeStart
+            ? `Plug-in opens ${dayName(session.start, now).toLowerCase()} at ${fmtTime(session.start)}.`
+            : 'Port is held for 10 minutes after start time.'
+        }
+        label={beforeStart ? 'STARTS IN' : 'HOLD LEFT'}
+        value={fmtCountdown(beforeStart ? session.start - now : holdUntil - now)}
+      />
+    );
+  } else if (status === 'CHARGING') {
+    const elapsedMins = session.startedAt ? Math.max(1, Math.floor((now - session.startedAt) / MINUTE)) : 1;
+    countdownCard = (
+      <CountdownCard
+        tone="success"
+        title="Charging in progress"
+        subtitle={`Started ${fmtTime(session.startedAt)} · ends by ${fmtTime(session.end)}.`}
+        label="ELAPSED"
+        value={fmtDuration(elapsedMins)}
+        valueTone="text-hub-primary-deep"
+      />
+    );
+  } else if (status === 'EXPIRED') {
+    countdownCard = (
+      <CountdownCard
+        tone="danger"
+        title="Charging hold expired"
+        subtitle={`Released at ${fmtTime(holdUntil)} because the charger was not plugged in.`}
+        label="EXPIRED"
+        value="00:00"
+      />
+    );
+  }
+
+  const scheduleRows = [
+    ['Window', fmtWindow(session.start, session.end, now)],
+    ...(status === 'CONFIRMED' ? [['Plug in by', fmtTime(holdUntil)]] : []),
+    ...(session.startedAt ? [['Started', at(session.startedAt, now)]] : []),
+    ...(session.endedAt ? [['Finished', at(session.endedAt, now)]] : []),
+    ...(status === 'COMPLETED' && session.startedAt && session.endedAt
+      ? [['Duration', fmtDuration((session.endedAt - session.startedAt) / MINUTE)]]
+      : []),
+    ...(status === 'COMPLETED' && session.totalEnergyKwh != null
+      ? [['Energy delivered', `${Number(session.totalEnergyKwh).toFixed(2)} kWh`]]
+      : []),
+    ['Bay', session.slotNumber ?? '—'],
+    ['Vehicle', session.vehicleLabel || 'Your EV'],
+    ['Session ID', session.id],
+  ];
+
+  const badge = BADGES[status] ?? ['neutral', status];
 
   return (
     <>
       <StudentTopBar title="Charging session" onBack={back} />
       <PageBody>
-        {error && <Toast>Connection error. Try again when you’re online.</Toast>}
+        {error && <Toast>{error}</Toast>}
 
-        <section className={`flex flex-col gap-3 rounded-[20px] border bg-hub-map p-4 ${rejected ? 'border-hub-unavailable' : 'border-hub-border'}`}>
+        {countdownCard}
+
+        <section
+          className={`flex flex-col gap-2 rounded-[20px] border bg-hub-map p-4 ${
+            status === 'EXPIRED' ? 'border-hub-unavailable' : 'border-hub-border'
+          }`}
+        >
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-lg leading-[1.25] font-semibold text-hub-ink">
-              {rejected ? 'Charging request' : `Charger ${session.chargerCode}`}
+              Charger {session.chargerCode}
             </h2>
-            <StatusBadge tone={BADGES[status][0]}>{BADGES[status][1]}</StatusBadge>
+            <StatusBadge tone={badge[0]}>{badge[1]}</StatusBadge>
           </div>
-          <p className="text-[13px] text-hub-ink-muted">{subtitle}</p>
+          <p className="text-[13px] text-hub-ink-muted">
+            {session.hubName}
+            {session.port ? ` · Port ${session.port}` : ''}
+            {session.slotNumber ? ` · Space ${session.slotNumber}` : ''}
+          </p>
         </section>
 
-        <Card className="!gap-4">
-          <CardTitle>{rejected || status === 'CANCELLED' ? 'Request details' : 'Charging schedule'}</CardTitle>
-          {schedule.map(([label, value]) => (
+        <Card className="!gap-3">
+          <CardTitle>{status === 'CANCELLED' || status === 'EXPIRED' ? 'Request details' : 'Charging schedule'}</CardTitle>
+          {scheduleRows.map(([label, value]) => (
             <InfoRow key={label} label={label}>
               {value}
             </InfoRow>
           ))}
-          <InfoRow label="Vehicle">{session.vehicleLabel}</InfoRow>
         </Card>
 
-        {!rejected && status !== 'CANCELLED' && (
-          <Card>
-            <div className="flex items-center justify-between">
-              <span className="text-[13px] text-hub-ink">Current battery</span>
-              <BatteryIndicator level={state.battery} />
-            </div>
-            <p className="text-xs text-hub-ink-muted">
-              {status === 'CHARGING'
-                ? `Updating in real time · Target ${session.target}%`
-                : status === 'COMPLETED'
-                  ? `Charged from ${session.batteryStart}% to ${state.battery}%`
-                  : `Estimated target: ${session.target}%`}
-            </p>
-          </Card>
-        )}
-
-        {rejected && (
-          <Card className="!gap-2">
-            <CardTitle>Nearby alternatives</CardTitle>
-            {session.alternatives.length ? (
-              session.alternatives.map((a) => (
+        {session.parkingBookingCode && (
+          <NoteCard
+            tone="neutral"
+            title={
+              isDirectParking
+                ? `Paired parking (${session.parkingBookingCode})`
+                : `Companion bay (${session.parkingBookingCode})`
+            }
+          >
+            <div className="flex flex-col gap-2">
+              <span>
+                {isDirectParking
+                  ? status === 'COMPLETED'
+                    ? 'Your parking reservation remains active until you end parking.'
+                    : `Bundled from parking booking ${session.parkingBookingCode} (${session.slotNumber}).`
+                  : status === 'COMPLETED' || status === 'CANCELLED' || status === 'EXPIRED'
+                    ? `Companion bay ${session.slotNumber ?? ''} has been released.`
+                    : `Includes EV parking bay ${session.slotNumber ?? ''} for this charging window.`}
+              </span>
+              {isDirectParking && (
                 <button
-                  key={a.hubId}
                   type="button"
-                  onClick={() => navigate(`/student/charging?hubId=${a.hubId}`)}
-                  className="flex cursor-pointer items-center justify-between rounded-xl py-2 text-left active:bg-hub-divider"
+                  className="w-fit cursor-pointer font-medium text-hub-primary-deep underline"
+                  onClick={() => navigate(`/student/parking/${session.parkingBookingCode}`)}
                 >
-                  <span className="text-[13px] font-medium text-hub-ink">{a.hubName}</span>
-                  <span className="text-xs text-hub-ink-muted">{a.details}</span>
+                  Open parking booking
                 </button>
-              ))
-            ) : (
-              <p className="text-xs text-hub-ink-muted">No nearby hub has a free port right now.</p>
-            )}
-          </Card>
+              )}
+            </div>
+          </NoteCard>
         )}
 
-        <NoteCard tone={note[0]} title={note[1]}>
-          {note[2]}
-        </NoteCard>
+        {session.noteCard && (
+          <NoteCard tone={session.noteCard.tone} title={session.noteCard.title}>
+            {session.noteCard.description}
+          </NoteCard>
+        )}
 
         {status === 'CONFIRMED' && (
           <>
-            <Button className="!h-10" onClick={toHub}>
-              View hub details
+            <Button
+              className="!h-10"
+              disabled={!plugInReady}
+              loading={busy}
+              onClick={() => act(() => plugInSession(session.id))}
+            >
+              {plugInReady ? 'Plug in now' : `Plug-in opens at ${fmtTime(session.start)}`}
+            </Button>
+            <Button variant="secondary" className="!h-10" onClick={() => setDialog('schedule')}>
+              Change time
             </Button>
             <Button variant="destructive" className="!h-10" onClick={() => setDialog('cancel')}>
               Cancel request
             </Button>
           </>
         )}
-        {status === 'QUEUED' && (
-          <>
-            <Button className="!h-10" onClick={toHub}>
-              View hub details
-            </Button>
-            <Button variant="destructive" className="!h-10" onClick={() => setDialog('cancel')}>
-              Leave queue
-            </Button>
-          </>
-        )}
+
         {status === 'CHARGING' && (
-          <Button variant="destructive" className="!h-10" onClick={() => setDialog('stop')}>
+          <Button variant="destructive" className="!h-10" loading={busy} onClick={() => setDialog('stop')}>
             Stop charging
           </Button>
         )}
-        {rejected && (
-          <>
-            <Button className="!h-10" onClick={() => (firstAlt ? navigate(`/student/charging?hubId=${firstAlt.hubId}`) : navigate('/student/search'))}>
-              Choose nearby hub
-            </Button>
-            <Button variant="destructive" className="!h-10" loading={busy} onClick={() => act(() => cancelSession(session.id), back)}>
-              Cancel request
-            </Button>
-          </>
+
+        {status === 'EXPIRED' && (
+          <Button className="!h-10" onClick={() => navigate(`/student/charging?hubId=${session.hubId}`)}>
+            Request charging again
+          </Button>
         )}
+
         {(status === 'COMPLETED' || status === 'CANCELLED') && (
           <Button className="!h-10" onClick={back}>
             Done
@@ -208,27 +291,65 @@ export default function UI09ChargingSessionPage() {
 
       <ConfirmDialog
         open={dialog === 'cancel'}
-        title={status === 'QUEUED' ? 'Leave the queue?' : 'Cancel charging request?'}
+        title="Cancel charging request?"
         body={
-          status === 'QUEUED'
-            ? 'You lose your place in the queue. You can request charging again while your vehicle is at the hub.'
-            : `Port ${session.port} goes to the next vehicle in the queue. You can request charging again while your vehicle is at the hub.`
+          isDirectParking
+            ? 'Your charger reservation will be released while keeping your parking booking.'
+            : 'Charger and companion parking bay will both be released.'
         }
         cancelLabel="Keep request"
-        confirmLabel={status === 'QUEUED' ? 'Leave queue' : 'Cancel request'}
+        confirmLabel="Cancel request"
         loading={busy}
         onCancel={() => setDialog(null)}
         onConfirm={() => act(() => cancelSession(session.id))}
       />
+
       <ConfirmDialog
         open={dialog === 'stop'}
         title="Stop charging?"
-        body={`Charging stops at ${state.battery}%. The port goes to the next vehicle in the queue.`}
+        body={
+          isDirectParking
+            ? 'Your charging session will finish and your parking bay remains active until checkout.'
+            : 'Charging stops now and your companion EV bay will be released automatically.'
+        }
         cancelLabel="Keep charging"
         confirmLabel="Stop charging"
         loading={busy}
         onCancel={() => setDialog(null)}
         onConfirm={() => act(() => stopSession(session.id))}
+      />
+
+      <SchedulePopup
+        open={dialog === 'schedule'}
+        title="Change charging time"
+        hubName={session.hubName}
+        initial={{ start: session.start, end: session.end }}
+        checkAsync={async (start, end, { signal }) => {
+          if (
+            isDirectParking &&
+            session.parkingStart &&
+            session.parkingEnd &&
+            (start < session.parkingStart || end > session.parkingEnd)
+          ) {
+            return {
+              ok: false,
+              message: `Must stay inside linked parking window (${fmtTime(session.parkingStart)}–${fmtTime(session.parkingEnd)}).`,
+            };
+          }
+          const res = await checkChargingAvailability(
+            {
+              hubId: session.hubId,
+              chargerId: session.chargerId,
+              start,
+              end,
+              excludeBookingCode: session.id,
+            },
+            { signal }
+          );
+          return { ok: Boolean(res?.isAvailable), message: res?.message };
+        }}
+        onCancel={() => setDialog(null)}
+        onConfirm={(start, end) => act(() => rescheduleSession(session.id, { start, end }))}
       />
     </>
   );

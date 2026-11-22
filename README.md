@@ -1,50 +1,100 @@
 # E-Mobile Hub
 
-This repository is a monorepo for the E-Mobile Hub university project. The architecture is organized around domains rather than screen-by-screen MVC, with each server module owning its own routes, controllers, services, and repositories.
+Monorepo for the **E-Mobile Hub** campus electric micro-mobility & smart parking/charging platform. The backend is organized by domain modules (`routes -> controller -> service -> Prisma repository`) backed by **PostgreSQL 18** + **Prisma ORM**.
 
-## What is included
+## Architecture
 
-- Client app in `client/` using React, Vite, and Tailwind CSS v4
-- Server app in `server/` using Express and Socket.IO
-- Shared contracts in `shared/` for roles, constants, and realtime event names
-- Architecture and API docs in `docs/`
-- In-memory state seeded at startup and reset when the server restarts
+- `client/` — React + Vite + Tailwind CSS v4 frontend
+- `server/` — Express + Socket.IO + Swagger UI (`/api/docs`) backend
+- `shared/` — Shared TypeScript domain enums, error codes, routes, and socket event contracts
+- `server/prisma/` — PostgreSQL schema (`schema.prisma`), migrations, and deterministic seeder (`seed.ts`)
+- `docs/` — Architecture notes, screen specs, and realtime design docs
 
-## Install
+---
+
+## Quickstart
+
+### 1. Install Dependencies & Generate Prisma Client
 
 ```bash
 npm install
 ```
 
-## Run
+`postinstall` automatically runs `npm run db:generate` to generate Prisma Client into `server/src/generated/prisma/` (gitignored). Re-run `npm run db:generate` whenever `server/prisma/schema.prisma` changes.
+
+### 2. Start PostgreSQL & Seed Demo Data
+
+1. Ensure **Docker Desktop** is running.
+2. Create local environment files from the templates:
+```bash
+   cp .env.example .env
+   cp server/.env.server.example server/.env.server
+```
+3. Start the PostgreSQL 18 container and apply schema + seed:
+```bash
+   docker compose up -d
+   cd server
+   npx prisma migrate dev
+   npm run db:seed
+```
+4. *(Optional)* Inspect data in Prisma Studio (`http://localhost:51212`):
+```bash
+   cd server && npx prisma studio
+```
+Or reset the database cleanly from scratch:
+```bash
+   docker compose down -v && docker compose up -d
+   cd server && npx prisma migrate dev && npm run db:seed
+```
+
+### 3. Run Development Servers
 
 ```bash
 npm run dev
 ```
 
-## Rebuild shared
+- Client: `http://localhost:5173`
+- Server API: `http://localhost:4000`
+- Swagger UI: `http://localhost:4000/api/docs` (OpenAPI JSON: `/api/docs.json`)
+
+### 4. Typecheck, Build & E2E Verification
+
 ```bash
-npx tsc --project shared/tsconfig.json
+npm run typecheck:client
+npm run typecheck:shared
+npm run build
 ```
 
-This starts the client and server together. The client runs on `http://localhost:5173` and the server listens on `http://localhost:4000`.
+Run PostgreSQL integration / E2E suites from `server/`:
 
-## Project layout
+```bash
+npx tsx src/tests/test-plan1-student-full-flow.ts
+npx tsx src/tests/test-wave2a-core-mobility.ts
+npx tsx src/tests/test-ui08-09-http-swagger.ts
+npx tsx src/tests/test-ui09-charging-flow.ts
+npx tsx src/tests/test-ui08-parking-service.ts
+npx tsx src/tests/test-auth-users-postgres.ts
+npx tsx src/tests/test-muc9-query-hardening.ts
+```
 
-- `client/src/app` — router, routes, permissions, providers
-- `client/src/pages` — role-based page entry points
-- `client/src/features` — domain business logic and API hooks
-- `client/src/services` — reusable HTTP and Socket.IO clients
-- `server/src/modules` — domain module boundaries
-- `server/src/state` — RAM-based application state and initialization
-- `shared/src` — shared constants and event definitions
+---
 
-## Important files to review next
+## Project Layout
 
-1. `server/src/app.js` — HTTP server and Socket.IO bootstrap
-2. `server/src/state/initializeState.js` — seeded in-memory state
-3. `shared/src/events/socketEvents.js` — realtime domain event names
-4. `client/src/app/router.jsx` — client route setup and permissions
-5. `docs/api-contract.md` — request/response contract reference
+- `client/src/app` — router, permissions, and app providers
+- `client/src/pages` & `client/src/features` — UI-01..UI-18 screens, API hooks, and modals
+- `client/src/services` — HTTP (`apiClient`) and Socket.IO clients
+- `server/src/composition-root.ts` — Pure DI wiring for PostgreSQL repositories, services, workers, and routers
+- `server/src/modules` — Domain modules (`auth`, `users`, `hubs`, `vehicles`, `bookings/trips`, `parking`, `charging`, `incidents`, etc.)
+- `server/src/core` — Prisma client, shared Prisma-to-model mappers, auth middleware, errors, Swagger config
+- `server/prisma` — `schema.prisma`, SQL migrations, `seed.ts`, and `test-scenario.md`
+- `shared/src` — Shared enums, error codes, and route/event definitions
 
-> Data is kept in server RAM only. It resets whenever the Node process restarts.
+## Key Entry Points
+
+1. `server/src/app.js` — Express router mount (`/api/v1`), Swagger UI, and Socket.IO bootstrap
+2. `server/src/composition-root.ts` — Dependency injection wiring for PostgreSQL modules
+3. `server/prisma/schema.prisma` & `server/prisma/seed.ts` — Database schema and seeded test fixtures
+4. `server/prisma/test-scenario.md` — Seeded IDs and step-by-step Swagger test scenarios
+5. `client/src/app/router.jsx` — Frontend routes and RBAC guards
+6. `docs/architecture.md` & `docs/api-structure.md` — System design & API structure notes

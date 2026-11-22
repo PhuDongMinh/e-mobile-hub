@@ -16,10 +16,9 @@ import {
 } from '@e-mobile-hub/shared/domain/enum';
 import { User } from '../modules/users/user.model';
 import { Hub } from '../modules/hubs/hub.model';
-import { Vehicle, VehicleType } from '../modules/vehicles/vehicle.model';
-import { VehicleReservation, ParkingReservation, ChargingReservation, SmartChargingPolicy } from '../modules/bookings/reservations/reservation.model';
-import { ParkingSpace } from '../modules/parking/parking.model';
-import { ChargingPoint } from '../modules/charging/charging.model';
+import { Vehicle, VehicleReservation, VehicleType } from '../modules/vehicles/vehicle.model';
+import { ParkingReservation, ParkingSpace } from '../modules/parking/parking.model';
+import { ChargingPoint, ChargingReservation, SmartChargingPolicy } from '../modules/charging/charging.model';
 import { Incident } from '../modules/incidents/incident.model';
 import { DispatchOrder, DispatchOrderItem } from '../modules/dispatch/dispatch.model';
 import { Trip } from '../modules/bookings/trips/trip.model';

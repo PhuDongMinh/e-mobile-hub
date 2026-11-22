@@ -16,7 +16,7 @@ import {
 } from '../../core/errors/app.error.js';
 import { AuthUserPayload } from '../../core/auth/auth.middleware.js';
 import { eventBus } from '../../core/events/EventBus.js';
-import { normalizeHubId } from '../hubs/repository/hubs.mock.repo.js';
+import { normalizeHubId } from '../hubs/repository/hubs.prisma.repo.js';
 import { DispatchOrder } from './dispatch.model.js';
 import {
   CreateDispatchOrderRequestDto,

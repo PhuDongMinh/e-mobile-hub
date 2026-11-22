@@ -5,7 +5,7 @@ import { DispatchOrder, DispatchOrderItem } from '../dispatch.model.js';
 import { Hub } from '../../hubs/hub.model.js';
 import { Vehicle, VehicleType } from '../../vehicles/vehicle.model.js';
 import { User } from '../../users/user.model.js';
-import { normalizeHubId } from '../../hubs/repository/hubs.mock.repo.js';
+import { normalizeHubId } from '../../hubs/repository/hubs.prisma.repo.js';
 import { IDispatchRepository } from './dispatch.repo.js';
 
 export class DispatchMockRepository implements IDispatchRepository {
