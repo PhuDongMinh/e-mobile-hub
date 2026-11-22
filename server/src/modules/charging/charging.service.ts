@@ -966,7 +966,7 @@ export class ChargingService {
     this.assertReservationAccess(reservation, actor);
 
     let session = await this.chargingRepo.findSessionByReservationId(reservation.id);
-    const linkedParking = reservation.parkingReservationId
+    let linkedParking = reservation.parkingReservationId
       ? await this.parkingRepo.findReservationById(reservation.parkingReservationId)
       : null;
 
@@ -980,11 +980,13 @@ export class ChargingService {
       isAfter(now, holdDeadline)
     ) {
       reservation = await this.expireChargingReservation(reservation, linkedParking, now);
+      if (linkedParking) linkedParking = await this.parkingRepo.findReservationById(linkedParking.id);
     }
 
-    const [hub, charger] = await Promise.all([
+    const [hub, charger, parkingSession] = await Promise.all([
       this.chargingRepo.findHubById(reservation.hubId),
       this.chargingRepo.findChargerById(reservation.chargingPointId),
+      linkedParking ? this.parkingRepo.findSessionByReservationId(linkedParking.id) : null,
     ]);
     const slotId = linkedParking?.parkingSpaceId ?? charger?.parkingSpaceId ?? null;
     const space = slotId ? await this.parkingRepo.findParkingSpaceById(slotId) : null;
@@ -1035,6 +1037,12 @@ export class ChargingService {
       reservationId: reservation.id,
       parkingReservationId: linkedParking?.id ?? reservation.parkingReservationId ?? null,
       parkingBookingCode: linkedParking?.bookingCode ?? null,
+      linkedParking: linkedParking ? {
+        status: linkedParking.status,
+        vehicleCategory: linkedParking.vehicleCategory,
+        checkedIn: Boolean(parkingSession?.checkInAt),
+        checkedOut: Boolean(parkingSession?.checkOutAt),
+      } : null,
       origin: linkedParking?.origin,
       chargingSessionId: session?.id ?? null,
       status: currentStatus,
@@ -1539,6 +1547,8 @@ export class ChargingService {
     let chosenPair: { charger: ChargingPoint; space: ParkingSpace } | null = null;
     for (const pair of candidates) {
       if (!pair.space) continue;
+      if (linkedParking && pair.space.allowedVehicleType !== linkedParking.vehicleCategory &&
+        pair.space.id !== oldSpace?.id) continue;
       const ok = await this.isPairFreeForWindow(
         pair.charger,
         pair.space,

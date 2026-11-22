@@ -1,0 +1,22 @@
+{
+  "name": "@e-mobile-hub/student-simulator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "k6 run scenarios/ride.ts",
+    "mixed": "k6 run scenarios/mixed.ts",
+    "load": "k6 run scenarios/mixed.ts -e SIM_PROFILE=baseline -e SIM_CONFIG=../config/load-baseline.json",
+    "report": "node --import tsx scripts/report.ts",
+    "smoke": "k6 run scenarios/smoke.ts",
+    "prepare:accounts": "node --import tsx scripts/export-accounts.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tools.json",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/k6": "^2.3.1"
+  }
+}

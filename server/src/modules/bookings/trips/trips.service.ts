@@ -247,7 +247,7 @@ export class TripsService {
     }
 
     const [availableBays, allHubs] = await Promise.all([
-      this.repo.findAvailableReturnSpaces(returnHub.id),
+      this.repo.findAvailableReturnSpaces(returnHub.id, trip.vehicle?.vehicleType?.category),
       this.repo.listActiveHubs(),
     ]);
 

@@ -1,5 +1,5 @@
 import type { Prisma } from '../../src/generated/prisma/index.js';
-import { Role, UserStatus } from '../../src/generated/prisma/index.js';
+import { Role, UserStatus } from '@e-mobile-hub/shared/domain/enum';
 import { BASELINE_TIME, relativeOffset } from './seed-time.js';
 
 // Explicit seed records. Edit this file, then run the database seed to apply changes.

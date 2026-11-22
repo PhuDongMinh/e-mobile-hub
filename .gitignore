@@ -33,6 +33,8 @@ pids
 *.pid
 *.seed
 *.pid.lock
+/tools/student-simulator/output/
+/tools/student-simulator/.local/
 
 # Environment variables
 **/.env
