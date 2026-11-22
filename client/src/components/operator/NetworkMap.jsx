@@ -56,6 +56,8 @@ function HubMarker({ hub, selected, onSelect }) {
   );
 }
 
+const TILE_URL = import.meta.env.VITE_MAP_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+
 const FLOW_STYLE = {
   transit: { color: '#13281e', weight: 2 },
   accepted: { color: '#13281e', weight: 2, dashArray: '8 6' },
@@ -92,7 +94,7 @@ export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, 
       <AttributionControl position="bottomright" prefix={false} />
       {/* CHANGED: Switch from CARTO (which shows API KEY REQUIRED watermark) to OpenStreetMap tiles like HubMap.jsx */}
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         maxZoom={19}
       />
@@ -112,7 +114,7 @@ export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, 
             key={m.id}
             center={at(a, b, m.progress)}
             radius={3.5}
-            pathOptions={{ color: '#fff', weight: 1, fillColor: '#057a0e', fillOpacity: 1 }}
+            pathOptions={{ color: '#fff', weight: 1, fillColor: m.color ?? '#057a0e', fillOpacity: 1 }}
             interactive={false}
           />
         );
