@@ -725,25 +725,31 @@ export function runScenarioSimulation(
     const cTarget = coordinatedHubs.find((h) => h.id === targetBase.id);
     const beforeTargetAvail = cTarget.vehiclesAvailable;
 
-    const minSafeTarget = Math.max(1, Math.ceil(targetBase.fleet * 0.3));
-    let needed =
-      unserved > 0
-        ? unserved + Math.ceil(targetBase.fleet * 0.2)
-        : Math.max(0, minSafeTarget - cTarget.vehiclesAvailable);
-    needed = Math.max(needed, Math.max(0, minSafeTarget - cTarget.vehiclesAvailable));
-    const maxReceivableBays = Math.max(0, cTarget.parkingTotal - cTarget.parkingUsed);
-    needed = Math.min(needed, maxReceivableBays);
-
     const donors = coordinatedHubs
       .filter((h) => h.id !== cTarget.id && h.vehiclesAvailable > 1)
       .sort((a, b) => {
         const utilA = a.parkingTotal ? a.parkingUsed / a.parkingTotal : 0;
         const utilB = b.parkingTotal ? b.parkingUsed / b.parkingTotal : 0;
-        const overA = utilA >= 0.9 ? 1 : 0;
-        const overB = utilB >= 0.9 ? 1 : 0;
-        if (overA !== overB) return overB - overA;
+        if (Math.abs(utilB - utilA) > 0.01) return utilB - utilA;
         return distanceKm(cTarget, a) - distanceKm(cTarget, b);
       });
+
+    const excessNeeded = donors.reduce((sum, d) => {
+      const shortageRatio = (d.settings?.shortageBelow ?? DEFAULT_SETTINGS.shortageBelow) / 100;
+      const keepSafe = Math.max(1, Math.ceil(d.fleet * Math.max(shortageRatio, 0.25)));
+      const spare = Math.max(0, d.vehiclesAvailable - keepSafe);
+      const excessParking = Math.max(0, d.parkingUsed - Math.floor(d.parkingTotal * 0.93));
+      return sum + Math.min(spare, excessParking);
+    }, 0);
+
+    const minSafeTarget = Math.max(1, Math.ceil(targetBase.fleet * 0.3));
+    let needed =
+      unserved > 0
+        ? unserved + Math.ceil(targetBase.fleet * 0.2)
+        : Math.max(0, minSafeTarget - cTarget.vehiclesAvailable);
+    needed = Math.max(needed, excessNeeded, Math.max(0, minSafeTarget - cTarget.vehiclesAvailable));
+    const maxReceivableBays = Math.max(0, cTarget.parkingTotal - cTarget.parkingUsed);
+    needed = Math.min(needed, maxReceivableBays);
 
     let totalMoved = 0;
     const movesByDonor = new Map();
