@@ -2,6 +2,8 @@
 // All n × 24 hourly seeds and test cases are derived up front and locked before playback (main flow 7–12),
 // so replaying a session, a day or an hour with the same master seed gives the same frames (A5 / A6).
 
+import { DEFAULT_SETTINGS, isShort } from './networkService.js';
+
 export const MAX_DAYS = 14;
 
 export const EVENT_TYPES = {
@@ -570,5 +572,412 @@ export function partialTotals(run, upTo) {
         }, peak),
       { value: 0, at: 0 },
     ),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Targeted 3-State What-if Scenarios (UC-14: Metro Surge & Full Parking)
+// ---------------------------------------------------------------------------
+
+/** Bounding box covering Khu đô thị ĐHQG-HCM (Làng Đại học) & Thủ Đức metro corridor. */
+export const LANG_DAI_HOC_BOUNDS = [
+  [10.842, 106.762],
+  [10.896, 106.824],
+];
+
+export function isInLangDaiHoc(hub) {
+  return (
+    hub.lat >= LANG_DAI_HOC_BOUNDS[0][0] &&
+    hub.lat <= LANG_DAI_HOC_BOUNDS[1][0] &&
+    hub.lng >= LANG_DAI_HOC_BOUNDS[0][1] &&
+    hub.lng <= LANG_DAI_HOC_BOUNDS[1][1]
+  );
+}
+
+export const SCENARIO_TYPES = {
+  METRO_SURGE: {
+    id: 'METRO_SURGE',
+    label: 'Metro demand surge',
+    shortLabel: 'Metro surge',
+    description: 'Peak-hour passenger surge at a transit hub depletes available vehicles and creates unserved demand.',
+  },
+  HUB_FULL_PARKING: {
+    id: 'HUB_FULL_PARKING',
+    label: 'Full parking capacity',
+    shortLabel: 'Full parking',
+    description: 'Target hub reaches 100% parking occupancy while incoming returns and private vehicles continue arriving.',
+  },
+};
+
+export function distanceKm(a, b) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h = sinLat * sinLat + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+const formatDist = (km) => (km < 1 ? `${Math.round(km * 1000)}m` : `${km.toFixed(1)} km`);
+
+function cloneHubs(hubs, scale = 1) {
+  const k = Math.max(1, Number(scale) || 1);
+  return hubs.map((h) => ({
+    ...h,
+    fleet: h.fleet * k,
+    vehiclesAvailable: h.vehiclesAvailable * k,
+    parkingTotal: h.parkingTotal * k,
+    parkingUsed: Math.min(h.parkingTotal * k, h.parkingUsed * k),
+    simTone: null,
+    simLabel: null,
+  }));
+}
+
+function summarizeState(hubs, extra = {}) {
+  const fleet = hubs.reduce((a, h) => a + h.fleet, 0);
+  const available = hubs.reduce((a, h) => a + h.vehiclesAvailable, 0);
+  const parkingTotal = hubs.reduce((a, h) => a + h.parkingTotal, 0);
+  const parkingUsed = hubs.reduce((a, h) => a + h.parkingUsed, 0);
+  const stressedCount = hubs.filter(
+    (h) =>
+      h.simTone === 'stressed' ||
+      isShort(h) ||
+      (h.parkingTotal > 0 && h.parkingUsed / h.parkingTotal >= 0.95),
+  ).length;
+  return {
+    fleet,
+    available,
+    parkingTotal,
+    parkingUsed,
+    parkingPct: parkingTotal ? Math.round((parkingUsed / parkingTotal) * 100) : 0,
+    stressedCount,
+    unservedStudents: 0,
+    blockedArrivals: 0,
+    ...extra,
+  };
+}
+
+/**
+ * Runs an isolated 3-state What-if simulation (Baseline -> Stressed -> Coordinated)
+ * on a cloned snapshot without mutating live resources.
+ */
+export function runScenarioSimulation(
+  snapshot,
+  { scenarioType, targetHubId, intensity, timeWindow = '07:00 – 09:00', campusOnly = true, fleetScale = 1 },
+) {
+  const sourceHubs = (snapshot.hubs ?? []).filter((h) => h.status !== 'DEACTIVATED');
+  const campusHubs = campusOnly ? sourceHubs.filter(isInLangDaiHoc) : sourceHubs;
+  const activeHubs = campusHubs.length >= 2 ? campusHubs : sourceHubs;
+
+  const baselineHubs = cloneHubs(activeHubs, fleetScale);
+  const targetBase = baselineHubs.find((h) => h.id === targetHubId) ?? baselineHubs[0];
+  if (!targetBase) return null;
+
+  const baselineState = {
+    hubs: baselineHubs,
+    flows: [],
+    metrics: summarizeState(baselineHubs),
+  };
+
+  const stressedHubs = cloneHubs(baselineHubs);
+  const recommendations = [];
+  const flows = [];
+
+  if (scenarioType === 'METRO_SURGE') {
+    const demand = Math.max(1, Number(intensity) || 20);
+    const sTarget = stressedHubs.find((h) => h.id === targetBase.id);
+    const served = Math.min(sTarget.vehiclesAvailable, demand);
+    const unserved = Math.max(0, demand - served);
+
+    sTarget.vehiclesAvailable -= served;
+    sTarget.fleet = Math.max(sTarget.vehiclesAvailable, sTarget.fleet - served);
+    sTarget.parkingUsed = Math.max(0, sTarget.parkingUsed - served);
+    sTarget.simTone = 'stressed';
+    sTarget.simLabel = unserved > 0 ? `Short ${unserved}` : `${sTarget.vehiclesAvailable} left`;
+
+    // Riders leaving target hub ride to nearby campus/study hubs, occupying bays there
+    const destinations = stressedHubs
+      .filter((h) => h.id !== sTarget.id)
+      .sort((a, b) => distanceKm(sTarget, a) - distanceKm(sTarget, b));
+    if (destinations.length > 0 && served > 0) {
+      let left = served;
+      destinations.forEach((d, idx) => {
+        if (left <= 0) return;
+        const share = idx === destinations.length - 1 ? left : Math.ceil(left / 2);
+        const add = Math.min(share, Math.max(0, d.parkingTotal - d.parkingUsed));
+        d.parkingUsed += add;
+        d.fleet += add;
+        d.vehiclesAvailable += add;
+        left -= add;
+      });
+    }
+
+    const stressedState = {
+      hubs: stressedHubs,
+      flows: [],
+      metrics: summarizeState(stressedHubs, { unservedStudents: unserved }),
+    };
+
+    // Recommendation Engine: pull surplus vehicles from nearest hubs keeping donors safe
+    const coordinatedHubs = cloneHubs(stressedHubs);
+    const cTarget = coordinatedHubs.find((h) => h.id === targetBase.id);
+    const beforeTargetAvail = cTarget.vehiclesAvailable;
+
+    const minSafeTarget = Math.max(1, Math.ceil(targetBase.fleet * 0.3));
+    let needed =
+      unserved > 0
+        ? unserved + Math.ceil(targetBase.fleet * 0.2)
+        : Math.max(0, minSafeTarget - cTarget.vehiclesAvailable);
+    needed = Math.max(needed, Math.max(0, minSafeTarget - cTarget.vehiclesAvailable));
+    const maxReceivableBays = Math.max(0, cTarget.parkingTotal - cTarget.parkingUsed);
+    needed = Math.min(needed, maxReceivableBays);
+
+    const donors = coordinatedHubs
+      .filter((h) => h.id !== cTarget.id && h.vehiclesAvailable > 1)
+      .sort((a, b) => {
+        const utilA = a.parkingTotal ? a.parkingUsed / a.parkingTotal : 0;
+        const utilB = b.parkingTotal ? b.parkingUsed / b.parkingTotal : 0;
+        const overA = utilA >= 0.9 ? 1 : 0;
+        const overB = utilB >= 0.9 ? 1 : 0;
+        if (overA !== overB) return overB - overA;
+        return distanceKm(cTarget, a) - distanceKm(cTarget, b);
+      });
+
+    let totalMoved = 0;
+    const movesByDonor = new Map();
+    const applyMove = (donor, qty) => {
+      if (qty <= 0) return;
+      donor.vehiclesAvailable -= qty;
+      donor.fleet = Math.max(donor.vehiclesAvailable, donor.fleet - qty);
+      donor.parkingUsed = Math.max(0, donor.parkingUsed - qty);
+
+      cTarget.vehiclesAvailable += qty;
+      cTarget.fleet += qty;
+      cTarget.parkingUsed = Math.min(cTarget.parkingTotal, cTarget.parkingUsed + qty);
+      needed -= qty;
+      totalMoved += qty;
+      movesByDonor.set(donor.id, (movesByDonor.get(donor.id) ?? 0) + qty);
+    };
+
+    // Pass 1: pull excess above 92% parking utilization so overloaded neighbors drop out of risk too
+    for (const donor of donors) {
+      if (needed <= 0) break;
+      const shortageRatio = (donor.settings?.shortageBelow ?? DEFAULT_SETTINGS.shortageBelow) / 100;
+      const keepSafe = Math.max(1, Math.ceil(donor.fleet * Math.max(shortageRatio, 0.25)));
+      const spare = Math.max(0, donor.vehiclesAvailable - keepSafe);
+      const excessParking = Math.max(0, donor.parkingUsed - Math.floor(donor.parkingTotal * 0.92));
+      const qty = Math.min(spare, excessParking, needed);
+      applyMove(donor, qty);
+    }
+
+    // Pass 2: if still needed, pull evenly across nearest remaining donors keeping each safe
+    for (let i = 0; i < donors.length && needed > 0; i += 1) {
+      const donor = donors[i];
+      const shortageRatio = (donor.settings?.shortageBelow ?? DEFAULT_SETTINGS.shortageBelow) / 100;
+      const keepSafe = Math.max(1, Math.ceil(donor.fleet * Math.max(shortageRatio, 0.25)));
+      const spare = Math.max(0, donor.vehiclesAvailable - keepSafe);
+      const slice = Math.ceil(needed / (donors.length - i));
+      const qty = Math.min(spare, slice, needed);
+      applyMove(donor, qty);
+    }
+
+    for (const donor of donors) {
+      const qty = movesByDonor.get(donor.id) ?? 0;
+      if (qty <= 0) continue;
+      const beforeDonorAvail = stressedHubs.find((h) => h.id === donor.id)?.vehiclesAvailable ?? (donor.vehiclesAvailable + qty);
+      donor.simTone = 'coordinated';
+      donor.simLabel = `Sent ${qty} (${beforeDonorAvail} → ${donor.vehiclesAvailable})`;
+
+      const dist = distanceKm(donor, cTarget);
+      recommendations.push({
+        id: `REC-MOVE-${donor.id}-${cTarget.id}`,
+        type: 'REDISTRIBUTE_VEHICLES',
+        fromHubId: donor.id,
+        fromHubName: donor.name,
+        toHubId: cTarget.id,
+        toHubName: cTarget.name,
+        quantity: qty,
+        distanceKm: dist,
+        message: `Move ${qty} e-bikes from ${donor.name} (${donor.code}) → ${cTarget.name} (${cTarget.code}) (${formatDist(dist)}) before ${timeWindow.split('–')[0].trim()}.`,
+      });
+      flows.push({
+        from: donor.id,
+        to: cTarget.id,
+        kind: 'rebalance',
+        quantity: qty,
+        label: `Move ${qty} e-bikes`,
+      });
+    }
+
+    const unservedAfter = Math.max(0, unserved - totalMoved);
+    cTarget.simTone = unservedAfter > 0 && totalMoved === 0 ? 'stressed' : 'coordinated';
+    cTarget.simLabel =
+      totalMoved > 0 ? `+${totalMoved} bikes (${beforeTargetAvail} → ${cTarget.vehiclesAvailable})` : 'Balanced';
+
+    const coordinatedState = {
+      hubs: coordinatedHubs,
+      flows,
+      metrics: summarizeState(coordinatedHubs, { unservedStudents: unservedAfter }),
+    };
+
+    return {
+      scenarioType,
+      targetHubId: targetBase.id,
+      targetHubName: targetBase.name,
+      intensity: demand,
+      timeWindow,
+      fleetScale,
+      baselineState,
+      stressedState,
+      coordinatedState,
+      recommendations,
+    };
+  }
+
+  // Scenario 2: HUB_FULL_PARKING
+  const incoming = Math.max(1, Number(intensity) || 15);
+  const sTarget = stressedHubs.find((h) => h.id === targetBase.id);
+  sTarget.parkingUsed = sTarget.parkingTotal;
+  sTarget.simTone = 'stressed';
+  sTarget.simLabel = `${sTarget.parkingTotal}/${sTarget.parkingTotal} · FULL`;
+
+  const stressedState = {
+    hubs: stressedHubs,
+    flows: [],
+    metrics: summarizeState(stressedHubs, { blockedArrivals: incoming }),
+  };
+
+  const coordinatedHubs = cloneHubs(stressedHubs);
+  const cTarget = coordinatedHubs.find((h) => h.id === targetBase.id);
+
+  // Step 1: Evacuate idle shared vehicles from target hub to nearby hubs with free bays
+  const nearbyHubs = coordinatedHubs
+    .filter((h) => h.id !== cTarget.id)
+    .sort((a, b) => distanceKm(cTarget, a) - distanceKm(cTarget, b));
+
+  const alertRatio = (cTarget.settings?.capacityAlert ?? DEFAULT_SETTINGS.capacityAlert) / 100;
+  const targetSafeCap = Math.floor(cTarget.parkingTotal * alertRatio);
+  let needToFree = Math.min(cTarget.vehiclesAvailable, Math.max(1, cTarget.parkingUsed - targetSafeCap));
+  let evacuated = 0;
+
+  for (const evacDest of nearbyHubs) {
+    if (needToFree <= 0) break;
+    const safeNeighborCap = Math.max(evacDest.parkingUsed, Math.floor(evacDest.parkingTotal * 0.94));
+    const destFree = Math.max(0, safeNeighborCap - evacDest.parkingUsed);
+    const evacQty = Math.min(needToFree, destFree);
+    if (evacQty <= 0) continue;
+
+    const beforeDestAvail = stressedHubs.find((h) => h.id === evacDest.id)?.vehiclesAvailable ?? evacDest.vehiclesAvailable;
+    const beforeDestUsed = stressedHubs.find((h) => h.id === evacDest.id)?.parkingUsed ?? evacDest.parkingUsed;
+
+    cTarget.vehiclesAvailable -= evacQty;
+    cTarget.fleet = Math.max(cTarget.vehiclesAvailable, cTarget.fleet - evacQty);
+    cTarget.parkingUsed = Math.max(0, cTarget.parkingUsed - evacQty);
+
+    evacDest.vehiclesAvailable += evacQty;
+    evacDest.fleet += evacQty;
+    evacDest.parkingUsed = Math.min(evacDest.parkingTotal, evacDest.parkingUsed + evacQty);
+    evacDest.simTone = 'coordinated';
+    evacDest.simLabel = `Vehicles ${beforeDestAvail}→${evacDest.vehiclesAvailable} · Bays ${beforeDestUsed}→${evacDest.parkingUsed}/${evacDest.parkingTotal}`;
+    needToFree -= evacQty;
+    evacuated += evacQty;
+
+    const dist = distanceKm(cTarget, evacDest);
+    recommendations.push({
+      id: `REC-EVAC-${cTarget.id}-${evacDest.id}`,
+      type: 'REDISTRIBUTE_VEHICLES',
+      fromHubId: cTarget.id,
+      fromHubName: cTarget.name,
+      toHubId: evacDest.id,
+      toHubName: evacDest.name,
+      quantity: evacQty,
+      distanceKm: dist,
+      message: `Evacuate ${evacQty} idle shared vehicles from ${cTarget.name} → ${evacDest.name} (${formatDist(dist)}) to free ${evacQty} parking bays.`,
+    });
+    flows.push({
+      from: cTarget.id,
+      to: evacDest.id,
+      kind: 'rebalance',
+      quantity: evacQty,
+      label: `Move ${evacQty} e-bikes`,
+    });
+  }
+
+  // Step 2: Redirect incoming arrivals to nearby hubs with safe free parking capacity
+  let remainingIncoming = incoming;
+  let redirected = 0;
+  for (const neighbor of nearbyHubs) {
+    if (remainingIncoming <= 0) break;
+    const redirectCapRatio = Math.max(0.94, (neighbor.settings?.redirectAt ?? DEFAULT_SETTINGS.redirectAt) / 100);
+    const safeMax = Math.max(neighbor.parkingUsed, Math.floor(neighbor.parkingTotal * redirectCapRatio));
+    const freeSlots = Math.max(0, safeMax - neighbor.parkingUsed);
+    const qty = Math.min(remainingIncoming, freeSlots);
+    if (qty <= 0) continue;
+
+    const baseNeighborUsed = stressedHubs.find((h) => h.id === neighbor.id)?.parkingUsed ?? neighbor.parkingUsed;
+    const beforeNeighborAvail = stressedHubs.find((h) => h.id === neighbor.id)?.vehiclesAvailable ?? neighbor.vehiclesAvailable;
+    neighbor.parkingUsed += qty;
+    neighbor.simTone = 'coordinated';
+    const hadEvacBikes = neighbor.vehiclesAvailable !== beforeNeighborAvail;
+    neighbor.simLabel = hadEvacBikes
+      ? `Vehicles ${beforeNeighborAvail}→${neighbor.vehiclesAvailable} · Bays ${baseNeighborUsed}→${neighbor.parkingUsed}/${neighbor.parkingTotal}`
+      : `+${qty} arrivals · Bays ${baseNeighborUsed}→${neighbor.parkingUsed}/${neighbor.parkingTotal}`;
+    remainingIncoming -= qty;
+    redirected += qty;
+
+    const dist = distanceKm(cTarget, neighbor);
+    recommendations.push({
+      id: `REC-REDIRECT-${cTarget.id}-${neighbor.id}`,
+      type: 'REDIRECT_USERS',
+      fromHubId: cTarget.id,
+      fromHubName: cTarget.name,
+      toHubId: neighbor.id,
+      toHubName: neighbor.name,
+      quantity: qty,
+      distanceKm: dist,
+      message: `Redirect ${qty} incoming arrivals from ${cTarget.name} to ${neighbor.name} (${formatDist(dist)} away, ${freeSlots} safe bays free).`,
+    });
+    flows.push({
+      from: cTarget.id,
+      to: neighbor.id,
+      kind: 'redirect',
+      quantity: qty,
+      label: `Redirect ${qty} users`,
+    });
+  }
+
+  // Absorb any leftover arrivals only if target hub actually freed bays below alert threshold
+  const targetFreeAfterEvac = Math.max(0, targetSafeCap - cTarget.parkingUsed);
+  const absorbed = Math.min(remainingIncoming, targetFreeAfterEvac);
+  cTarget.parkingUsed += absorbed;
+  remainingIncoming -= absorbed;
+
+  const targetPct = cTarget.parkingTotal ? Math.round((cTarget.parkingUsed / cTarget.parkingTotal) * 100) : 0;
+  cTarget.simTone = targetPct >= 95 ? 'stressed' : 'coordinated';
+  cTarget.simLabel =
+    evacuated > 0
+      ? `${cTarget.parkingUsed}/${cTarget.parkingTotal} bays (${evacuated} freed · ${targetPct}%)`
+      : `${cTarget.parkingUsed}/${cTarget.parkingTotal} bays (${targetPct}%)`;
+
+  const coordinatedState = {
+    hubs: coordinatedHubs,
+    flows,
+    metrics: summarizeState(coordinatedHubs, { blockedArrivals: remainingIncoming }),
+  };
+
+  return {
+    scenarioType,
+    targetHubId: targetBase.id,
+    targetHubName: targetBase.name,
+    intensity: incoming,
+    timeWindow,
+    fleetScale,
+    baselineState,
+    stressedState,
+    coordinatedState,
+    recommendations,
+    summary: { evacuated, redirected, blockedAfter: remainingIncoming },
   };
 }
