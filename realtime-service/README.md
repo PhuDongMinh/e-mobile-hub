@@ -1,47 +1,54 @@
 # Realtime service
 
 ```
-simulator ──> Event Hub [telemetry-in] ──> ASA (semh-asa) ──> Event Hub [telemetry-out] ──> processor ──SSE──> dashboard
-    └── dự phòng khi Azure lỗi ──> fake-azure ──HTTP──> processor
+Backend ──POST /trips──> realtime-service ──> OSRM (lấy tuyến đường)
+                                │
+                                └── mỗi TICK_MS ghi toạ độ xe ──> Postgres [vehicle_telemetry_logs] ──> Dashboard
 ```
 
-| Service | Vai trò | Cổng |
-|---|---|---|
-| `simulator/` | Giả lập cảm biến: sinh 3 hub với xe, ô đỗ, trụ sạc; mỗi 5 giây cập nhật theo luật và gửi khoảng 40 event lên `telemetry-in` | 7071 (`GET /state`) |
-| `azure/` | Query Azure Stream Analytics: chuẩn hoá trạng thái, phát alert (pin yếu, thiết bị lỗi, trụ mất kết nối), thống kê hub theo cửa sổ 5 phút, ghi ra `telemetry-out` | – |
-| `processor/` | Đọc `telemetry-out`, giữ trạng thái và alert của lần chạy mới nhất, đẩy lên dashboard qua SSE | 7072 (dashboard ở `/`) |
-| `fake-azure/` | Thay Azure khi chạy local hoặc khi Azure lỗi | 7070 |
+Mỗi chuyến đặt thành công, Backend gửi `POST /trips`. Service lấy tuyến đường từ OSRM, cho xe chạy dọc tuyến theo `duration` của OSRM, và cứ mỗi `TICK_MS` ghi một dòng vào `vehicle_telemetry_logs` (toạ độ, tốc độ, % pin). Tới đích thì ghi dòng cuối (tốc độ 0) và bỏ chuyến khỏi bộ nhớ.
 
-## Dữ liệu trên từng chặng
+## API
 
-- **simulator → Azure:** 7 loại event (`hub.observed`, `vehicle.observed`, `parking.observed`, `chargingpoint.heartbeat`, `connector.observed`, `charging.progress`, `device.fault`). Chi tiết: [simulator/EVENT_FORMAT.md](simulator/EVENT_FORMAT.md), mẫu: [azure/sample-input.json](azure/sample-input.json).
-- **Azure → processor:** 3 loại message theo `kind`: `state`, `alert` (`LOW_BATTERY` / `DEVICE_FAULT` / `DEVICE_OFFLINE`, trạng thái `RAISED` / `CLEARED`), `hub_stats`. Chi tiết: [azure/README.md](azure/README.md), query: [azure/live-job.asaql](azure/live-job.asaql).
+`POST /trips`
 
-## Chạy với Azure
+```json
+{
+  "id": "trip-1",
+  "vehicleId": "vehicle-1",
+  "vehicleType": "E_BIKE",
+  "input":  { "lat": 10.7721, "lng": 106.6592 },
+  "output": { "lat": 10.879,  "lng": 106.806 }
+}
+```
 
-1. Tạo `simulator/.env` và `processor/.env` từ `.env.example`, dán connection string:
-   - simulator: policy `simulator-send` của hub `telemetry-in`
-   - processor: policy `processor-listen` của hub `telemetry-out`
-2. Trên Portal, **Start** job `semh-asa` (Job output start time: Now).
-3. Chạy:
-   ```bash
-   cd processor && npm install && npm start
-   cd simulator && npm install && npm start
-   ```
-4. Mở http://localhost:7072. `GET /health` có `"eventHub": true` là đã nối được.
-5. Xong thì **Stop** job `semh-asa` (ASA tính tiền theo giờ chạy).
+- `id`: id chuyến, ghi vào cột `trip_id`.
+- `vehicleId`: phải có trong bảng `vehicles`, vì `vehicle_telemetry_logs.vehicle_id` là khoá ngoại.
+- `vehicleType`: `E_BIKE` | `E_MOPED` | `E_MOTORCYCLE`.
 
-Hoặc chạy bằng Docker: `docker compose up` (tự nạp 2 file `.env` nếu có).
+| Mã | Khi nào |
+|---|---|
+| 201 | Đã có tuyến, xe bắt đầu chạy. Trả về `distanceM`, `durationS`, vị trí hiện tại |
+| 400 | Body sai |
+| 404 | `vehicleId` không có trong DB |
+| 409 | Chuyến `id` này đang chạy |
+| 502 | OSRM lỗi hoặc không tìm được đường |
 
-## Test
+`GET /trips`: các chuyến đang chạy cùng tiến độ. `GET /health`.
+
+## Cách tính
+
+- Vị trí: quãng đã đi = `thời gian đã trôi × SPEED_FACTOR / duration × tổng quãng đường`, rồi nội suy trên polyline của OSRM.
+- Pin: lấy `current_battery_soc` của xe lúc bắt đầu, trừ `100 / max_range_km` % cho mỗi km.
+- OSRM demo chỉ cho khoảng 1 request/giây, nên các lần gọi được xếp hàng cách nhau `OSRM_MIN_GAP_MS`.
+
+## Chạy
 
 ```bash
-cd simulator && npm test
-cd processor && npm test
-cd fake-azure && npm test
+cp .env.example .env   # sửa DATABASE_URL
+npm install
+npm start
+npm test
 ```
 
-## Lưu ý
-
-- `.env` chứa key Azure, đã nằm trong `.gitignore`. Không dán key vào `.env.example`.
-- `fake-azure` vẫn sinh khuôn output cũ nên processor bỏ qua (đếm vào `invalid`). Đường dự phòng chỉ dùng lại được khi `fake-azure` ra đúng khuôn của ASA.
+`SPEED_FACTOR=60` cho xe chạy nhanh gấp 60 lần, tiện khi demo.
