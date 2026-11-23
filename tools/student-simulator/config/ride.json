@@ -1,0 +1,36 @@
+{
+  "baseUrl": "http://localhost:4000/api/v1",
+  "students": 5,
+  "accountOffset": 0,
+  "accountsFile": "../.local/accounts.json",
+  "maxDuration": "30m",
+  "gracefulStop": "2m",
+  "requestTimeout": "5s",
+  "readRetries": 1,
+  "maxPages": 100,
+  "ride": {
+    "randomSeed": 261,
+    "thinkTimeSeconds": [
+      1,
+      3
+    ],
+    "cancelProbability": 0.15,
+    "speedKmh": {
+      "E_BIKE": 15,
+      "E_MOPED": 25,
+      "E_MOTORCYCLE": 30
+    },
+    "vehicleLimit": 30,
+    "selectionAttempts": 3,
+    "returnAttempts": 3,
+    "reconcileAttempts": 3,
+    "reconcileDelaySeconds": 1,
+    "pickupHubWeights": {},
+    "destinationHubWeights": {},
+    "vehicleCategoryWeights": {
+      "E_BIKE": 30,
+      "E_MOPED": 30,
+      "E_MOTORCYCLE": 40
+    }
+  }
+}

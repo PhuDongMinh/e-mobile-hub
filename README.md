@@ -9,6 +9,7 @@ Monorepo for the **E-Mobile Hub** campus electric micro-mobility & smart parking
 - `shared/` — Shared TypeScript domain enums, error codes, routes, and socket event contracts
 - `server/prisma/` — PostgreSQL schema (`schema.prisma`), migrations, and deterministic seeder (`seed.ts`)
 - `docs/` — Architecture notes, screen specs, and realtime design docs
+- `tools/student-simulator/` — k6 student simulator for shared rides, private parking, charging and equipment reports, with VU/arrival-rate load profiles. See [commands and configuration](tools/student-simulator/README.md) and [performance testing](tools/student-simulator/LOAD_TESTING.md).
 
 ---
 
@@ -24,7 +25,7 @@ npm install
 
 ### 2. Start PostgreSQL & Seed Demo Data
 
-1. Ensure **Docker Desktop** is running.
+1. Ensure **PostgreSQL** is running (Docker Engine in WSL or Docker Desktop both work).
 2. Create local environment files from the templates:
 ```bash
    cp .env.example .env
@@ -37,6 +38,8 @@ npm install
    npx prisma migrate dev
    npm run db:seed
 ```
+The default seed contains **8 university-village hubs, 4,000 vehicles, 4,620 parking spaces, and 320 charging points**. Site coordinates, inventory settings, source maps, and reseeding behavior are documented in [the seed guide](server/prisma/README.md).
+
 4. *(Optional)* Inspect data in Prisma Studio (`http://localhost:51212`):
 ```bash
    cd server && npx prisma studio
