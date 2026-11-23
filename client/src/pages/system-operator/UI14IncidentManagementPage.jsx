@@ -303,7 +303,8 @@ function IncidentDetail({ inc, network, onToast }) {
       {open && (
         <div className="flex items-center gap-2 border-t border-so-border px-6 py-3">
           <p className="flex-1 text-xs text-so-text-muted">
-            {step < 4 ? `Step ${Math.min(step + 1, 4)} of 4 · ${['review the report', 'classify', 'resources locked', 'dispatch to maintenance'][step]}` : `${inc.team} · ${inc.workDone ? `fix reported: ${inc.workDone}` : inc.blocked ? `blocked: ${inc.blocked}` : inc.status === 'IN_PROGRESS' ? 'repairing' : 'waiting for the team to accept'}`}
+            {/* CHANGED: Fallback to "Maintenance team" when team name is not set so it never shows "undefined" */}
+            {step < 4 ? `Step ${Math.min(step + 1, 4)} of 4 · ${['review the report', 'classify', 'resources locked', 'dispatch to maintenance'][step]}` : `${inc.team || 'Maintenance team'} · ${inc.workDone ? `fix reported: ${inc.workDone}` : inc.blocked ? `blocked: ${inc.blocked}` : inc.status === 'IN_PROGRESS' ? 'repairing' : 'waiting for the team to accept'}`}
           </p>
           {inc.status === 'REPORTED' && (
             <Button variant="ghost" onClick={() => setConfirm(true)}>

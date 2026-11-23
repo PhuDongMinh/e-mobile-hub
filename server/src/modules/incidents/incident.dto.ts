@@ -49,6 +49,8 @@ export interface UpdateIncidentRequestDto {
   incidentStatus?: IncidentStatus | string;
   assignedTo?: string | null;
   teamId?: string | null;
+  // ADDED: Support UI-14 `team` field ("Team A" | "Team B" | "Team C")
+  team?: string | null;
   resolutionResult?: string | null;
   reason?: string | null;
   note?: string | null;

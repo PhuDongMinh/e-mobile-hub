@@ -418,10 +418,23 @@ export class IncidentPrismaRepository implements IIncidentRepository {
       let linkedTaskId: string | null =
         existing.maintenanceTasks[0]?.id ?? null;
 
-      // Automatically create or sync MaintenanceTask when incident is ASSIGNED to maintenance (UI-14 -> UI-17/18)
-      if (
+      // CHANGED: Only route MaintenanceTask to Team B (`user-maintenance-1`) when team is Team B (or unspecified)
+      const normalizedTeam = (params.team ?? '').trim();
+      const assignedToOtherTeam =
+        Boolean(normalizedTeam) && normalizedTeam.toLowerCase() !== 'team b';
+
+      if (assignedToOtherTeam && existing.maintenanceTasks.length > 0) {
+        await tx.maintenanceTask.deleteMany({
+          where: {
+            incidentId: existing.id,
+            status: MaintenanceTaskStatus.ASSIGNED,
+          },
+        });
+        linkedTaskId = null;
+      } else if (
         nextStatus === IncidentStatus.ASSIGNED &&
         resolvedAssigneeId &&
+        !assignedToOtherTeam &&
         existing.maintenanceTasks.length === 0
       ) {
         const taskCount = await tx.maintenanceTask.count();

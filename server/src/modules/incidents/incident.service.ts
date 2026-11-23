@@ -283,12 +283,13 @@ export class IncidentService {
       } else {
         normalizedStatus = st;
       }
-    } else if (dto.assignedTo || dto.teamId) {
+    } else if (dto.assignedTo || dto.teamId || dto.team) {
       normalizedStatus = IncidentStatus.ASSIGNED;
     }
 
     const resolutionText =
       dto.resolutionResult ?? dto.reason ?? dto.note ?? undefined;
+    const selectedTeam = dto.team ?? dto.teamId ?? undefined;
 
     const updated = await this.repo.updateIncidentTx({
       idOrCode,
@@ -296,9 +297,10 @@ export class IncidentService {
         ? { severity: normalizedSeverity }
         : {}),
       ...(normalizedStatus !== undefined ? { status: normalizedStatus } : {}),
-      ...(dto.assignedTo !== undefined || dto.teamId !== undefined
-        ? { assignedTo: dto.assignedTo ?? dto.teamId ?? 'user-maintenance-1' }
+      ...(dto.assignedTo !== undefined || selectedTeam !== undefined
+        ? { assignedTo: dto.assignedTo ?? selectedTeam ?? 'user-maintenance-1' }
         : {}),
+      ...(selectedTeam !== undefined ? { team: selectedTeam } : {}),
       ...(resolutionText !== undefined
         ? { resolutionResult: resolutionText }
         : {}),

@@ -15,17 +15,11 @@ export const ORDER_TAG = {
   closed: ['neutral', 'Closed'],
 };
 
-const FORECAST = [
-  ['14:00–15:00', '6 out · 3 back'],
-  ['15:00–16:00', '7 out · 4 back'],
-  ['16:00–17:30', '9 out · 5 back'],
-];
-const NEED_UNTIL_1730 = 17;
-
 export const orderPath = (code) => `${APP_ROUTES.HO_ORDERS}?id=${code}`;
 export const orderRoute = (o) => (o.direction === 'out' ? `Out → ${o.peer} ${o.peerName}` : `In ← ${o.peer} ${o.peerName}`);
 
-function NeedsYou({ orders }) {
+// CHANGED: Accept dynamic hubCode & demandNeed instead of hardcoded NEED_UNTIL_1730 / HUB.id
+function NeedsYou({ orders, hubCode, demandNeed }) {
   const navigate = useNavigate();
   const pending = orders.find((o) => o.status === 'awaiting');
   const latest = orders
@@ -38,8 +32,8 @@ function NeedsYou({ orders }) {
       bar: 'bg-so-primary',
       caps: 'NEEDS YOU',
       tag: ['info', `New order · ${pending.requestedAt}`],
-      title: `Send ${pending.qty} e-bikes to ${pending.peer} ${pending.peerFull ?? pending.peerName}`,
-      text: `${pending.code} · requested by System Operator ${pending.requestedBy} · ${pending.peer} runs short by ${pending.due} · you still keep ${NEED_UNTIL_1730} for your own demand`,
+      title: `Send ${pending.qty} vehicles to ${pending.peer} ${pending.peerFull ?? pending.peerName}`,
+      text: `${pending.code} · requested by ${pending.requestedBy} · ${pending.peer} runs short by ${pending.due} · target reserve ${demandNeed} vehicles at ${hubCode}`,
       action: ['Review order', 'primary', pending.code],
     };
   } else if (latest?.status === 'rejected') {
@@ -48,7 +42,7 @@ function NeedsYou({ orders }) {
       caps: 'ORDER REJECTED',
       tag: ['neutral', `Rejected · ${latest.rejectedAt}`],
       title: `You rejected ${latest.code} · ${latest.rejectReason}`,
-      text: `System Operator ${latest.requestedBy} was notified and will supply ${latest.peer} from another hub · your e-bikes stay at ${HUB.id}`,
+      text: `${latest.requestedBy} was notified and will supply ${latest.peer} from another hub · your vehicles stay at ${hubCode}`,
       action: [`View ${latest.code}`, 'secondary', latest.code],
     };
   } else if (latest && ['completed', 'partial'].includes(latest.status)) {
@@ -119,12 +113,19 @@ function Donut({ parts, total }) {
 export default function UI12HubResourceDetailPage() {
   const navigate = useNavigate();
   const s = useHo();
-  const spare = Math.max(0, s.available - NEED_UNTIL_1730);
+  // CHANGED: Use live activeHub stats & code/name from PostgreSQL instead of hardcoded HUB constant
+  const hubCode = s.activeHub?.code || s.activeHub?.id || HUB.code;
+  const hubFleet = s.activeHub?.fleet ?? HUB.fleet;
+  const hubParkingTotal = s.activeHub?.parkingTotal ?? HUB.parkingTotal;
+  const hubPortsTotal = s.activeHub?.portsTotal ?? HUB.portsTotal;
+  // CHANGED: Use live demandNeed & spare derived from PostgreSQL hub stock instead of hardcoded 17
+  const demandNeed = s.demandNeed ?? Math.ceil(hubFleet * 0.4);
+  const spare = s.spare ?? Math.max(0, s.available - demandNeed);
   const legend = [
     ['Available', 'ready to ride or send', s.available, 'var(--color-so-text)'],
-    ['Reserved', 'students pick up before 15:00', s.reserved, 'var(--color-so-border-strong)'],
-    ['Charging', 'back above 30% by 15:20', s.charging, 'var(--color-so-warning)'],
-    ...(s.repair ? [['Back for repair', 'marked Unavailable for checks', s.repair, 'var(--color-so-danger)']] : []),
+    ['Reserved', 'held for student pickup', s.reserved, 'var(--color-so-border-strong)'],
+    ['Charging', 'currently charging at hub', s.charging, 'var(--color-so-warning)'],
+    ...(s.repair ? [['Maintenance', 'unavailable for checks', s.repair, 'var(--color-so-danger)']] : []),
   ];
 
   return (
@@ -133,34 +134,34 @@ export default function UI12HubResourceDetailPage() {
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="font-display text-2xl leading-8 font-bold tracking-[-0.3px]">My hub</h2>
         <p className="text-xs text-so-text-secondary">
-          {new Date().toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · you see and act on {HUB.id} only
+          {new Date().toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · you see and act on {hubCode} ({s.activeHub?.name ?? HUB.name}) only
         </p>
       </div>
 
-      <NeedsYou orders={s.orders} />
+      <NeedsYou orders={s.orders} hubCode={hubCode} demandNeed={demandNeed} />
 
       <div className="grid grid-cols-2 divide-x divide-y divide-so-border overflow-hidden rounded-so-lg border border-so-border bg-white lg:grid-cols-4 lg:divide-y-0">
-        <Kpi label="Shared vehicles" value={s.available} of={`/ ${HUB.fleet}`} hint="available now" />
-        <Kpi label="Spare for the next 3 h" value={spare} of="e-bikes" hint={`you need ${NEED_UNTIL_1730} until 17:30`} />
-        <Kpi label="Parking spaces" value={s.parkingUsed} of={`/ ${HUB.parkingTotal}`} hint={`${Math.round((s.parkingUsed / HUB.parkingTotal) * 100)}% in use`} />
+        <Kpi label="Shared vehicles" value={s.available} of={`/ ${hubFleet}`} hint="available now" />
+        <Kpi label="Spare capacity" value={spare} of="vehicles" hint={`reserve target ${demandNeed} (40% fleet)`} />
+        <Kpi label="Parking spaces" value={s.parkingUsed} of={`/ ${hubParkingTotal}`} hint={`${hubParkingTotal ? Math.round((s.parkingUsed / hubParkingTotal) * 100) : 0}% in use`} />
         <Kpi
           label="Charging points"
           value={s.portsOnline}
-          of={`/ ${HUB.portsTotal}`}
-          hint={s.portsOnline === HUB.portsTotal ? 'all online' : `${HUB.portsTotal - s.portsOnline} offline`}
-          hintClass={s.portsOnline === HUB.portsTotal ? 'text-so-available' : 'text-so-danger'}
+          of={`/ ${hubPortsTotal}`}
+          hint={s.portsOnline === hubPortsTotal ? 'all online' : `${hubPortsTotal - s.portsOnline} offline`}
+          hintClass={s.portsOnline === hubPortsTotal ? 'text-so-available' : 'text-so-danger'}
         />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
         <section className="flex min-w-0 flex-1 flex-col gap-4 rounded-so-lg border border-so-border bg-white px-5 py-4">
-          <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">Vehicles at {HUB.id} now</h3>
+          <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">Vehicles at {hubCode} now</h3>
           <div className="flex flex-wrap items-center gap-7">
             <div className="relative size-[150px] shrink-0">
-              <Donut parts={legend.map(([, , n, color]) => [n, color])} total={HUB.fleet} />
+              <Donut parts={legend.map(([, , n, color]) => [n, color])} total={Math.max(1, hubFleet)} />
               <div className="absolute inset-0 grid place-content-center text-center">
                 <p className="font-display text-[34px] leading-8 font-bold tracking-[-0.4px]">{s.available}</p>
-                <p className="mt-1.5 text-xs text-so-text-secondary">of {HUB.fleet} available</p>
+                <p className="mt-1.5 text-xs text-so-text-secondary">of {hubFleet} available</p>
               </div>
             </div>
             <div className="flex flex-1 flex-col gap-2.5">
@@ -176,24 +177,27 @@ export default function UI12HubResourceDetailPage() {
               ))}
             </div>
           </div>
+          {/* CHANGED: Live hub reserve breakdown instead of hardcoded 14:00-17:30 forecast rows */}
           <div className="flex flex-col gap-2 rounded-so-md bg-so-subtle px-4 py-3">
-            <p className="text-[11px] leading-4 font-semibold tracking-[0.6px] text-so-text-secondary">WHY THE SYSTEM ASKED YOU</p>
-            {FORECAST.map(([slot, flow]) => (
-              <div key={slot} className="flex text-[13px] leading-5">
-                <span className="flex-1 text-so-text-secondary">{slot}</span>
-                <span>{flow}</span>
-              </div>
-            ))}
+            <p className="text-[11px] leading-4 font-semibold tracking-[0.6px] text-so-text-secondary">LIVE HUB BALANCE</p>
+            <div className="flex text-[13px] leading-5">
+              <span className="flex-1 text-so-text-secondary">Total fleet at {hubCode}</span>
+              <span>{hubFleet} vehicles</span>
+            </div>
+            <div className="flex text-[13px] leading-5">
+              <span className="flex-1 text-so-text-secondary">Target reserve (40% floor)</span>
+              <span>{demandNeed} vehicles</span>
+            </div>
             <p className="border-t border-so-border pt-1.5 text-[13px] leading-5 font-medium">
-              You need {NEED_UNTIL_1730} until 17:30 → {spare} of your {s.available} are spare
+              Target reserve {demandNeed} → {spare} of your {s.available} available vehicles are spare
             </p>
           </div>
         </section>
 
-        {/* CHANGED: responsive orders panel width */}
+        {/* CHANGED: responsive orders panel width & live hubCode */}
         <section className="flex w-full shrink-0 flex-col overflow-hidden rounded-so-lg border border-so-border bg-white lg:w-[360px] xl:w-[400px]">
           <div className="flex items-center pt-3 pr-2 pb-2 pl-4">
-            <h3 className="flex-1 font-display text-base leading-6 font-bold tracking-[-0.1px]">Orders for {HUB.id}</h3>
+            <h3 className="flex-1 font-display text-base leading-6 font-bold tracking-[-0.1px]">Orders for {hubCode}</h3>
             <Button variant="ghost" onClick={() => navigate(APP_ROUTES.HO_ORDERS)}>
               All orders →
             </Button>

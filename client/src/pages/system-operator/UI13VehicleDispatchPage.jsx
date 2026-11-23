@@ -5,7 +5,8 @@ import { Button, Card, Confirm, Drawer, Field, PageHeader, Segmented, Table, Tab
 // CHANGED: Import refreshNetwork & real Dispatch API helpers
 import { refreshNetwork, useNetwork } from '../../services/networkService.js';
 import { HUB as HO_HUB_INFO } from '../../services/hoStore.js';
-import { act, createDispatchOrderApi, dispatchOrderActionApi, nextOrderCode, useSoStore } from '../../services/soStore.js';
+// CHANGED: Removed unused nextOrderCode fallback import
+import { act, createDispatchOrderApi, dispatchOrderActionApi, useSoStore } from '../../services/soStore.js';
 
 const HO_HUB = HO_HUB_INFO.id;
 
@@ -69,6 +70,9 @@ function OrderDrawer({ hubs, prefill, onClose, onSent }) {
   const [toId, setToId] = useState(prefill?.to ?? active[1]?.id);
   const [kind, setKind] = useState('E-bike');
   const [qty, setQty] = useState(prefill?.qty ?? 1);
+  // ADDED: Track submitting & real API error so 401/403/400 failures are never hidden by fake local RDO-xxx orders
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState(null);
   const network = useNetwork();
   const from = hubs.find((h) => h.id === fromId);
   const to = hubs.find((h) => h.id === toId);
@@ -85,19 +89,22 @@ function OrderDrawer({ hubs, prefill, onClose, onSent }) {
     if (!kinds.includes(kind) && kinds.length) setKind(kinds[0]);
   }, [fromId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // CHANGED: Wire create order to POST /api/v1/dispatch-orders with optimistic fallback
+  // CHANGED: Surface real API errors (e.g. 401/403 when logged in as another role in a shared browser) instead of silently creating fake local RDO-xxx orders
   const send = async () => {
+    setSubmitError(null);
+    setSubmitting(true);
     try {
       const created = await createDispatchOrderApi({ fromId, toId, kind, qty });
       await refreshNetwork();
       onSent(`${created.code} sent — awaiting ${from.operator ?? from.code}`);
-    } catch {
-      const code = nextOrderCode();
-      act({ module: 'Redistribution', action: 'Sent redistribution order', target: code, detail: `${from.code} → ${to.code} · ${qty} ${kind}` }, (s) => {
-        s.seq.order += 1;
-        s.orders.unshift({ code, fromId, toId, kind, qty, moved: 0, status: 'awaiting', operator: from.operator, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), history: [{ at: new Date().toISOString(), text: `Sent to ${from.operator ?? from.code} for acceptance` }] });
-      });
-      onSent(`${code} sent — awaiting ${from.operator ?? from.code}`);
+    } catch (err) {
+      if (err?.status === 401 || err?.status === 403) {
+        setSubmitError('System Operator login required (sys@demo.com). If testing 2 roles at once, open the second role in an Incognito window so browser sessions do not overwrite each other.');
+      } else {
+        setSubmitError(err?.message || 'Failed to create dispatch order on server.');
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -118,15 +125,20 @@ function OrderDrawer({ hubs, prefill, onClose, onSent }) {
       onClose={onClose}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={Boolean(error)} onClick={send}>
-            Send order
+          <Button variant="primary" disabled={Boolean(error) || submitting} onClick={send}>
+            {submitting ? 'Sending…' : 'Send order'}
           </Button>
         </>
       }
     >
+      {submitError && (
+        <div className="rounded-so-md border border-so-danger/30 bg-so-danger-bg px-3.5 py-2.5 text-xs text-so-danger">
+          {submitError}
+        </div>
+      )}
       <Field label="From (source hub)" hint={fb && `${from.vehiclesAvailable} available · can spare ${fb.spare} without going below its own forecast`}>
         {select(fromId, setFromId)}
       </Field>
@@ -268,7 +280,9 @@ function OrderDetail({ order, hubs, onClose, onDone }) {
             <li key={i} className="relative text-[13px]">
               <span className="absolute top-1.5 -left-[21px] size-2 rounded-full bg-so-text-secondary" />
               <span className="mr-2 text-xs text-so-text-muted">{new Date(h.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>
-              {h.text}
+              <span className="font-medium">{h.text}</span>
+              {/* ADDED: Subtle second line for rejection/cancellation reason */}
+              {h.detail && <p className="mt-0.5 pl-10 text-xs text-so-text-secondary">Reason: {h.detail}</p>}
             </li>
           ))}
         </ol>
@@ -454,7 +468,8 @@ export default function UI13VehicleDispatchPage() {
           onRowClick={(o) => setDrawer({ order: o.code })}
           empty={orders.length ? 'No orders in this tab.' : 'No orders today — use a suggested pair or New order.'}
           columns={[
-            { key: 'code', label: 'Order', width: 'w-[90px]', render: (o) => <span className={`font-medium ${muted(o) ? 'text-so-text-secondary' : ''}`}>{o.code}</span> },
+            // CHANGED: Widen Order column from w-[90px] to w-[150px] so DO-YYYYMMDD-XXX codes are not clipped
+            { key: 'code', label: 'Order', width: 'w-[150px]', render: (o) => <span className={`font-medium whitespace-nowrap ${muted(o) ? 'text-so-text-secondary' : ''}`}>{o.code}</span> },
             {
               key: 'route',
               label: 'Route',

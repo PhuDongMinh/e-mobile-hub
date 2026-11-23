@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import apiClient from './apiClient.js';
+// ADDED: Import getSession so maintenance technician name is read dynamically from logged-in user
+import { getSession } from './authService.js';
 import { nowHM } from './localStore.js';
 import { refreshNetwork, useNetwork } from './networkService.js';
 import { act, patch, useSoStore } from './soStore.js';
 
 // Maintenance workspace (MT-01, MT-02): Team B's view of the incidents the System Operator dispatched to it
 // on SO-03. Task progress is written back next to the incident, so SO-03 sees accept / blocked / fix reported.
-export const TEAM = { id: 'Team B', code: 'TEAM B', name: 'Field Maintenance B', hubs: 'Mechanical · vehicles' };
-export const ME = 'Phạm Minh Đức';
-const SO = 'Trần Quốc Minh · System Operator';
+export const TEAM = { id: 'Team B', code: 'TEAM B', name: 'Field Maintenance', hubs: 'Vehicles & Hub Equipment' };
+export const getCurrentTechnicianName = () => getSession()?.user?.fullName || 'Maintenance Technician';
+export const ME = 'Maintenance Technician';
+const SO = 'System Operator';
 
 export const PRIORITY = {
   critical: ['Critical', 'text-so-danger', 'bg-so-danger', 0],
@@ -54,9 +57,29 @@ function toTask(inc, progress, hubs) {
   };
 }
 
-// ADDED: Live maintenance tasks cache hydrated from GET /api/v1/maintenance/tasks
+// ADDED: Live maintenance tasks cache + separate detail cache so list/detail fetches never race or wipe ACTIVITY/RESULT
 let cachedApiTasks = null;
+const taskDetailCache = new Map();
 const apiTaskListeners = new Set();
+
+function mergeDetail(mapped, raw) {
+  const detail = taskDetailCache.get(mapped.id);
+  if (!detail || Array.isArray(raw?.activity)) return mapped;
+  return {
+    ...mapped,
+    problem: raw?.description ? mapped.problem : detail.problem,
+    equipment: raw?.equipmentType ? mapped.equipment : detail.equipment,
+    photos: Array.isArray(raw?.photos) && raw.photos.length ? mapped.photos : detail.photos,
+    result: mapped.result ?? detail.result,
+    log: detail.log?.length ? detail.log : mapped.log,
+    acceptedAt: mapped.acceptedAt ?? detail.acceptedAt,
+    startedAt: mapped.startedAt ?? detail.startedAt,
+    blockedAt: mapped.blockedAt ?? detail.blockedAt,
+    blockReason: mapped.blockReason ?? detail.blockReason,
+    blockNote: mapped.blockNote ?? detail.blockNote,
+    completedAt: mapped.completedAt ?? detail.completedAt,
+  };
+}
 
 function mapApiTaskToUi(t) {
   const sev = String(t.severity || t.priority || 'MEDIUM').toLowerCase();
@@ -82,13 +105,20 @@ function mapApiTaskToUi(t) {
     blockReason: t.block?.reason,
     blockNote: t.block?.note,
     completedAt: t.completedAt ? `${day(t.completedAt)} ${hm(t.completedAt)}` : undefined,
+    // ADDED: Keep numeric timestamp so Maintenance notifications sort newest-first
+    updatedTs: Date.parse(t.completedAt || t.block?.blockedAt || t.startedAt || t.acceptedAt || t.assignedAt || '') || 0,
     result: t.result?.text ?? null,
-    log: (t.activity ?? []).map((a) => ({
-      at: hm(a.at),
-      title: String(a.status || '').replace(/_/g, ' '),
-      who: a.actorName || 'Technician',
-      text: a.note || '',
-    })),
+    log: (t.activity ?? []).map((a) => {
+      // CHANGED: Capitalize first letter of activity status (Assigned, Accepted, In progress, Blocked, Completed)
+      const rawTitle = String(a.status || '').replace(/_/g, ' ').trim();
+      const title = rawTitle ? rawTitle.charAt(0).toUpperCase() + rawTitle.slice(1).toLowerCase() : 'Updated';
+      return {
+        at: hm(a.at),
+        title,
+        who: a.actorName || 'Technician',
+        text: a.note || '',
+      };
+    }),
     fromApi: true,
   };
 }
@@ -104,7 +134,7 @@ export async function refreshMaintenanceTasks() {
       ...(assigned?.data ?? []),
       ...(inProgress?.data ?? []),
       ...(completed?.data ?? []),
-    ].map(mapApiTaskToUi);
+    ].map((raw) => mergeDetail(mapApiTaskToUi(raw), raw));
     cachedApiTasks = list;
     apiTaskListeners.forEach((fn) => fn(list));
     return list;
@@ -118,10 +148,15 @@ export async function fetchMaintenanceTaskDetail(taskId) {
     const res = await apiClient(`/api/v1/maintenance/tasks/${encodeURIComponent(taskId)}`);
     if (!res?.data) return null;
     const mapped = mapApiTaskToUi(res.data);
+    // ADDED: Always cache detail even if list hasn't resolved yet (prevents F5 race wiping ACTIVITY/RESULT)
+    taskDetailCache.set(mapped.id, mapped);
     if (cachedApiTasks) {
       const idx = cachedApiTasks.findIndex((t) => t.id === mapped.id);
       if (idx >= 0) cachedApiTasks[idx] = mapped;
       else cachedApiTasks = [mapped, ...cachedApiTasks];
+      apiTaskListeners.forEach((fn) => fn([...cachedApiTasks]));
+    } else {
+      cachedApiTasks = [mapped];
       apiTaskListeners.forEach((fn) => fn([...cachedApiTasks]));
     }
     return mapped;
@@ -150,7 +185,11 @@ export function useMt(select = (s) => s) {
   const view = useMemo(() => {
     let tasks;
     if (Array.isArray(apiTasks) && apiTasks.length > 0) {
-      tasks = apiTasks;
+      // CHANGED: Exclude tasks whose incident was explicitly dispatched to another team (Team A / Team C)
+      tasks = apiTasks.filter((t) => {
+        const assignedTeam = store.incidents?.[t.incident]?.team;
+        return !assignedTeam || assignedTeam === TEAM.id;
+      });
     } else {
       const hubs = Object.fromEntries((network?.hubs ?? []).map((h) => [h.id, h]));
       const live = (network?.incidents ?? []).filter((i) => i.team === TEAM.id && ['ASSIGNED', 'IN_PROGRESS', 'RESOLVED'].includes(i.status)).map((i) => toTask(i, store.tasks[i.id], hubs));
@@ -158,12 +197,20 @@ export function useMt(select = (s) => s) {
       tasks = [...live, ...history];
     }
 
-    const notifications = tasks
-      .filter((t) => t.status === 'assigned' || t.status === 'completed')
+    const notifications = [...tasks]
+      .filter((t) => ['assigned', 'blocked', 'completed'].includes(t.status))
+      // CHANGED: Sort Maintenance notifications newest-first so newly assigned/completed tasks appear at the top
+      .sort((a, b) => (b.updatedTs ?? 0) - (a.updatedTs ?? 0))
       .map((t) => {
         const id = `${t.id}:${t.status}`;
-        const title = t.status === 'assigned' ? `New task · ${t.incidentLevel}` : `${t.id} completed`;
-        return { id, task: t.id, title, body: `${t.id} ${t.title} at ${t.hub}`, at: String(t.assignedAt).split(' ').pop(), unread: !store.mtSeen.includes(id) };
+        const title =
+          t.status === 'assigned'
+            ? `New task · ${t.incidentLevel}`
+            : t.status === 'blocked'
+              ? `${t.id} blocked`
+              : `${t.id} completed`;
+        const timeText = t.status === 'completed' ? t.completedAt || t.assignedAt : t.status === 'blocked' ? t.blockedAt || t.assignedAt : t.assignedAt;
+        return { id, task: t.id, title, body: `${t.id} ${t.title} at ${t.hub}`, at: String(timeText || '').split(' ').pop(), unread: !store.mtSeen.includes(id) };
       });
     return { tasks, notifications };
   }, [store, network, apiTasks]);
@@ -172,7 +219,7 @@ export function useMt(select = (s) => s) {
 
 function mtAct(id, action, change) {
   const incId = incOf(id);
-  act({ module: 'Incidents', action, target: incId, detail: `${TEAM.id} · ${id}`, actor: ME, role: `Maintenance · ${TEAM.id}` }, (s) => {
+  act({ module: 'Incidents', action, target: incId, detail: `${TEAM.id} · ${id}`, actor: getCurrentTechnicianName(), role: `Maintenance · ${TEAM.id}` }, (s) => {
     const p = (s.tasks[incId] ??= { log: [] });
     change(p, s.incidents[incId] ?? (s.incidents[incId] = {}));
   });
@@ -190,7 +237,8 @@ export const acceptTask = (id, note) => {
     method: 'POST',
     body: JSON.stringify({ note }),
   })
-    .then(() => refreshMaintenanceTasks())
+    // CHANGED: Re-fetch full task detail so ACTIVITY log, acceptedAt & equipmentType update live
+    .then(() => Promise.all([refreshMaintenanceTasks(), fetchMaintenanceTaskDetail(id)]))
     .catch(() => {});
 };
 
@@ -205,7 +253,7 @@ export const startTask = (id, note) => {
     method: 'POST',
     body: JSON.stringify({ note }),
   })
-    .then(() => refreshMaintenanceTasks())
+    .then(() => Promise.all([refreshMaintenanceTasks(), fetchMaintenanceTaskDetail(id)]))
     .catch(() => {});
 };
 
@@ -222,7 +270,7 @@ export const blockTask = (id, reason, note) => {
     method: 'POST',
     body: JSON.stringify({ reason, note }),
   })
-    .then(() => refreshMaintenanceTasks())
+    .then(() => Promise.all([refreshMaintenanceTasks(), fetchMaintenanceTaskDetail(id)]))
     .catch(() => {});
 };
 
@@ -238,7 +286,7 @@ export const completeTask = (id, result) => {
     method: 'POST',
     body: JSON.stringify({ result }),
   })
-    .then(() => Promise.all([refreshMaintenanceTasks(), refreshNetwork()]))
+    .then(() => Promise.all([refreshMaintenanceTasks(), fetchMaintenanceTaskDetail(id), refreshNetwork()]))
     .catch(() => {});
 };
 

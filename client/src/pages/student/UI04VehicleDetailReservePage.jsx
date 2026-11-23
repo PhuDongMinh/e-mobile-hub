@@ -19,7 +19,16 @@ import {
   formatDistance,
   vehicleType,
 } from '../../services/hubService.js';
-import { HOLD_MINUTES, getDestination, getDropoffHub, reserveVehicle } from '../../services/reservationService.js';
+// CHANGED: Also check active hold / ongoing trip upfront so Reserve is blocked clearly instead of failing after confirmation
+import {
+  HOLD_MINUTES,
+  fetchActiveHold,
+  getActiveHold,
+  getDestination,
+  getDropoffHub,
+  reserveVehicle,
+} from '../../services/reservationService.js';
+import { fetchActiveTrip, getActiveTrip } from '../../services/tripService.js';
 
 const VEHICLE_TONE = { AVAILABLE: 'available', RESERVED: 'reserved', CHARGING: 'charging' };
 const titleCase = (s) => (s ? s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ') : '');
@@ -60,6 +69,9 @@ export default function UI04VehicleDetailReservePage() {
   const [sheet, setSheet] = useState(null);
   const [conflictInfo, setConflictInfo] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  // ADDED: Track student's active hold or ongoing trip
+  const [activeHold, setActiveHold] = useState(getActiveHold);
+  const [activeTrip, setActiveTrip] = useState(getActiveTrip);
 
   const [destination] = useState(getDestination);
   const [pickedDropoff] = useState(getDropoffHub);
@@ -68,12 +80,16 @@ export default function UI04VehicleDetailReservePage() {
   const load = useCallback(async () => {
     setStatus((prev) => (prev === 'ready' ? prev : 'loading'));
     try {
-      const [hubList, vehicleData] = await Promise.all([
+      const [hubList, vehicleData, hold, trip] = await Promise.all([
         fetchHubs(),
         fetchVehicleDetail(id, pickedDropoffId),
+        fetchActiveHold().catch(() => getActiveHold()),
+        fetchActiveTrip().catch(() => getActiveTrip()),
       ]);
       setHubs(hubList);
       setVehicle(vehicleData);
+      setActiveHold(hold);
+      setActiveTrip(trip);
       const pickup = hubList.find((h) => h.id === vehicleData?.currentHubId);
       const destHub =
         hubList.find((h) => h.id === pickedDropoffId) ?? nearestHub(hubList, destination) ?? pickup;
@@ -139,9 +155,12 @@ export default function UI04VehicleDetailReservePage() {
       if (error?.code === ReservationErrorCode.ACTIVE_RESERVATION_EXISTS) {
         setConflictInfo({
           title: 'Active hold or trip already exists',
-          subtitle: error.message,
-          primaryLabel: 'View active reservation',
-          primaryTo: '/student/reservations/active',
+          subtitle: 'Finish or cancel your current vehicle hold/trip before reserving another vehicle.',
+          primaryLabel: activeTrip ? 'View active trip' : 'View active reservation',
+          primaryTo: activeTrip ? '/student/trip' : '/student/reservations/active',
+          // ADDED: Keep vehicle badge as Available since the vehicle itself is not taken
+          vehicleTone: 'available',
+          vehicleBadge: 'Available',
         });
         setSheet('conflict');
       } else if (error?.status) {
@@ -150,6 +169,8 @@ export default function UI04VehicleDetailReservePage() {
           subtitle: error.message || 'Availability changed before the reservation could be confirmed.',
           primaryLabel: 'Choose another vehicle',
           primaryTo: pickupHub ? `/student/hub/${pickupHub.id}/vehicle` : '/student/search',
+          vehicleTone: 'unavailable',
+          vehicleBadge: 'Unavailable',
         });
         setSheet('conflict');
       } else {
@@ -184,7 +205,8 @@ export default function UI04VehicleDetailReservePage() {
       {/* CHANGED: apply hub-scroll thin scrollbar */}
       <div className="hub-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
         <section className="flex flex-col gap-3 rounded-[20px] bg-hub-map p-4">
-          <div className="flex h-16 items-center justify-between bg-hub-surface">
+          {/* CHANGED: remove stray bg-hub-surface bar inside rounded card */}
+          <div className="flex h-16 items-center justify-between">
             <div className="flex size-16 items-center justify-center rounded-full bg-hub-surface">
               <Icon name="bike" size={32} />
             </div>
@@ -246,9 +268,42 @@ export default function UI04VehicleDetailReservePage() {
           </section>
         )}
 
+        {/* ADDED: Block reserving a second vehicle upfront with direct link to current hold/trip */}
+        {(activeTrip || activeHold) && (
+          <section className="flex flex-col gap-2 rounded-[20px] border border-hub-reserved bg-hub-surface p-4">
+            <p className="text-sm leading-[1.4] font-medium text-hub-reserved">
+              {activeTrip ? 'Active trip in progress' : 'Active reservation already exists'}
+            </p>
+            <p className="text-xs leading-[1.45] text-hub-ink-muted">
+              {activeTrip
+                ? 'Return your current vehicle before reserving another one.'
+                : 'Pick up or cancel your current held vehicle before reserving another one.'}
+            </p>
+            <Button
+              size="sm"
+              className="w-fit"
+              onClick={() => navigate(activeTrip ? '/student/trip' : '/student/reservations/active')}
+            >
+              {activeTrip ? 'View active trip' : 'View active reservation'}
+            </Button>
+          </section>
+        )}
+
         <div className="flex flex-col items-center gap-2">
-          <Button className="!h-12" disabled={!isAvailable || batteryInsufficient} onClick={() => setSheet('confirm')}>
-            {!isAvailable ? 'Unavailable' : batteryInsufficient ? 'Insufficient battery' : 'Reserve'}
+          <Button
+            className="!h-12"
+            disabled={!isAvailable || batteryInsufficient || Boolean(activeTrip || activeHold)}
+            onClick={() => setSheet('confirm')}
+          >
+            {!isAvailable
+              ? 'Unavailable'
+              : activeTrip
+                ? 'Return current trip first'
+                : activeHold
+                  ? 'Active reservation exists'
+                  : batteryInsufficient
+                    ? 'Insufficient battery'
+                    : 'Reserve'}
           </Button>
           <p className="text-center text-xs text-hub-ink-muted">The vehicle will be held for 15 minutes.</p>
           <Link to={`/student/incidents?vehicleId=${vehicle.id}`} className="text-sm leading-[1.4] font-medium text-hub-primary-deep">
@@ -264,7 +319,11 @@ export default function UI04VehicleDetailReservePage() {
               {conflictInfo?.title ?? 'Vehicle no longer available'}
             </h2>
             <p className="text-[13px] text-hub-ink-muted">{conflictInfo?.subtitle}</p>
-            <VehicleSummary vehicle={vehicle} tone="unavailable" badge="Unavailable" />
+            <VehicleSummary
+              vehicle={vehicle}
+              tone={conflictInfo?.vehicleTone ?? 'unavailable'}
+              badge={conflictInfo?.vehicleBadge ?? 'Unavailable'}
+            />
             <Button onClick={() => navigate(conflictInfo?.primaryTo ?? '/student/search')}>
               {conflictInfo?.primaryLabel ?? 'Choose another vehicle'}
             </Button>

@@ -1,8 +1,11 @@
 // UI-09 Private EV Charging service wired to PostgreSQL endpoints (/api/v1/charging/*).
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
+import { APP_ROUTES } from '../app/routes.js';
 import apiClient, { ApiError } from './apiClient.js';
 import { AUTH_SESSION_EVENT, getSession } from './authService.js';
 import { refreshActiveParkingSummary } from './parkingService.js';
+// ADDED: Push live student notifications on charging book / stop / cancel
+import { pushNotification } from './studentStore.js';
 import { MINUTE, toIsoOffsetVn } from '../utils/time.js';
 
 export const PORT_HOLD_MINUTES = 10;
@@ -208,6 +211,14 @@ export async function submitCharging({
       }),
     });
     syncBothCachesAfterMutation();
+    // ADDED: Notify student when charging reservation is confirmed
+    const sid = res.data?.id ?? res.data?.reservationId;
+    pushNotification({
+      title: `Charging booked · ${res.data?.chargerCode ?? 'Charger'}`,
+      body: `${res.data?.hubName ?? 'Hub'} · Tap to view session details.`,
+      to: sid ? `${APP_ROUTES.CHARGING}/${encodeURIComponent(sid)}` : APP_ROUTES.MY_RESERVATIONS,
+      dedupeKey: `charge:${sid ?? start}:CONFIRMED`,
+    });
     return res.data;
   } catch (error) {
     if (error instanceof ApiError && error.status === 409) {
@@ -261,12 +272,26 @@ export async function plugInSession(id) {
 export async function stopSession(id) {
   const res = await apiClient(API_V1_ROUTES.CHARGING_API.STOP(id), { method: 'POST' });
   syncBothCachesAfterMutation();
+  // ADDED: Notify student when charging session stops
+  pushNotification({
+    title: 'Charging session completed',
+    body: 'Charging stopped and port released.',
+    to: `${APP_ROUTES.CHARGING}/${encodeURIComponent(id)}`,
+    dedupeKey: `charge:${id}:COMPLETED`,
+  });
   return res.data;
 }
 
 export async function cancelSession(id) {
   const res = await apiClient(API_V1_ROUTES.CHARGING_API.CANCEL(id), { method: 'POST' });
   syncBothCachesAfterMutation();
+  // ADDED: Notify student when charging reservation is cancelled
+  pushNotification({
+    title: 'Charging reservation cancelled',
+    body: 'Your charging slot has been released.',
+    to: APP_ROUTES.MY_RESERVATIONS,
+    dedupeKey: `charge:${id}:CANCELLED`,
+  });
   return res.data;
 }
 

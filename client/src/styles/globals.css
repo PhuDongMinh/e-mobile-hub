@@ -61,9 +61,9 @@
   --radius-hub-card: 20px;
 }
 
-/* CHANGED: use light color-scheme so Windows scrollbars and native selects render light instead of thick black bars */
+/* CHANGED: use "only light" color-scheme so Windows scrollbars stay light AND browser Auto Dark Mode never force-inverts the app */
 :root {
-  color-scheme: light;
+  color-scheme: only light;
   font-family: Inter, system-ui, sans-serif;
 }
 

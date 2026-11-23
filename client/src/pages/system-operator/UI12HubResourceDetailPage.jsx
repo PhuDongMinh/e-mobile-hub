@@ -39,13 +39,18 @@ const VEHICLE_STATE = {
   INACTIVE: ['neutral', 'Inactive'],
 };
 const PARKING_STATE = { AVAILABLE: ['available', 'Free'], OCCUPIED: ['warning', 'Occupied'], RESERVED: ['info', 'Reserved'], MAINTENANCE: ['neutral', 'Maintenance'] };
+// CHANGED: Map Prisma ChargingPointStatus values (AVAILABLE, OCCUPIED, RESERVED) in addition to OPERATIONAL
 const CHARGING_STATE = {
   OPERATIONAL: ['available', 'Available'],
+  AVAILABLE: ['available', 'Available'],
+  OCCUPIED: ['warning', 'Charging'],
+  RESERVED: ['info', 'Reserved'],
   FAULTED: ['danger', 'Faulted'],
   OFFLINE: ['neutral', 'Unavailable'],
   MAINTENANCE: ['neutral', 'Unavailable'],
 };
-const chargingTag = (c) => (c.status === 'OPERATIONAL' && c.busy ? ['warning', 'Charging'] : CHARGING_STATE[c.status] ?? ['neutral', c.status]);
+const chargingTag = (c) =>
+  ((c.status === 'OPERATIONAL' || c.status === 'AVAILABLE') && c.busy ? ['warning', 'Charging'] : CHARGING_STATE[c.status] ?? ['neutral', c.status]);
 const StateTag = ({ map, value, pair }) => {
   const [tone, label] = pair ?? map[value] ?? ['neutral', value];
   return <Tag tone={tone} hollow={tone === 'neutral'}>{label}</Tag>;
@@ -474,59 +479,61 @@ function HubDetail({ network, hub, onBack }) {
         ]}
       />
 
-      {/* CHANGED: stack hub resource table and settings card on medium screens to avoid horizontal clipping */}
+      {/* CHANGED: Enable vertical scrolling inside resource table Card while keeping Tabs pinned */}
       <div className="flex min-h-0 flex-1 flex-col items-start gap-3 lg:flex-row">
-        <Card className="w-full min-w-0 flex-1 self-stretch overflow-hidden">
+        <Card className="flex min-h-[360px] w-full min-w-0 flex-1 flex-col self-stretch overflow-hidden lg:min-h-0">
           <Tabs tabs={tabs} value={tab} onChange={setTab}>
             {tab === 'charging' && <Button onClick={() => setDrawer('addCharging')}>Add charging point</Button>}
           </Tabs>
-          {tab === 'charging' && (
-            <Table
-              rows={charging}
-              rowKey={(c) => c.id}
-              onRowClick={(c) => setDrawer({ point: c })}
-              empty="No charging points yet."
-              columns={[
-                { key: 'id', label: 'ID', width: 'w-[100px]', render: (c) => <span className="font-medium">{c.code}</span> },
-                { key: 'pw', label: 'Power · connector', width: 'w-[150px]', render: (c) => <span className="text-so-text-secondary">{[c.power && `${c.power} kW`, c.connector].filter(Boolean).join(' · ') || '—'}</span> },
-                { key: 'st', label: 'State', width: 'w-[200px]', render: (c) => <StateTag pair={chargingTag(c)} /> },
-                {
-                  key: 'now',
-                  label: 'Now',
-                  render: (c) => {
-                    const inc = incidentFor(c.code);
-                    if (inc) return <span className="truncate text-so-danger">{`${inc.title} · ${inc.id}`}</span>;
-                    return <span className="truncate text-so-text-secondary">{c.status === 'OPERATIONAL' ? (c.busy ? 'Session in progress' : 'Ready for next request') : c.status === 'OFFLINE' ? 'Deactivated by operator' : c.status === 'FAULTED' ? 'Fault reported' : 'Planned works'}</span>;
+          <div className="hub-scroll min-h-0 flex-1 overflow-y-auto">
+            {tab === 'charging' && (
+              <Table
+                rows={charging}
+                rowKey={(c) => c.id}
+                onRowClick={(c) => setDrawer({ point: c })}
+                empty="No charging points yet."
+                columns={[
+                  { key: 'id', label: 'ID', width: 'w-[100px]', render: (c) => <span className="font-medium">{c.code}</span> },
+                  { key: 'pw', label: 'Power · connector', width: 'w-[150px]', render: (c) => <span className="text-so-text-secondary">{[c.power && `${c.power} kW`, c.connector].filter(Boolean).join(' · ') || '—'}</span> },
+                  { key: 'st', label: 'State', width: 'w-[200px]', render: (c) => <StateTag pair={chargingTag(c)} /> },
+                  {
+                    key: 'now',
+                    label: 'Now',
+                    render: (c) => {
+                      const inc = incidentFor(c.code);
+                      if (inc) return <span className="truncate text-so-danger">{`${inc.title} · ${inc.id}`}</span>;
+                      return <span className="truncate text-so-text-secondary">{c.status === 'OPERATIONAL' || c.status === 'AVAILABLE' ? (c.busy ? 'Session in progress' : 'Ready for next request') : c.status === 'OCCUPIED' ? 'Session in progress' : c.status === 'OFFLINE' ? 'Deactivated by operator' : c.status === 'FAULTED' ? 'Fault reported' : 'Planned works'}</span>;
+                    },
                   },
-                },
-              ]}
-            />
-          )}
-          {tab === 'vehicles' && (
-            <Table
-              rows={vehicles}
-              rowKey={(v) => v.id}
-              empty="No vehicles at this hub."
-              columns={[
-                { key: 'id', label: 'ID', width: 'w-[100px]', render: (v) => <span className="font-medium">{v.code}</span> },
-                { key: 'kind', label: 'Type', width: 'w-[150px]', render: (v) => <span className="text-so-text-secondary">{v.kind}</span> },
-                { key: 'st', label: 'State', width: 'w-[200px]', render: (v) => <StateTag map={VEHICLE_STATE} value={v.status} /> },
-                { key: 'bat', label: 'Battery', render: (v) => <span className={v.battery != null && v.battery < 20 ? 'text-so-danger' : 'text-so-text-secondary'}>{v.battery != null ? `${v.battery}%` : '—'}</span> },
-              ]}
-            />
-          )}
-          {tab === 'parking' && (
-            <Table
-              rows={parking}
-              rowKey={(p) => p.id}
-              empty="No parking spaces at this hub."
-              columns={[
-                { key: 'id', label: 'Space', width: 'w-[100px]', render: (p) => <span className="font-medium">{p.code}</span> },
-                { key: 'allowed', label: 'Allowed vehicle', width: 'w-[150px]', render: (p) => <span className="text-so-text-secondary">{String(p.allowed).replace(/_/g, '-') || '—'}</span> },
-                { key: 'st', label: 'State', render: (p) => <StateTag map={PARKING_STATE} value={p.status} /> },
-              ]}
-            />
-          )}
+                ]}
+              />
+            )}
+            {tab === 'vehicles' && (
+              <Table
+                rows={vehicles}
+                rowKey={(v) => v.id}
+                empty="No vehicles at this hub."
+                columns={[
+                  { key: 'id', label: 'ID', width: 'w-[100px]', render: (v) => <span className="font-medium">{v.code}</span> },
+                  { key: 'kind', label: 'Type', width: 'w-[150px]', render: (v) => <span className="text-so-text-secondary">{v.kind}</span> },
+                  { key: 'st', label: 'State', width: 'w-[200px]', render: (v) => <StateTag map={VEHICLE_STATE} value={v.status} /> },
+                  { key: 'bat', label: 'Battery', render: (v) => <span className={v.battery != null && v.battery < 20 ? 'text-so-danger' : 'text-so-text-secondary'}>{v.battery != null ? `${v.battery}%` : '—'}</span> },
+                ]}
+              />
+            )}
+            {tab === 'parking' && (
+              <Table
+                rows={parking}
+                rowKey={(p) => p.id}
+                empty="No parking spaces at this hub."
+                columns={[
+                  { key: 'id', label: 'Space', width: 'w-[100px]', render: (p) => <span className="font-medium">{p.code}</span> },
+                  { key: 'allowed', label: 'Allowed vehicle', width: 'w-[150px]', render: (p) => <span className="text-so-text-secondary">{String(p.allowed).replace(/_/g, '-') || '—'}</span> },
+                  { key: 'st', label: 'State', render: (p) => <StateTag map={PARKING_STATE} value={p.status} /> },
+                ]}
+              />
+            )}
+          </div>
         </Card>
 
         {/* CHANGED: responsive width on settings panel */}
@@ -561,7 +568,10 @@ function HubDetail({ network, hub, onBack }) {
           incident={incidentFor(drawer.point.code)}
           onClose={() => setDrawer(null)}
           onSaved={flash}
-          onOpenIncident={() => navigate(`${APP_ROUTES.INCIDENT_MANAGEMENT}?id=${encodeURIComponent(incidentFor(drawer.point.code).id)}`)}
+          onOpenIncident={() => {
+            const linked = incidentFor(drawer.point.code);
+            if (linked?.id) navigate(`${APP_ROUTES.INCIDENT_MANAGEMENT}?id=${encodeURIComponent(linked.id)}`);
+          }}
         />
       )}
       {confirm && (

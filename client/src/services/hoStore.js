@@ -6,10 +6,12 @@ import { refreshNetwork, useNetwork } from './networkService.js';
 import { act, dispatchOrderActionApi, patch, useSoStore } from './soStore.js';
 
 // Hub Operator workspace (HO-01, HO-02): dynamically matches logged-in operator's managedHubId (fallback HUB-03 in offline demo).
-export const HUB = { id: 'hub-1', code: 'HUB-01', name: 'Campus Core Hub', detail: 'Assigned Hub', fleet: 36, parkingTotal: 56, portsTotal: 10 };
+// CHANGED: Fallback hub metadata uses actual seeded hub name instead of obsolete "Campus Core Hub"
+export const HUB = { id: 'hub-1', code: 'HUB-01', name: 'Hub Bách Khoa – CS2', detail: 'Assigned Hub', fleet: 0, parkingTotal: 0, portsTotal: 0 };
 export const MIN_BATTERY = 30;
-export const REJECT_REASONS = ['Service van unavailable', 'Not enough charged e-bikes', 'No staff on shift', 'Other'];
-const OPERATOR = 'Lê Văn Tài';
+// CHANGED: Use "Transport truck unavailable" instead of "Service van unavailable" for clearer wording
+export const REJECT_REASONS = ['Transport truck unavailable', 'Not enough charged e-bikes', 'No staff on shift', 'Other'];
+const currentOperatorName = () => getSession()?.user?.fullName || 'Hub Operator';
 
 const hm = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const addMin = (iso, min) => hm(new Date(new Date(iso).getTime() + min * 60000).toISOString());
@@ -24,16 +26,21 @@ function toView(o, hubs) {
   return {
     ...o,
     direction: out ? 'out' : 'in',
-    peer: peerId,
+    peer: peer?.code ?? peerId,
     peerName: shortName(peer?.name ?? peerId),
     peerFull: peer?.name ?? peerId,
     requestedAt: hm(o.createdAt),
-    requestedBy: 'Trần Quốc Minh',
+    requestedBy: o.requestedBy ?? 'System Operator',
     due: o.due ?? addMin(o.createdAt, 36),
-    distance: o.distance ?? '5.8 km',
-    travel: o.travel ?? '~18 min by service van',
+    // ADDED: Fallback ETA, van label, rejectedAt & cancelledAt for orders loaded fresh from PostgreSQL
+    eta: o.eta ?? addMin(o.updatedAt || o.createdAt, 18),
+    van: o.van ?? 'Assigned transport truck',
+    rejectedAt: o.rejectedAt ?? (o.status === 'rejected' ? hm(o.updatedAt) : undefined),
+    cancelledAt: o.status === 'cancelled' ? hm(o.updatedAt) : undefined,
+    distance: o.distance ?? '—',
+    travel: o.travel ?? 'Transport truck',
     delivered: o.moved,
-    vehicles: o.picked ? `${o.picked[0]} … ${o.picked[o.picked.length - 1]}` : '',
+    vehicles: o.picked?.length ? (o.picked.length > 1 ? `${o.picked[0]} … ${o.picked[o.picked.length - 1]}` : o.picked[0]) : '',
     summary: done && `${o.moved} of ${o.qty} ${out ? 'delivered' : 'checked in'} at ${o.deliveredAt}${short ? ` · ${short} failed on the way` : ''}`,
     took: done && `${Math.round((new Date(o.updatedAt) - new Date(o.createdAt)) / 60000)} min from request to ${out ? 'delivery' : 'arrival'}`,
     log: o.history.map((h) => ({ at: hm(h.at), text: h.text, who: h.who ?? 'System' })),
@@ -74,21 +81,30 @@ export function useHo(select = (s) => s) {
         return { id: `${o.code}:${o.status}`, order: o.code, title, body, at: hm(o.updatedAt), unread: !store.ho.seen.includes(`${o.code}:${o.status}`) };
       });
 
-    const liveVehicles = (network?.vehicles ?? []).filter((v) => v.hubId === activeHubId && v.status === 'AVAILABLE');
-    const available = network?.source === 'live' ? activeHub.vehiclesAvailable ?? liveVehicles.length : store.ho.available;
-    const parkingUsed = network?.source === 'live' ? activeHub.parkingUsed ?? 0 : store.ho.parkingUsed;
-    const portsOnline = network?.source === 'live' ? activeHub.portsOnline ?? 0 : store.ho.portsOnline;
-    const vehicles = network?.source === 'live'
-      ? liveVehicles.map((v) => ({ id: v.code || v.id, vehicleId: v.id, battery: v.battery ?? 80 }))
+    // CHANGED: Compute live available, reserved, charging, repair & demandNeed from PostgreSQL vehicles (no hardcoded mock counts)
+    const hubVehicles = (network?.vehicles ?? []).filter((v) => v.hubId === activeHubId);
+    const liveAvailableVehicles = hubVehicles.filter((v) => v.status === 'AVAILABLE');
+    const isLive = network?.source === 'live';
+    const available = isLive ? activeHub.vehiclesAvailable ?? liveAvailableVehicles.length : store.ho.available;
+    const reserved = isLive ? hubVehicles.filter((v) => v.status === 'RESERVED').length : store.ho.reserved;
+    const charging = isLive ? hubVehicles.filter((v) => v.status === 'CHARGING').length : store.ho.charging;
+    const repair = isLive ? hubVehicles.filter((v) => v.status === 'MAINTENANCE' || v.status === 'INACTIVE').length : store.ho.repair;
+    const parkingUsed = isLive ? activeHub.parkingUsed ?? 0 : store.ho.parkingUsed;
+    const portsOnline = isLive ? activeHub.portsOnline ?? 0 : store.ho.portsOnline;
+    const fleetCount = activeHub.fleet ?? hubVehicles.length;
+    const demandNeed = activeHub.balance?.targetVehicles ?? Math.ceil(fleetCount * 0.4);
+    const spare = Math.max(0, available - demandNeed);
+    const vehicles = isLive
+      ? liveAvailableVehicles.map((v) => ({ id: v.code || v.id, vehicleId: v.id, battery: v.battery ?? 80 }))
       : store.ho.vehicles;
 
-    return { ...store.ho, available, parkingUsed, portsOnline, vehicles, activeHub, orders, notifications };
+    return { ...store.ho, available, reserved, charging, repair, parkingUsed, portsOnline, demandNeed, spare, vehicles, activeHub, orders, notifications };
   }, [store, network]);
   return select(view);
 }
 
 function hoAct(code, action, change) {
-  act({ module: 'Redistribution', action, target: code, detail: `${HUB.id} Hub Operator`, actor: OPERATOR, role: `Hub Operator · ${HUB.id}` }, (s) => {
+  act({ module: 'Redistribution', action, target: code, detail: 'Hub Operator', actor: currentOperatorName(), role: 'Hub Operator' }, (s) => {
     const o = s.orders.find((x) => x.code === code);
     if (!o) return;
     o.updatedAt = new Date().toISOString();
@@ -101,22 +117,25 @@ export function acceptOrder(code) {
   hoAct(code, 'Order accepted by hub', (o) => {
     o.status = 'accepted';
     o.acceptedAt = nowHM();
-    log(o, `Accepted by ${OPERATOR}`);
+    log(o, `Accepted by ${currentOperatorName()}`);
   });
   // ADDED: Sync accept action to Backend PostgreSQL API
   dispatchOrderActionApi(code, 'accept').then(() => refreshNetwork()).catch(() => {});
 }
 
 export function rejectOrder(code, reason, detail) {
+  // CHANGED: When "Other" is chosen, store the clean custom reason directly instead of awkward "Other ( ... )"
+  const finalReason = reason === 'Other' && detail?.trim() ? detail.trim() : `${reason}${detail?.trim() ? ` — ${detail.trim()}` : ''}`;
   hoAct(code, 'Order rejected by hub', (o) => {
     o.status = 'rejected';
     o.rejectedAt = nowHM();
-    o.rejectReason = reason;
+    o.rejectReason = finalReason;
     o.rejectDetail = detail;
-    log(o, `Rejected by hub operator — ${reason}${detail ? ` (${detail})` : ''}`);
+    o.note = finalReason;
+    log(o, `Rejected by hub operator — ${finalReason}`);
   });
   // ADDED: Sync reject action to Backend PostgreSQL API
-  dispatchOrderActionApi(code, 'reject', { reason: `${reason}${detail ? ` (${detail})` : ''}` }).then(() => refreshNetwork()).catch(() => {});
+  dispatchOrderActionApi(code, 'reject', { reason: finalReason }).then(() => refreshNetwork()).catch(() => {});
 }
 
 export function dispatchOrder(code, ids) {
@@ -124,11 +143,11 @@ export function dispatchOrder(code, ids) {
     o.status = 'transit';
     o.dispatchedAt = nowHM();
     o.picked = ids;
-    o.van = 'Van 59-X1 234.56 · Nguyễn Văn Bình';
+    o.van = `Transport truck · ${currentOperatorName()}`;
     o.eta = addMin(new Date().toISOString(), 18);
     s.ho.available = Math.max(0, s.ho.available - ids.length);
     s.ho.vehicles = s.ho.vehicles.filter((v) => !ids.includes(v.id));
-    log(o, `${ids.length} e-bikes dispatched · van 59-X1`);
+    log(o, `${ids.length} vehicles dispatched`);
   });
   // ADDED: Sync dispatch/transit action to Backend PostgreSQL API
   dispatchOrderActionApi(code, 'dispatch', { vehicleIds: ids }).then(() => refreshNetwork()).catch(() => {});
