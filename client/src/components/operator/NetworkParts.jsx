@@ -1,8 +1,12 @@
 // SO building blocks, sized from the Figma "v2" components (system-operator-2).
 import SoIcon from './SoIcon.jsx';
 
-export function Card({ className = '', children }) {
-  return <section className={`rounded-so-lg border border-so-border bg-white ${className}`}>{children}</section>;
+export function Card({ className = '', children, ...props }) {
+  return (
+    <section className={`rounded-so-lg border border-so-border bg-white ${className}`} {...props}>
+      {children}
+    </section>
+  );
 }
 
 // Button · Style × State: height 32, padding 12, radius md.

@@ -3,18 +3,22 @@ import { AttributionControl, CircleMarker, MapContainer, Marker, Polyline, TileL
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
+const ROLE = { send: '#d93025', receive: '#1f9d3a', move: '#2f5fd0' };
 const RING = { ink: '#10241a', amber: '#a35a0b', track: '#e2e6df', red: '#bf3434' };
 
 // SO-01 legend: ring = share of shared vehicles available, amber under 15 %,
 // P badge = parking ≥ 85 %, plug badge = charging offline (amber when under half online), red = open incidents.
 function ringHtml(hub, selected) {
-  const ratio = hub.fleet ? Math.min(1, hub.vehiclesAvailable / hub.fleet) : 0;
-  const short = ratio < 0.15;
+  const byParking = hub.parkingView === true;
+  const ratio = byParking ? (hub.parkingTotal ? Math.min(1, hub.parkingUsed / hub.parkingTotal) : 0) : hub.fleet ? Math.min(1, hub.vehiclesAvailable / hub.fleet) : 0;
+  const short = byParking ? ratio >= 0.9 : ratio < 0.15;
   const closed = hub.open === false;
   const r = 17;
   const c = 2 * Math.PI * r;
   const stroke = closed ? '#9aa39b' : short ? RING.amber : RING.ink;
   const halo = short && !closed ? `<circle cx="24" cy="24" r="23" fill="${RING.amber}" opacity="0.14"/>` : '';
+  const roleColor = ROLE[hub.role];
+  const roleHalo = roleColor ? `<circle cx="24" cy="24" r="23" fill="${roleColor}" fill-opacity="0.22" stroke="${roleColor}" stroke-width="3"/>` : '';
   const badges = [];
   if (hub.parkingTotal && hub.parkingUsed / hub.parkingTotal >= 0.85) badges.push(['P', RING.amber]);
   if (hub.portsTotal && hub.portsOnline < hub.portsTotal) {
@@ -27,16 +31,16 @@ function ringHtml(hub, selected) {
         `<span style="position:absolute;left:38px;top:${4 + i * 15}px;width:15px;height:15px;border-radius:50%;background:${color};color:#fff;font:600 9px/15px Inter,sans-serif;text-align:center;border:1.5px solid #fff">${text}</span>`,
     )
     .join('');
-  const label = `<span style="position:absolute;left:${badges.length ? 56 : 50}px;top:14px;white-space:nowrap;background:#fff;border:1px solid #dde3da;border-radius:4px;padding:1px 6px;font:500 12px/18px Inter,sans-serif;color:#000">${escapeHtml(
+  const label = `<span style="position:absolute;left:${badges.length ? 56 : 50}px;top:14px;white-space:nowrap;background:#fff;border:${roleColor ? `2px solid ${roleColor}` : '1px solid #dde3da'};border-radius:4px;padding:1px 6px;font:500 12px/18px Inter,sans-serif;color:#000">${escapeHtml(
     hub.name,
   )} <span style="color:#737373">${escapeHtml(hub.code ?? '')}</span></span>`;
   return `<div style="position:relative;width:48px;height:48px;opacity:${closed ? 0.55 : 1}">
     <svg width="48" height="48" viewBox="0 0 48 48" style="display:block">
-      ${halo}
+      ${halo}${roleHalo}
       <circle cx="24" cy="24" r="${r}" fill="#fff" stroke="${RING.track}" stroke-width="5"/>
       <circle cx="24" cy="24" r="${r}" fill="none" stroke="${stroke}" stroke-width="5" stroke-dasharray="${c * ratio} ${c}" transform="rotate(-90 24 24)" stroke-linecap="butt"/>
       ${selected ? `<circle cx="24" cy="24" r="23" fill="none" stroke="${RING.ink}" stroke-width="1.5"/>` : ''}
-      <text x="24" y="28.5" text-anchor="middle" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#000">${closed ? '–' : hub.vehiclesAvailable}</text>
+      <text x="24" y="28.5" text-anchor="middle" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#000">${closed ? '–' : byParking ? hub.parkingUsed : hub.vehiclesAvailable}</text>
     </svg>${badgeHtml}${label}</div>`;
 }
 
@@ -102,7 +106,13 @@ export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, 
         const a = byId[flow.from];
         const b = byId[flow.to];
         if (!a || !b) return null;
-        return <Polyline key={`${flow.from}-${flow.to}-${flow.kind}-${i}`} positions={[[a.lat, a.lng], [b.lat, b.lng]]} pathOptions={FLOW_STYLE[flow.kind]} />;
+        return <Polyline key={`${flow.from}-${flow.to}-${flow.kind}-${i}`} positions={[[a.lat, a.lng], [b.lat, b.lng]]} pathOptions={flow.color ? { ...FLOW_STYLE[flow.kind], color: flow.color, weight: 3 } : FLOW_STYLE[flow.kind]} />;
+      })}
+      {flows.filter((flow) => flow.color).map((flow, i) => {
+        const a = byId[flow.from];
+        const b = byId[flow.to];
+        if (!a || !b) return null;
+        return <CircleMarker key={`end-${flow.from}-${flow.to}-${i}`} center={at(a, b, 0.88)} radius={5} pathOptions={{ color: '#fff', weight: 1.5, fillColor: flow.color, fillOpacity: 1 }} interactive={false} />;
       })}
       {movers.map((m) => {
         const a = byId[m.from];
