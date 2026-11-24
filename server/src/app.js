@@ -29,6 +29,8 @@ import {
   loadBalancerTelemetryMiddleware,
   singleflightGetMiddleware,
 } from './core/middlewares/load-balancer.middleware.js';
+import trackingRoutes from './modules/tracking/tracking.routes.js';
+import { registerTrackingListener } from './modules/tracking/tracking.listener.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -105,6 +107,7 @@ export function createApp() {
   // ADDED: Mount UI-16 Simulation routes
   v1Router.use('/simulations', simulationRoutes);
   v1Router.use('/simulation', simulationRoutes);
+  v1Router.use('/tracking', trackingRoutes);
 
   v1Router.get('/maintenance', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.maintenance ?? [] });
@@ -137,6 +140,7 @@ export function createApp() {
   configureSocket(io);
   const cleanupRealtime = registerRealtimeHandlers(io, eventBus);
   httpServer.on('close', cleanupRealtime);
+  registerTrackingListener();
 
   return { app, httpServer, io };
 }

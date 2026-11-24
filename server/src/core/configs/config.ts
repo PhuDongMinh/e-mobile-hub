@@ -71,6 +71,10 @@ export const config = {
     simulatedSecondsPerPercent: 6,
     sweeperIntervalMs: 60_000,
   },
+  tracking: {
+    iotSimulatorUrl: (process.env.IOT_SIMULATOR_URL || 'http://localhost:7081').replace(/\/+$/, ''),
+    ingestKey: process.env.TELEMETRY_INGEST_KEY || 'dev-ingest-key',
+  },
 };
 
 export const parkingPolicy = config.parkingPolicy;
