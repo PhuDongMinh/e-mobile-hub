@@ -6,6 +6,7 @@ import { Button, Card, KpiStrip, MapLegend, Tag } from '../../components/operato
 // CHANGED: Import refreshNetwork so operator can also trigger immediate refresh
 import { isParkingTight, isShort, refreshNetwork, useNetwork } from '../../services/networkService.js';
 import { useSoStore } from '../../services/soStore.js';
+import { useTrackedTrips } from '../../services/trackingService.js';
 
 const IN_FLIGHT = { awaiting: ['neutral', 'Awaiting hub', 'suggested'], accepted: ['info', 'Accepted', 'accepted'], transit: ['progress', 'In transit', 'transit'], partial: ['warning', 'Partial', null] };
 
@@ -42,6 +43,7 @@ function suggestRebalance(hubs) {
 export default function UI11NetworkDashboardPage() {
   const navigate = useNavigate();
   const snapshot = useNetwork();
+  const tracks = useTrackedTrips();
   const orders = useSoStore((s) => s.orders);
   const [selectedId, setSelectedId] = useState(null);
   const [dismissed, setDismissed] = useState(false);
@@ -105,6 +107,7 @@ export default function UI11NetworkDashboardPage() {
             hubs={hubs}
             selectedId={selectedId}
             onSelect={setSelectedId}
+            tracks={tracks}
             flows={[
               ...inFlight.filter((o) => IN_FLIGHT[o.status][2]).map((o) => ({ from: o.fromId, to: o.toId, kind: IN_FLIGHT[o.status][2] })),
               ...(suggestion ? [{ from: suggestion.from.id, to: suggestion.to.id, kind: 'suggested' }] : []),
@@ -231,6 +234,9 @@ export default function UI11NetworkDashboardPage() {
               ['', 'Order in transit'],
               ['6 4', 'Order accepted, not dispatched'],
               ['2 3', 'Suggested move (not an order yet)'],
+            ]}
+            extra={[
+              [<span key="trip" className="size-4 rounded-full border-2 border-white bg-[#1d4ed8] shadow" />, 'Vehicle on a trip · solid = travelled, faded = remaining route'],
             ]}
           />
         </div>

@@ -76,6 +76,26 @@ export class RideJourney {
     this.progress('cancelled', { observedVehicleStatus: vehicle.status });
   }
 
+  /**
+   * The agent never decides arrival itself: it polls the tracking status that the IoT simulator
+   * feeds through the backend, and may return only after the simulator reports `trip.arrived`.
+   */
+  private waitForArrival(tripId: string, reserveMs: number): void {
+    let lastState = '';
+    for (;;) {
+      const arrival = this.api.arrival(tripId);
+      if (arrival.state === 'ARRIVED') { this.progress('arrived'); return; }
+      if (arrival.state !== lastState) {
+        lastState = arrival.state;
+        this.progress('travelling', { trackingState: arrival.state, routeProgress: arrival.progress });
+      }
+      if (this.remainingMs() < this.config.arrivalPollSeconds * 1000 + reserveMs) {
+        throw new Stop('blocked_return', 'ARRIVAL_NOT_REPORTED');
+      }
+      sleep(this.config.arrivalPollSeconds);
+    }
+  }
+
   run(): RideResult {
     try {
       this.execute();
@@ -199,8 +219,7 @@ export class RideJourney {
     this.assert(ridingVehicle.status === 'IN_USE' && ridingVehicle.currentHubId === null &&
       ridingVehicle.currentParkingSpaceId === null, 'PICKUP_RESOURCE_NOT_RELEASED');
     this.progress('travelling', { distanceKm: vehicle.distanceKm, travelSeconds });
-    // This is elapsed travel time only, not GPS/battery telemetry.
-    for (let remaining = travelSeconds; remaining > 0; remaining -= 30) sleep(Math.min(30, remaining));
+    this.waitForArrival(tripId, requestMs);
     this.think();
     for (let attempt = 0; attempt < this.config.returnAttempts; attempt += 1) {
       this.progress('checking_return', { attempt: attempt + 1 });

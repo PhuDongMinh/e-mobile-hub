@@ -16,7 +16,7 @@ const secret = 'fixture-private-password';
 test('ride config rejects unsafe speeds, probabilities, weights and unknown fields', () => {
   for (const value of [{ speedKmh: { E_BIKE: 0 } }, { cancelProbability: 2 },
     { thinkTimeSeconds: [3, 1] }, { pickupHubWeights: { h: -1 } },
-    { returnAttempts: 0 }, { teleport: true }, { constructor: 'invalid' }]) assert.throws(() => parseRideConfig(value));
+    { returnAttempts: 0 }, { arrivalPollSeconds: 0 }, { teleport: true }, { constructor: 'invalid' }]) assert.throws(() => parseRideConfig(value));
   assert.equal(parseRideConfig(undefined).speedKmh.E_BIKE, 15);
 });
 
@@ -29,6 +29,8 @@ async function run(mode: string, ride: Record<string, unknown> = {}, category: C
   let vehicleHub: string | null = 'a';
   let vehicleSpace: string | null = 'source-slot';
   let returning = 0;
+  let arrivalPolls = 0;
+  let lastArrival = 'PENDING';
   let reserveGate: (() => void) | undefined;
   const server = createServer(async (req, res) => {
     let body = '';
@@ -80,6 +82,7 @@ async function run(mode: string, ride: Record<string, unknown> = {}, category: C
           pickupHub: { id: 'a' }, destinationHub: { id: 'b' }, startedAt: Date.now() };
       }
       if (operation === 'return') {
+        if (lastArrival !== 'ARRIVED') { respond(null, 409, 'RETURNED_BEFORE_ARRIVAL'); return; }
         returning += 1;
         if (mode === 'return-race' && returning === 1) { respond(null, 409, 'NO_PARKING_AVAILABLE'); return; }
         trips[user].status = 'COMPLETED'; hold.status = 'COMPLETED';
@@ -123,6 +126,12 @@ async function run(mode: string, ride: Record<string, unknown> = {}, category: C
       respond(mode === 'busy' ? { tripId: 'old-trip', status: 'ONGOING', vehicle: { id: 'old-vehicle' } } :
         trip?.status === 'ONGOING' ? trip : null); return;
     }
+    if (/\/tracking\/trips\/[^/]+\/status$/.test(url.pathname)) {
+      arrivalPolls += 1;
+      lastArrival = mode === 'never-arrives' || arrivalPolls < 3 ? (arrivalPolls < 2 ? 'PENDING' : 'MOVING') : 'ARRIVED';
+      respond({ tripId: trip.tripId, state: lastArrival, progress: lastArrival === 'ARRIVED' ? 1 : 0.5,
+        arrivedAt: null }); return;
+    }
     if (url.pathname.endsWith('/return-checks')) {
       const full = mode === 'full';
       respond({ returnHubId: 'b', isReadyToReturn: !full, isParkingSpaceAvailable: !full,
@@ -147,7 +156,7 @@ async function run(mode: string, ride: Record<string, unknown> = {}, category: C
     baseUrl: 'http://127.0.0.1:' + address.port + '/api/v1', accountsFile: 'accounts.json',
     requestTimeout: '50ms', readRetries: 0, ride: {
       thinkTimeSeconds: [0, 0], cancelProbability: 0, selectionAttempts: 1,
-      returnAttempts: 2, reconcileAttempts: 2, reconcileDelaySeconds: 0.01,
+      returnAttempts: 2, reconcileAttempts: 2, reconcileDelaySeconds: 0.01, arrivalPollSeconds: 0.05,
       pickupHubWeights: { a: 1 }, destinationHubWeights: { b: 1 }, ...ride,
       vehicleCategoryWeights: Object.fromEntries(categories.map((key) => [key, Number(key === category)])),
     } }));
@@ -167,7 +176,7 @@ async function run(mode: string, ride: Record<string, unknown> = {}, category: C
     });
     assert.ok(!result.output.includes(secret) && !result.output.includes('private-token-'));
     const metrics = JSON.parse(await readFile(join(dir, 'summary.json'), 'utf8')).metrics;
-    return { ...result, writes, histories, trips, state, vehicleSpace,
+    return { ...result, writes, histories, trips, state, vehicleSpace, arrivalPolls,
       count: (name: string): number => metrics[name]?.values?.count ?? metrics[name]?.count ?? 0 };
   } finally {
     server.closeAllConnections();
@@ -256,6 +265,19 @@ test('ride: full hub keeps trip identified and reports unfinished; never telepor
   assert.notEqual(result.code, 0);
   assert.equal(result.count('rides_unfinished'), 1);
   assert.match(result.output, /"tripId":"trip-user-sim-student-0001"/);
+  assert.equal(result.writes.filter((row) => row.operation === 'return').length, 0);
+});
+test('ride: waits for the IoT simulator to report arrival before returning', async () => {
+  const result = await run('complete');
+  assert.equal(result.code, 0, result.output);
+  assert.equal(result.arrivalPolls, 3);
+  assert.match(result.output, /"stage":"arrived"/);
+});
+test('ride: never returns when the IoT simulator does not report arrival', async () => {
+  const result = await run('never-arrives');
+  assert.notEqual(result.code, 0);
+  assert.equal(result.count('rides_unfinished'), 1);
+  assert.match(result.output, /ARRIVAL_NOT_REPORTED/);
   assert.equal(result.writes.filter((row) => row.operation === 'return').length, 0);
 });
 test('ride: explicit return race obtains fresh checks before a second attempt', async () => {

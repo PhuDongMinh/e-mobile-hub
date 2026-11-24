@@ -9,5 +9,7 @@ trackingRoutes.post('/ingest', trackingController.ingest);
 // Chưa gắn verifyToken: client hiện chưa gửi token cho các API của dashboard.
 trackingRoutes.get('/trips', trackingController.listActiveTrips);
 trackingRoutes.get('/trips/:tripId/route', trackingController.getTripRoute);
+// Student agent hỏi trạng thái này và chỉ gọi API trả xe khi state = ARRIVED.
+trackingRoutes.get('/trips/:tripId/status', trackingController.getTripStatus);
 
 export default trackingRoutes;

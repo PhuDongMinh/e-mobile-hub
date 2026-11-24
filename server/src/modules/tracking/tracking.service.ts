@@ -26,6 +26,23 @@ interface TrackedTrip extends TrackedTripDto {
   path: [number, number][];
 }
 
+/**
+ * - `PENDING`: iot-simulator chưa báo `trip.started` (hoặc chuyến không được theo dõi).
+ * - `MOVING`: xe đang chạy trên tuyến.
+ * - `ARRIVED`: iot-simulator đã báo `trip.arrived`, sinh viên được phép trả xe.
+ */
+export type TripTrackingState = 'PENDING' | 'MOVING' | 'ARRIVED';
+
+export interface TripStatusDto {
+  tripId: string;
+  state: TripTrackingState;
+  progress: number;
+  arrivedAt: string | null;
+}
+
+/** Số chuyến đã tới nơi được nhớ lại; vượt quá thì quên chuyến cũ nhất. */
+const MAX_ARRIVED = 10_000;
+
 export interface IngestResult {
   accepted: number;
   rejected: number;
@@ -46,6 +63,8 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
  */
 export class TrackingService {
   private readonly active = new Map<string, TrackedTrip>();
+  /** tripId → thời điểm iot-simulator báo tới nơi. */
+  private readonly arrived = new Map<string, string>();
   private readonly repo: TrackingRepository;
   private readonly iot: IotSimulatorClient;
 
@@ -119,6 +138,8 @@ export class TrackingService {
         });
       } else if (e.type === 'trip.arrived') {
         this.active.delete(e.tripId);
+        this.arrived.set(e.tripId, at.toISOString());
+        if (this.arrived.size > MAX_ARRIVED) this.arrived.delete(this.arrived.keys().next().value!);
       } else {
         rejected++;
       }
@@ -130,6 +151,15 @@ export class TrackingService {
 
   list(): TrackedTripDto[] {
     return [...this.active.values()].map(({ path: _path, ...dto }) => ({ ...dto, position: { ...dto.position } }));
+  }
+
+  /** Trạng thái theo dõi của một chuyến; student agent hỏi API này để biết khi nào được trả xe. */
+  getStatus(tripId: string): TripStatusDto {
+    const arrivedAt = this.arrived.get(tripId);
+    if (arrivedAt) return { tripId, state: 'ARRIVED', progress: 1, arrivedAt };
+    const trip = this.active.get(tripId);
+    if (trip) return { tripId, state: 'MOVING', progress: trip.progress, arrivedAt: null };
+    return { tripId, state: 'PENDING', progress: 0, arrivedAt: null };
   }
 
   /** Toàn bộ tuyến của một chuyến đang chạy, dạng [[lat, lng], ...] để vẽ lên bản đồ. */

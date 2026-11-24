@@ -14,6 +14,7 @@ export interface RideConfig {
   randomSeed: number; thinkTimeSeconds: [number, number]; cancelProbability: number;
   speedKmh: Record<Category, number>; vehicleLimit: number; selectionAttempts: number;
   returnAttempts: number; reconcileAttempts: number; reconcileDelaySeconds: number;
+  arrivalPollSeconds: number;
   pickupHubWeights: Record<string, number>; destinationHubWeights: Record<string, number>;
   vehicleCategoryWeights: Record<Category, number>;
 }
@@ -22,6 +23,7 @@ export function parseRideConfig(raw: unknown): RideConfig {
     randomSeed: 261, thinkTimeSeconds: [1, 3], cancelProbability: 0.15,
     speedKmh: { E_BIKE: 15, E_MOPED: 25, E_MOTORCYCLE: 30 }, vehicleLimit: 30,
     selectionAttempts: 3, returnAttempts: 3, reconcileAttempts: 3, reconcileDelaySeconds: 1,
+    arrivalPollSeconds: 5,
     pickupHubWeights: {}, destinationHubWeights: {},
     vehicleCategoryWeights: {E_BIKE: 30, E_MOPED: 30, E_MOTORCYCLE: 40},
   };
@@ -40,6 +42,8 @@ export function parseRideConfig(raw: unknown): RideConfig {
       throw new Error('Invalid ride.' + key);
     }
   }
+  if (typeof value.arrivalPollSeconds !== 'number' || !Number.isFinite(value.arrivalPollSeconds) ||
+    value.arrivalPollSeconds < 0.01 || value.arrivalPollSeconds > 60) throw new Error('Invalid ride.arrivalPollSeconds');
   const time = value.thinkTimeSeconds;
   if (!Array.isArray(time) || time.length !== 2 || time.some((v) => typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 60) || time[0]! > time[1]!) {
     throw new Error('Invalid ride.thinkTimeSeconds.');
