@@ -4,6 +4,8 @@ import {
   dispatchService as defaultDispatchService,
 } from './dispatch.service.js';
 import {
+  AcceptDispatchOrderRequestDto,
+  CompleteDispatchOrderRequestDto,
   CreateDispatchOrderRequestDto,
   ListDispatchOrdersQueryDto,
 } from './dispatch.dto.js';
@@ -59,6 +61,27 @@ export class DispatchController {
   };
 
   /**
+   * UI-11 & UI-13: GET /api/v1/dispatch-orders/balances
+   */
+  getHubBalances = async (
+    _req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const data =
+        await this.dispatchService.computeHubBalancesAndSuggestions();
+      res.status(200).json({
+        success: true,
+        status: 'success',
+        data,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
    * UI-13: GET /api/v1/dispatch-orders/:orderId
    */
   getDispatchOrderById = async (
@@ -83,7 +106,7 @@ export class DispatchController {
   };
 
   /**
-   * UI-13: POST /api/v1/dispatch-orders/:orderId/accept
+   * UI-13: POST /api/v1/dispatch-orders/:orderId/accept (or /dispatch)
    */
   acceptDispatchOrder = async (
     req: Request,
@@ -92,9 +115,11 @@ export class DispatchController {
   ): Promise<void> => {
     try {
       const orderId = req.params.orderId as string;
+      const dto: AcceptDispatchOrderRequestDto = req.body ?? {};
       const order = await this.dispatchService.acceptDispatchOrder(
         orderId,
-        req.user
+        req.user,
+        dto
       );
       res.status(200).json({
         success: true,
@@ -108,7 +133,7 @@ export class DispatchController {
   };
 
   /**
-   * UI-13: POST /api/v1/dispatch-orders/:orderId/complete
+   * UI-13: POST /api/v1/dispatch-orders/:orderId/complete (supports full and partial delivery)
    */
   completeDispatchOrder = async (
     req: Request,
@@ -117,14 +142,18 @@ export class DispatchController {
   ): Promise<void> => {
     try {
       const orderId = req.params.orderId as string;
+      const dto: CompleteDispatchOrderRequestDto = req.body ?? {};
       const order = await this.dispatchService.completeDispatchOrder(
         orderId,
-        req.user
+        req.user,
+        dto
       );
       res.status(200).json({
         success: true,
         status: 'success',
-        message: 'Hoàn tất lệnh điều phối xe thành công',
+        message: order.isPartial
+          ? `Đã ghi nhận bàn giao một phần (${order.deliveredCount}/${order.requestedCount} xe)`
+          : 'Hoàn tất lệnh điều phối xe thành công',
         data: order,
       });
     } catch (error) {
@@ -133,7 +162,35 @@ export class DispatchController {
   };
 
   /**
-   * UI-13: PATCH /api/v1/dispatch-orders/:orderId/cancel & POST /api/v1/dispatch-orders/:orderId/reject
+   * UI-13: POST /api/v1/dispatch-orders/:orderId/reject
+   */
+  rejectDispatchOrder = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const orderId = req.params.orderId as string;
+      const notes = req.body?.reason ?? req.body?.notes;
+      const order = await this.dispatchService.cancelDispatchOrder(
+        orderId,
+        notes,
+        req.user,
+        true
+      );
+      res.status(200).json({
+        success: true,
+        status: 'success',
+        message: 'Đã từ chối lệnh điều phối xe',
+        data: order,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
+   * UI-13: PATCH /api/v1/dispatch-orders/:orderId/cancel
    */
   cancelDispatchOrder = async (
     req: Request,
@@ -146,7 +203,8 @@ export class DispatchController {
       const order = await this.dispatchService.cancelDispatchOrder(
         orderId,
         notes,
-        req.user
+        req.user,
+        false
       );
       res.status(200).json({
         success: true,

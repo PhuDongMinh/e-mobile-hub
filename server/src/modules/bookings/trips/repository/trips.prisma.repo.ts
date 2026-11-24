@@ -4,6 +4,7 @@ import {
   ReservationStatus,
   SpaceAllocationType,
   TripStatus,
+  VehicleCategory,
   VehicleStatus,
 } from '@e-mobile-hub/shared/domain/enum';
 import { ReservationErrorCode, TripErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
@@ -145,11 +146,12 @@ export class TripPrismaRepository implements ITripRepository {
     return rows.map(toHubModel);
   }
 
-  async findAvailableReturnSpaces(hubId: string): Promise<ParkingSpace[]> {
+  async findAvailableReturnSpaces(hubId: string, category?: VehicleCategory): Promise<ParkingSpace[]> {
     const resolvedHubId = normalizeHubId(hubId);
     const rows = await prisma.parkingSpace.findMany({
       where: {
         hubId: resolvedHubId,
+        ...(category ? { allowedVehicleType: category } : {}),
         status: ParkingSpaceStatus.AVAILABLE,
         allocationType: {
           in: [SpaceAllocationType.SHARED_ONLY, SpaceAllocationType.FLEXIBLE],
@@ -167,9 +169,14 @@ export class TripPrismaRepository implements ITripRepository {
   }> {
     return prisma.$transaction(async (tx) => {
       const returnHubId = normalizeHubId(params.returnHubId);
+      const vehicle = await tx.vehicle.findUnique({
+        where: { id: params.vehicleId }, include: { vehicleType: true },
+      });
+      if (!vehicle) throw new BadRequestError('Vehicle not found.', ReservationErrorCode.VEHICLE_NOT_AVAILABLE);
       const candidates = await tx.parkingSpace.findMany({
         where: {
           hubId: returnHubId,
+          allowedVehicleType: vehicle.vehicleType.category,
           status: ParkingSpaceStatus.AVAILABLE,
           allocationType: {
             in: [SpaceAllocationType.SHARED_ONLY, SpaceAllocationType.FLEXIBLE],

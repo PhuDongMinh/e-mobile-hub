@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { APP_ROUTES } from '../../app/routes.js';
 import NetworkMap from '../../components/operator/NetworkMap.jsx';
 import { Button, Card, KpiStrip, MapLegend, Tag } from '../../components/operator/NetworkParts.jsx';
-import { isParkingTight, isShort, useNetwork } from '../../services/networkService.js';
+// CHANGED: Import refreshNetwork so operator can also trigger immediate refresh
+import { isParkingTight, isShort, refreshNetwork, useNetwork } from '../../services/networkService.js';
 import { useSoStore } from '../../services/soStore.js';
 
 const IN_FLIGHT = { awaiting: ['neutral', 'Awaiting hub', 'suggested'], accepted: ['info', 'Accepted', 'accepted'], transit: ['progress', 'In transit', 'transit'], partial: ['warning', 'Partial', null] };
@@ -42,44 +43,64 @@ export default function UI11NetworkDashboardPage() {
   const navigate = useNavigate();
   const snapshot = useNetwork();
   const orders = useSoStore((s) => s.orders);
-  const [updatedAt] = useState(() => new Date());
   const [selectedId, setSelectedId] = useState(null);
   const [dismissed, setDismissed] = useState(false);
 
   const hubs = useMemo(() => (snapshot?.hubs ?? []).filter((h) => h.status !== 'DEACTIVATED'), [snapshot]);
   const inFlight = orders.filter((o) => IN_FLIGHT[o.status]);
   const issues = useMemo(() => decisions(hubs), [hubs]);
-  const suggestion = useMemo(() => (dismissed ? null : suggestRebalance(hubs)), [hubs, dismissed]);
+  // CHANGED: Prefer live Backend suggestedPairs from /api/v1/dispatch-orders, fallback to local heuristic
+  const suggestion = useMemo(() => {
+    if (dismissed) return null;
+    const apiPair = snapshot?.suggestedPairs?.[0];
+    if (apiPair) {
+      const from = hubs.find((h) => h.id === apiPair.fromHubId || h.code === apiPair.fromHubCode);
+      const to = hubs.find((h) => h.id === apiPair.toHubId || h.code === apiPair.toHubCode);
+      if (from && to && to.fleet > 0) {
+        const count = Math.max(1, Number(apiPair.suggestedQty ?? apiPair.qty ?? 1));
+        const pct = (n) => Math.min(100, Math.round((n / to.fleet) * 100));
+        return { from, to, count, before: pct(to.vehiclesAvailable), after: pct(to.vehiclesAvailable + count) };
+      }
+    }
+    return suggestRebalance(hubs);
+  }, [hubs, snapshot?.suggestedPairs, dismissed]);
 
   if (!snapshot) return <p className="text-sm text-so-text-muted">Loading network…</p>;
 
   const { totals } = snapshot;
+  const updatedAt = snapshot.updatedAt ?? new Date();
   const atRisk = hubs.filter((h) => isShort(h) || isParkingTight(h) || (h.portsTotal && h.portsOnline === 0));
   const tight = hubs.filter(isParkingTight).length;
   const parkingPct = totals.parkingTotal ? Math.round((totals.parkingUsed / totals.parkingTotal) * 100) : 0;
   const availablePct = totals.fleet ? Math.round((totals.available / totals.fleet) * 100) : 0;
 
   return (
-    <div className="flex h-full min-h-[760px] flex-col gap-4">
-      <div className="flex items-baseline gap-3">
+    // CHANGED: remove rigid min-h-[760px] to prevent double scrollbars on 1366x768 screens
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="font-display text-[26px] font-semibold">Network overview</h2>
         <p className="text-[13px] text-so-text-muted">
-          {updatedAt?.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · {totals.hubs} hubs, {totals.fleet} shared vehicles
+          {updatedAt.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })} · {totals.hubs} hubs, {totals.fleet} shared vehicles ({totals.atHubs ?? totals.fleet} at hubs · {totals.inUse ?? 0} in use)
         </p>
+        {snapshot.loading && <span className="rounded bg-so-subtle px-2 py-0.5 text-xs text-so-text-secondary">Syncing…</span>}
         {snapshot.source === 'demo' && <span className="rounded bg-so-warning/10 px-2 py-0.5 text-xs text-so-warning">Demo data · API unreachable</span>}
+        <Button variant="ghost" className="ml-auto !h-7 px-2.5 text-xs" disabled={snapshot.loading} onClick={() => refreshNetwork({ force: true })}>
+          Refresh
+        </Button>
       </div>
 
       <KpiStrip
         items={[
           { value: atRisk.length, of: `of ${totals.hubs}`, label: 'Hubs at risk', hint: atRisk.map((h) => h.code).join(' · ') || 'none' },
-          { value: totals.available, of: `/ ${totals.fleet}`, label: 'Vehicles available', hint: `${availablePct}% of the fleet` },
+          { value: totals.available, of: `/ ${totals.fleet}`, label: 'Vehicles available', hint: `${availablePct}% · ${totals.inUse ?? 0} in use` },
           { value: `${parkingPct}%`, label: 'Parking occupancy', hint: tight ? `${tight} hubs at 85% or more` : 'all hubs below 85%', tone: tight ? 'warn' : undefined },
           { value: totals.openIncidents, label: 'Open incidents', hint: totals.openIncidents ? 'see Incidents' : 'none open', tone: totals.openIncidents ? 'alert' : undefined },
         ]}
       />
 
-      <div className="grid min-h-0 flex-1 grid-cols-[1fr_340px] gap-4">
-        <Card className="relative min-h-[480px] overflow-hidden">
+      {/* CHANGED: responsive grid so side panel stacks cleanly on narrower viewports */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[1fr_320px] xl:grid-cols-[1fr_340px]">
+        <Card className="relative min-h-[400px] overflow-hidden lg:min-h-0">
           <NetworkMap
             hubs={hubs}
             selectedId={selectedId}
@@ -90,7 +111,8 @@ export default function UI11NetworkDashboardPage() {
             ]}
           />
           {issues.length > 0 && (
-            <div className="absolute top-4 left-4 z-[500] w-[370px] rounded-xl border border-so-border bg-white shadow-hub-card">
+            // CHANGED: clamp floating card width inside map frame
+            <div className="absolute top-4 left-4 z-[500] w-[min(370px,calc(100%-2rem))] rounded-xl border border-so-border bg-white shadow-hub-card">
               <div className="flex items-center justify-between border-b border-so-border px-4 py-2.5">
                 <p className="text-[11px] font-semibold tracking-wider uppercase">
                   Needs a decision <span className="ml-1 rounded-full bg-so-inverse px-1.5 text-white">{issues.length}</span>
@@ -180,14 +202,17 @@ export default function UI11NetworkDashboardPage() {
             </div>
             {inFlight.length === 0 && <p className="mt-2 text-[13px] text-so-text-muted">No dispatch orders in flight.</p>}
             {inFlight.slice(0, 4).map((o) => {
-              const from = snapshot.hubs.find((h) => h.id === o.fromId);
-              const to = snapshot.hubs.find((h) => h.id === o.toId);
+              // CHANGED: Resolve hub name by id, code, or API-provided hub name so "—" never appears
+              const from = snapshot.hubs.find((h) => h.id === o.fromId || h.code === o.fromId);
+              const to = snapshot.hubs.find((h) => h.id === o.toId || h.code === o.toId);
+              const fromLabel = from?.name?.split(' ')[0] ?? o.fromHubName?.split(' ')[0] ?? o.fromId;
+              const toLabel = to?.name?.split(' ')[0] ?? o.toHubName?.split(' ')[0] ?? o.toId;
               const [tone, label] = IN_FLIGHT[o.status];
               return (
                 <Link key={o.code} to={APP_ROUTES.DISPATCH} className="mt-2 flex items-center gap-2 border-t border-so-border pt-2 first-of-type:border-0">
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px]">
-                      {from?.name.split(' ')[0]} → {to?.name.split(' ')[0]}
+                      {fromLabel} → {toLabel}
                     </span>
                     <span className="block text-xs text-so-text-muted">
                       {o.code} · {o.qty} vehicles

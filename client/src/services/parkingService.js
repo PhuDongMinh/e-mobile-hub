@@ -1,7 +1,10 @@
 // UI-08 Private Parking service wired to PostgreSQL endpoints (/api/v1/parking/* + Use Case B handoff).
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
+import { APP_ROUTES } from '../app/routes.js';
 import apiClient, { ApiError } from './apiClient.js';
 import { AUTH_SESSION_EVENT, getSession } from './authService.js';
+// ADDED: Push live student notifications on parking booking / cancel / checkout
+import { pushNotification } from './studentStore.js';
 import { HOUR, MINUTE, dayOffset, toIsoOffsetVn } from '../utils/time.js';
 
 export const ARRIVE_GRACE = 15 * MINUTE; // held 15 min after start
@@ -57,7 +60,8 @@ export function normalizeParkingBooking(dto) {
   return {
     ...dto,
     code: dto.bookingCode ?? dto.code ?? dto.id,
-    slotKind: dto.slotKind ?? 'Standard',
+    // CHANGED: map raw allocationType (PRIVATE_ONLY / FLEXIBLE) to human-readable label
+    slotKind: ALLOCATION[dto.slotKind] ?? dto.slotKind ?? 'Standard',
     gate: null,
     start,
     end,
@@ -65,17 +69,21 @@ export function normalizeParkingBooking(dto) {
     freeCancellationUntil,
     checkedInAt: parseMs(dto.checkInAt),
     endedAt: parseMs(dto.checkOutAt),
-    cancelledAt: dto.status === 'CANCELLED' ? parseMs(dto.updatedAt) ?? Date.now() : null,
+    cancelledAt:
+      dto.status === 'CANCELLED' || dto.displayStatus === 'CANCELLED'
+        ? parseMs(dto.cancelledAt ?? dto.updatedAt) ?? Date.now()
+        : null,
     createdAt: parseMs(dto.createdAt) ?? Date.now(),
   };
 }
 
 export function bookingStatus(b, now = Date.now()) {
   if (!b) return 'EXPIRED';
-  if (b.status === 'CANCELLED' || b.cancelledAt) return 'CANCELLED';
-  if (b.status === 'COMPLETED' || b.endedAt) return 'COMPLETED';
-  if (b.status === 'EXPIRED') return 'EXPIRED';
-  if (b.status === 'CHECKED_IN' || b.checkedInAt) return 'PARKED';
+  // CHANGED: respect backend displayStatus alongside status so cancelled/completed states never appear stale as HELD
+  if (b.status === 'CANCELLED' || b.displayStatus === 'CANCELLED' || b.cancelledAt) return 'CANCELLED';
+  if (b.status === 'COMPLETED' || b.displayStatus === 'COMPLETED' || b.endedAt) return 'COMPLETED';
+  if (b.status === 'EXPIRED' || b.displayStatus === 'EXPIRED') return 'EXPIRED';
+  if (b.status === 'CHECKED_IN' || b.displayStatus === 'PARKED' || b.checkedInAt) return 'PARKED';
   if (now < b.start) return 'BOOKED';
   if (now < (b.arriveBy ?? b.start + ARRIVE_GRACE)) return 'HELD';
   return 'EXPIRED';
@@ -286,6 +294,13 @@ export async function createBooking({ hubId, slotId, start, end, vehicleCategory
     const booking = normalizeParkingBooking(res.data);
     upsertCachedBooking(booking);
     refreshActiveParkingSummary({ force: true }).catch(() => {});
+    // ADDED: Notify student when parking booking is confirmed
+    pushNotification({
+      title: `Parking booked · ${booking.slotNumber ?? booking.code}`,
+      body: `${booking.hubName ?? 'Hub'} · Booking ${booking.code}`,
+      to: `${APP_ROUTES.PARKING}/${encodeURIComponent(booking.code)}`,
+      dedupeKey: `park:${booking.code}:BOOKED`,
+    });
     return booking;
   } catch (error) {
     if (error instanceof ApiError && error.status === 409 && error.code !== 'PARKING_ADVANCE_QUOTA_EXCEEDED') {
@@ -346,6 +361,13 @@ export async function cancelBooking(code) {
   const res = await apiClient(API_V1_ROUTES.PARKING_API.CANCEL(code), { method: 'POST' });
   cacheTimestamp = 0;
   refreshActiveParkingSummary({ force: true }).catch(() => {});
+  // ADDED: Notify student when parking booking is cancelled
+  pushNotification({
+    title: `Parking cancelled · ${code}`,
+    body: 'Your reserved parking space has been released.',
+    to: APP_ROUTES.MY_RESERVATIONS,
+    dedupeKey: `park:${code}:CANCELLED`,
+  });
   return res.data;
 }
 
@@ -354,6 +376,13 @@ export async function endParking(code) {
   const updated = normalizeParkingBooking(res.data);
   upsertCachedBooking(updated);
   refreshActiveParkingSummary({ force: true }).catch(() => {});
+  // ADDED: Notify student when parking checkout completes
+  pushNotification({
+    title: `Parking ended · ${updated.slotNumber ?? code}`,
+    body: 'Check-out confirmed. Thank you for using Smart E-Mobility Hub.',
+    to: `${APP_ROUTES.PARKING}/${encodeURIComponent(code)}`,
+    dedupeKey: `park:${code}:COMPLETED`,
+  });
   return updated;
 }
 

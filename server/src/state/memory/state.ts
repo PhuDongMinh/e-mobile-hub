@@ -15,7 +15,8 @@ import { SimulationScenario } from '../../modules/simulation/simulation.model.js
 import { MaintenanceTask, MaintenanceTeam } from '../../modules/maintenance/maintenance.model.js';
 import { VehicleTelemetryLog, HubStateLog } from '../../realtime/model.js';
 import { mockSeed } from '../../seed/demoData.js';
-import { maintenanceIncidents, maintenanceTasks, maintenanceTeams } from '../../seed/maintenance.seed.js';
+// CHANGED: Removed unused maintenanceIncidents import
+import { maintenanceTasks, maintenanceTeams } from '../../seed/maintenance.seed.js';
 
 export interface AppState {
   users: User[];

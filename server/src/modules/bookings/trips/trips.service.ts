@@ -11,6 +11,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../../core/errors/app.error.js';
+import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import { eventBus } from '../../../core/events/EventBus.js';
 import type { VehicleChargingHook } from '../../vehicles/vehicle.service.js';
 import { ITripRepository, TripRecord } from './repository/trips.repo.js';
@@ -247,7 +248,7 @@ export class TripsService {
     }
 
     const [availableBays, allHubs] = await Promise.all([
-      this.repo.findAvailableReturnSpaces(returnHub.id),
+      this.repo.findAvailableReturnSpaces(returnHub.id, trip.vehicle?.vehicleType?.category),
       this.repo.listActiveHubs(),
     ]);
 
@@ -392,15 +393,22 @@ export class TripsService {
       }
     }
 
-    eventBus?.emit?.('trip:completed', {
-      trip: completedTrip,
-      vehicle: completedTrip.vehicle,
-      returnHub,
+    // CHANGED: Use canonical SOCKET_EVENTS contract on trip completion
+    eventBus?.emit?.(SOCKET_EVENTS.TRIP_COMPLETED, {
+      hubId: returnHub.id,
+      payload: {
+        trip: completedTrip,
+        vehicle: completedTrip.vehicle,
+        returnHub,
+      },
     });
     if (completedTrip.vehicle) {
-      eventBus?.emit?.('vehicle:updated', completedTrip.vehicle);
+      eventBus?.emit?.(SOCKET_EVENTS.VEHICLE_STATUS_CHANGED, {
+        hubId: returnHub.id,
+        payload: completedTrip.vehicle,
+      });
     }
-    eventBus?.emit?.('hub.resourcesUpdated', { hubId: returnHub.id });
+    eventBus?.emit?.(SOCKET_EVENTS.HUB_RESOURCES_UPDATED, { hubId: returnHub.id });
 
     return {
       ...toTripSummaryDto(completedTrip),

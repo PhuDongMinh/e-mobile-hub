@@ -51,7 +51,6 @@ export default function UI07ReturnVehiclePage() {
   const [status, setStatus] = useState('loading'); // loading | ready | error
   const [busy, setBusy] = useState(false);
   const [informed, setInformed] = useState(false);
-  const [simulatedBattery, setSimulatedBattery] = useState('');
 
   useEffect(() => {
     fetchActiveTrip()
@@ -106,11 +105,11 @@ export default function UI07ReturnVehiclePage() {
   const confirm = async () => {
     setBusy(true);
     try {
+      // CHANGED: Use real battery telemetry from realtime service (removed manual simulate return SoC input)
       const record = await confirmReturn(tripId, {
         returnHubId: check.hub.id,
         parkingSlot: check.slot,
         parkingSpaceId: check.parkingSpaceId,
-        endBatterySoc: simulatedBattery !== '' ? Number(simulatedBattery) : undefined,
       });
       navigate(`/student/trip/${record.tripId ?? record.id}/summary`, { replace: true, state: { trip: record } });
     } catch {
@@ -153,42 +152,10 @@ export default function UI07ReturnVehiclePage() {
         <PageHeading title={`Return ${label}`} subtitle={subtitle} />
         {status === 'error' && <Toast>Couldn’t check return conditions</Toast>}
 
+        {/* CHANGED: Removed manual Simulate return battery % block since realtime service provides live SoC */}
         <div className="flex flex-col gap-2 rounded-[20px] bg-hub-map p-4">
           <p className="text-[15px] font-medium text-hub-ink">{label}</p>
           <p className="text-xs text-hub-ink-muted">{tripBattery(trip, now)}% battery · Locked</p>
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t border-hub-border/70 pt-2">
-            <label htmlFor="return-sim-soc" className="text-[11px] font-medium text-hub-ink-muted">
-              Simulate return SoC % (optional)
-            </label>
-            <div className="flex items-center gap-1.5">
-              <input
-                id="return-sim-soc"
-                type="number"
-                min={4}
-                max={100}
-                value={simulatedBattery}
-                onChange={(e) => setSimulatedBattery(e.target.value)}
-                placeholder={`Auto (${tripBattery(trip, now)}%)`}
-                className="h-7 w-24 rounded-lg border border-hub-border bg-hub-surface px-2 text-xs text-hub-ink outline-none focus:border-hub-primary-deep"
-              />
-              <button
-                type="button"
-                onClick={() => setSimulatedBattery('22')}
-                className="cursor-pointer rounded-lg border border-hub-border bg-hub-surface px-2 py-1 text-[11px] font-medium text-hub-ink hover:bg-hub-border/30"
-              >
-                Low (22%)
-              </button>
-              {simulatedBattery !== '' && (
-                <button
-                  type="button"
-                  onClick={() => setSimulatedBattery('')}
-                  className="cursor-pointer px-1 text-[11px] text-hub-ink-muted"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-          </div>
         </div>
 
         {hubs.length > 0 && (

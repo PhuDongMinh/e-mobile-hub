@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { APP_ROUTES } from '../../app/routes.js';
 import { Button, Tag, Toast } from '../../components/operator/NetworkParts.jsx';
 import SoIcon from '../../components/operator/SoIcon.jsx';
-import { acceptTask, BLOCK_REASONS, blockTask, completeTask, ME, startTask, useMt } from '../../services/mtStore.js';
+// CHANGED: Import getCurrentTechnicianName instead of static ME constant
+import { acceptTask, BLOCK_REASONS, blockTask, completeTask, fetchMaintenanceTaskDetail, getCurrentTechnicianName, startTask, useMt } from '../../services/mtStore.js';
 import { PriorityLabel, STATUS_TAG } from './UI17AssignedTasksPage.jsx';
 
 // MT-02 · Task detail (UI-18): accept (UC-16) → start / report blocked (UC-17) → report result & complete (UC-18).
@@ -57,9 +58,15 @@ function Stepper({ t }) {
   );
 }
 
-function InfoCard({ icon, caps, title, sub, link }) {
+// CHANGED: Make InfoCard interactive when onClick is provided (e.g. Incident detail preview modal)
+function InfoCard({ icon, caps, title, sub, link, onClick }) {
+  const Tag = onClick ? 'button' : 'div';
   return (
-    <div className="flex flex-1 items-start gap-2.5 rounded-so-md bg-so-subtle p-3">
+    <Tag
+      type={onClick ? 'button' : undefined}
+      onClick={onClick}
+      className={`flex flex-1 items-start gap-2.5 rounded-so-md bg-so-subtle p-3 text-left ${onClick ? 'cursor-pointer transition-colors hover:bg-so-base' : ''}`}
+    >
       <span className="text-so-text-secondary">
         <SoIcon name={icon} size={18} />
       </span>
@@ -73,14 +80,15 @@ function InfoCard({ icon, caps, title, sub, link }) {
           <SoIcon name="external-link" size={14} />
         </span>
       )}
-    </div>
+    </Tag>
   );
 }
 
-function Modal({ title, text, width = 'w-[480px]', children, actions }) {
+function Modal({ title, text, width = 'max-w-[480px]', children, actions }) {
   return (
-    <div className="fixed inset-0 z-[1100] grid place-items-center bg-so-inverse/40" role="dialog" aria-modal="true">
-      <div className={`flex ${width} flex-col gap-4 rounded-so-lg bg-white p-5 shadow-2xl`}>
+    <div className="fixed inset-0 z-[1100] grid place-items-center bg-so-inverse/40 px-4" role="dialog" aria-modal="true">
+      {/* CHANGED: responsive modal max-width */}
+      <div className={`flex w-full ${width} flex-col gap-4 rounded-so-lg bg-white p-5 shadow-2xl`}>
         <div>
           <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">{title}</h3>
           <p className="mt-1 text-[13px] leading-5 text-so-text-secondary">{text}</p>
@@ -95,7 +103,10 @@ function Modal({ title, text, width = 'w-[480px]', children, actions }) {
 function BlockModal({ t, onCancel, onConfirm }) {
   const [reason, setReason] = useState(BLOCK_REASONS[0]);
   const [note, setNote] = useState('');
+  const isOther = reason === 'Other';
+  const trimmedNote = note.trim();
   return (
+    // CHANGED: Only show NOTE textarea when "Other" is selected, and require text before marking blocked
     <Modal
       title={`Mark ${t.id} as blocked?`}
       text="Tell the System Operator what is stopping you. The task stays assigned to you."
@@ -104,7 +115,7 @@ function BlockModal({ t, onCancel, onConfirm }) {
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={() => onConfirm(reason, note)}>
+          <Button variant="primary" disabled={isOther && !trimmedNote} onClick={() => onConfirm(reason, isOther ? trimmedNote : reason)}>
             Mark blocked
           </Button>
         </>
@@ -119,10 +130,19 @@ function BlockModal({ t, onCancel, onConfirm }) {
           </label>
         ))}
       </div>
-      <div className="flex flex-col gap-1.5">
-        <Caps>NOTE</Caps>
-        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} placeholder="What is missing, and when can you continue?" className="rounded-so-md border border-so-border-strong px-3 py-2 text-[13px] outline-none" />
-      </div>
+      {isOther && (
+        <div className="flex flex-col gap-1.5">
+          <Caps>NOTE</Caps>
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            rows={3}
+            autoFocus
+            placeholder="Describe what is blocking you…"
+            className="rounded-so-md border border-so-border-strong px-3 py-2 text-[13px] outline-none focus:border-so-text"
+          />
+        </div>
+      )}
     </Modal>
   );
 }
@@ -131,7 +151,7 @@ function ResultModal({ t, onCancel, onConfirm }) {
   const [result, setResult] = useState('');
   return (
     <Modal
-      width="w-[520px]"
+      width="max-w-[520px]"
       title={`Complete ${t.id}`}
       text={`Describe what you fixed. It is saved as the maintenance result and sent to the System Operator, who reopens ${t.equipment.split(' ')[0]}.`}
       actions={
@@ -168,6 +188,11 @@ export default function UI18TaskDetailPage() {
   const [modal, setModal] = useState(null);
   const [toast, setToast] = useState(null);
 
+  // ADDED: Fetch live task detail & activity log from GET /api/v1/maintenance/tasks/:id
+  useEffect(() => {
+    if (id) fetchMaintenanceTaskDetail(id);
+  }, [id]);
+
   const back = () => navigate(APP_ROUTES.ASSIGNED_TASKS);
   if (!t) {
     return (
@@ -193,13 +218,14 @@ export default function UI18TaskDetailPage() {
   }[t.status];
 
   return (
-    <div className="flex h-full min-h-[780px] flex-col gap-3 px-6 py-4">
+    // CHANGED: remove rigid min-h-[780px] & stack detail + activity aside on medium screens
+    <div className="flex h-full min-h-0 flex-col gap-3 px-6 py-4">
       <button type="button" onClick={back} className="flex items-center gap-1 self-start text-[13px] leading-5 font-medium text-so-text-secondary hover:text-so-text">
         <SoIcon name="chevron-left" />
         Assigned tasks
       </button>
 
-      <div className="flex min-h-0 flex-1 overflow-hidden rounded-so-lg border border-so-border bg-white">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-so-lg border border-so-border bg-white lg:flex-row">
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-6 pt-[18px] pb-4">
             <div className="flex flex-col gap-1">
@@ -212,7 +238,7 @@ export default function UI18TaskDetailPage() {
               </div>
               <h2 className="font-display text-2xl leading-8 font-bold tracking-[-0.3px]">{t.title}</h2>
               <p className="text-xs leading-4 text-so-text-secondary">
-                {t.hub} · assigned {t.assignedAt.replace(/^\D+/, '')} by Trần Quốc Minh (System Operator)
+                {t.hub} · assigned {t.assignedAt.replace(/^\D+/, '')} by System Operator
               </p>
             </div>
 
@@ -235,22 +261,37 @@ export default function UI18TaskDetailPage() {
               <p className="text-[13px] leading-5">{t.problem}</p>
             </div>
 
-            <div className="flex gap-3">
+            {/* CHANGED: responsive 1-col -> 3-col info cards */}
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <InfoCard icon="building-2" caps="HUB" title={t.hub} sub={t.hubCode} />
               <InfoCard icon="plug-zap" caps="EQUIPMENT" title={t.equipment} sub={t.equipmentNote} />
-              <InfoCard icon="shield-alert" caps="INCIDENT" title={`${t.incident} · ${t.incidentLevel ?? ''}`} sub={t.incidentAt} link />
+              <InfoCard icon="shield-alert" caps="INCIDENT" title={`${t.incident} · ${t.incidentLevel ?? ''}`} sub={t.incidentAt} link onClick={() => setModal('incident')} />
             </div>
 
             {t.photos.length > 0 && (
               <div className="flex flex-col gap-2">
                 <Caps>PHOTOS FROM THE REPORT · {t.photos.length}</Caps>
-                <div className="flex gap-2">
-                  {t.photos.map((p) => (
-                    <button key={p} type="button" className="flex h-[76px] w-32 flex-col items-center justify-center gap-1 rounded-so-md border border-so-border bg-so-subtle text-so-text-muted hover:bg-so-base">
-                      <SoIcon name="zoom-in" size={18} />
-                      <span className="text-xs">{p}</span>
-                    </button>
-                  ))}
+                <div className="flex flex-wrap gap-2">
+                  {/* CHANGED: Render actual <img> preview when photo is a URL instead of overflowing raw URL text */}
+                  {t.photos.map((p, idx) => {
+                    const isUrl = /^(https?:\/\/|data:image\/)/i.test(String(p));
+                    return isUrl ? (
+                      <a
+                        key={`${p}-${idx}`}
+                        href={p}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="group relative block h-[76px] w-32 overflow-hidden rounded-so-md border border-so-border bg-so-subtle"
+                      >
+                        <img src={p} alt={`Incident photo ${idx + 1}`} className="h-full w-full object-cover transition-transform group-hover:scale-105" />
+                      </a>
+                    ) : (
+                      <div key={`${p}-${idx}`} className="flex h-[76px] w-32 flex-col items-center justify-center gap-1 overflow-hidden rounded-so-md border border-so-border bg-so-subtle px-2 text-so-text-muted">
+                        <SoIcon name="zoom-in" size={18} />
+                        <span className="max-w-full truncate text-xs">{p}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -263,7 +304,7 @@ export default function UI18TaskDetailPage() {
                 </p>
                 <p className="text-[13px] leading-5">{t.result}</p>
                 <p className="text-xs leading-4 text-so-text-secondary">
-                  Reported {t.completedAt.replace(/^\D+/, '')} by {ME}
+                  Reported {t.completedAt.replace(/^\D+/, '')} by {getCurrentTechnicianName()}
                 </p>
               </div>
             ) : (
@@ -292,7 +333,8 @@ export default function UI18TaskDetailPage() {
           </div>
         </div>
 
-        <aside className="flex w-[340px] shrink-0 flex-col gap-3.5 overflow-auto border-l border-so-border px-5 pt-[18px] pb-4">
+        {/* CHANGED: responsive activity aside width & border */}
+        <aside className="flex w-full shrink-0 flex-col gap-3.5 overflow-auto border-t border-so-border px-5 pt-[18px] pb-4 lg:w-[300px] lg:border-t-0 lg:border-l xl:w-[340px]">
           <div>
             <Caps className="text-so-text">ACTIVITY</Caps>
             <p className="text-xs leading-4 text-so-text-muted">Status changes and notes, newest first</p>
@@ -313,6 +355,29 @@ export default function UI18TaskDetailPage() {
         </aside>
       </div>
 
+      {modal === 'incident' && (
+        // ADDED: Modal preview of linked incident report when clicking the INCIDENT InfoCard
+        <Modal
+          title={`${t.incident} · ${t.title}`}
+          text={`${t.hub} · ${t.incidentLevel ?? ''} priority · ${t.incidentAt}`}
+          actions={<Button onClick={() => setModal(null)}>Close</Button>}
+        >
+          <div className="overflow-hidden rounded-so-md border border-so-border">
+            {[
+              ['Incident ID', t.incident],
+              ['Hub', t.hub],
+              ['Equipment', t.equipment],
+              ['Status', label],
+              ['Reported problem', t.problem || '—'],
+            ].map(([k, v], i) => (
+              <div key={k} className={`flex gap-3 px-3 py-2 text-[13px] ${i ? 'border-t border-so-border' : ''}`}>
+                <span className="w-32 shrink-0 text-xs text-so-text-secondary">{k}</span>
+                <span className="min-w-0 flex-1 font-medium">{v}</span>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
       {modal === 'block' && (
         <BlockModal
           t={t}

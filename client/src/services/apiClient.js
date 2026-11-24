@@ -26,7 +26,10 @@ function reportSystemError(kind) {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SYSTEM_ERROR_EVENT, { detail: { kind } }));
 }
 
-export async function apiClient(endpoint, options = {}) {
+// ADDED: In-flight GET request deduplication to avoid duplicate concurrent traffic to Backend
+const inFlightGets = new Map();
+
+async function executeRequest(endpoint, options = {}) {
   const token = getStoredToken();
   const headers = {
     'Content-Type': 'application/json',
@@ -68,6 +71,24 @@ export async function apiClient(endpoint, options = {}) {
 
   if (response.status === 204) return null;
   return response.json();
+}
+
+export async function apiClient(endpoint, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (method === 'GET' && !options.signal) {
+    const token = getStoredToken() || 'anon';
+    const key = `${endpoint}::${token}`;
+    const existing = inFlightGets.get(key);
+    if (existing) return existing;
+
+    const promise = executeRequest(endpoint, options).finally(() => {
+      inFlightGets.delete(key);
+    });
+    inFlightGets.set(key, promise);
+    return promise;
+  }
+
+  return executeRequest(endpoint, options);
 }
 
 export default apiClient;

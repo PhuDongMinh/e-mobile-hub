@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, Card, Confirm, Drawer, Field, PageHeader, Segmented, Tabs, Tag, Toast, inputClass } from '../../components/operator/NetworkParts.jsx';
-import { useNetwork } from '../../services/networkService.js';
-import { act } from '../../services/soStore.js';
+// CHANGED: Import refreshNetwork & real Incident API helpers
+import { refreshNetwork, useNetwork } from '../../services/networkService.js';
+import { act, dismissIncidentApi, dispatchIncidentApi, updateIncidentApi } from '../../services/soStore.js';
 
 const TYPES = ['Charging fault', 'Vehicle fault', 'Parking sensor', 'Hub facility', 'Other'];
 const SEVERITY = [
@@ -84,10 +85,17 @@ function DispatchDrawer({ inc, hub, reassign, onClose, onDone }) {
   const [team, setTeam] = useState(inc.type === 'Vehicle fault' ? 'Team B' : inc.type === 'Charging fault' ? 'Team A' : 'Team C');
   const [priority, setPriority] = useState(inc.severity === 'CRITICAL' ? 'now' : 'next');
   const [note, setNote] = useState('');
-  const send = () => {
+  // CHANGED: Wire incident dispatch to POST /api/v1/incidents/:id/dispatch (auto-creates MaintenanceTask)
+  const send = async () => {
     act({ module: 'Incidents', action: reassign ? 'Reassigned incident' : 'Dispatched to maintenance', target: inc.id, detail: `${team} · ${priority === 'now' ? 'start now' : 'next in queue'}` }, (s) => {
       s.incidents[inc.id] = { ...s.incidents[inc.id], status: 'ASSIGNED', team, priority, note: note.trim() || undefined, dispatchedAt: new Date().toISOString() };
     });
+    try {
+      await dispatchIncidentApi(inc.id, { team, priority, note: note.trim() || undefined });
+      await refreshNetwork();
+    } catch {
+      // Keep local optimistic update if offline
+    }
     onDone(`${inc.id} ${reassign ? 'reassigned' : 'dispatched'} to ${team}`);
   };
   return (
@@ -157,7 +165,8 @@ function IncidentDetail({ inc, network, onToast }) {
   const step = stepOf(inc);
   const open = isOpen(inc);
 
-  const classify = () => {
+  // CHANGED: Wire incident triage/classify to PATCH /api/v1/incidents/:id
+  const classify = async () => {
     act({ module: 'Incidents', action: 'Classified incident', target: inc.id, detail: `${type} · ${SEV[severity].label} · ${affected.length} resources locked` }, (s) => {
       s.incidents[inc.id] = { ...s.incidents[inc.id], type, severity, locked: true };
       // Isolate (automatic): locked charging points leave the scheduler until resolved.
@@ -167,9 +176,16 @@ function IncidentDetail({ inc, network, onToast }) {
           s.chargingEdits[c.id] = { ...s.chargingEdits[c.id], status: 'FAULTED', lockedBy: inc.id };
         });
     });
+    try {
+      await updateIncidentApi(inc.id, { type, severity, locked: true });
+      await refreshNetwork();
+    } catch {
+      // Keep local optimistic update if offline
+    }
     onToast(`${inc.id} classified · ${affected.length} resource${affected.length === 1 ? '' : 's'} locked`);
   };
-  const setStatus = (status, action, msg) => {
+  // CHANGED: Wire dismiss/resolve to POST /api/v1/incidents/:id/dismiss & PATCH /api/v1/incidents/:id
+  const setStatus = async (status, action, msg) => {
     act({ module: 'Incidents', action, target: inc.id, detail: inc.team ?? '' }, (s) => {
       s.incidents[inc.id] = { ...s.incidents[inc.id], status, closedAt: ['RESOLVED', 'REJECTED'].includes(status) ? new Date().toISOString() : undefined };
       if (status === 'RESOLVED' || status === 'REJECTED') {
@@ -181,6 +197,16 @@ function IncidentDetail({ inc, network, onToast }) {
       }
     });
     setConfirm(false);
+    try {
+      if (status === 'REJECTED') {
+        await dismissIncidentApi(inc.id, { reason: 'Dismissed as false alarm by System Operator' });
+      } else {
+        await updateIncidentApi(inc.id, { status });
+      }
+      await refreshNetwork();
+    } catch {
+      // Keep local optimistic update if offline
+    }
     onToast(msg);
   };
 
@@ -203,7 +229,8 @@ function IncidentDetail({ inc, network, onToast }) {
           </p>
         </div>
         {open && <Stepper step={step} />}
-        <div className="flex gap-6">
+        {/* CHANGED: responsive detail body so Details card never squeezes or overflows */}
+        <div className="flex flex-col gap-5 xl:flex-row xl:gap-6">
           <div className="flex min-w-0 flex-1 flex-col gap-4">
             <Section title="What was reported">
               <p className="text-[13px] leading-5">{inc.description || 'No description given.'}</p>
@@ -220,7 +247,7 @@ function IncidentDetail({ inc, network, onToast }) {
               </div>
             </Section>
           </div>
-          <div className="w-[300px] shrink-0">
+          <div className="w-full shrink-0 xl:w-[280px]">
             <Section title="Details">
               <div className="overflow-hidden rounded-so-md border border-so-border">
                 {[
@@ -240,9 +267,10 @@ function IncidentDetail({ inc, network, onToast }) {
         </div>
         {inc.status === 'REPORTED' && !inc.locked && (
           <Section title="Classification">
-            <div className="flex gap-4">
+            {/* CHANGED: stack type & severity on medium screens to prevent horizontal clipping */}
+            <div className="flex flex-col gap-4 xl:flex-row">
               <Field label="Incident type">
-                <select value={type} onChange={(e) => setType(e.target.value)} className={`${inputClass()} h-9 w-[260px]`}>
+                <select value={type} onChange={(e) => setType(e.target.value)} className={`${inputClass()} h-9 w-full xl:w-[240px]`}>
                   <option value="" disabled>
                     Select type
                   </option>
@@ -275,7 +303,8 @@ function IncidentDetail({ inc, network, onToast }) {
       {open && (
         <div className="flex items-center gap-2 border-t border-so-border px-6 py-3">
           <p className="flex-1 text-xs text-so-text-muted">
-            {step < 4 ? `Step ${Math.min(step + 1, 4)} of 4 · ${['review the report', 'classify', 'resources locked', 'dispatch to maintenance'][step]}` : `${inc.team} · ${inc.workDone ? `fix reported: ${inc.workDone}` : inc.blocked ? `blocked: ${inc.blocked}` : inc.status === 'IN_PROGRESS' ? 'repairing' : 'waiting for the team to accept'}`}
+            {/* CHANGED: Fallback to "Maintenance team" when team name is not set so it never shows "undefined" */}
+            {step < 4 ? `Step ${Math.min(step + 1, 4)} of 4 · ${['review the report', 'classify', 'resources locked', 'dispatch to maintenance'][step]}` : `${inc.team || 'Maintenance team'} · ${inc.workDone ? `fix reported: ${inc.workDone}` : inc.blocked ? `blocked: ${inc.blocked}` : inc.status === 'IN_PROGRESS' ? 'repairing' : 'waiting for the team to accept'}`}
           </p>
           {inc.status === 'REPORTED' && (
             <Button variant="ghost" onClick={() => setConfirm(true)}>
@@ -387,10 +416,11 @@ export default function UI14IncidentManagementPage() {
     );
 
   return (
-    <div className="flex h-full min-h-[680px] flex-col gap-3">
+    // CHANGED: remove rigid min-h-[680px] & use responsive list width so Incidents fits cleanly in viewport
+    <div className="flex h-full min-h-0 flex-col gap-3">
       <PageHeader title="Incidents" meta={`${open.length} open · ${triage.length} need triage · ${done.length} closed today`} />
       <Card className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex w-[392px] shrink-0 flex-col border-r border-so-border">
+        <div className="flex w-[280px] shrink-0 flex-col border-r border-so-border lg:w-[330px] xl:w-[380px]">
           <Tabs
             tabs={[
               { id: 'open', label: 'Open', count: open.length },

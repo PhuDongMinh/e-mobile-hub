@@ -1,4 +1,4 @@
-import { TripStatus } from '@e-mobile-hub/shared/domain/enum';
+import { TripStatus, VehicleCategory } from '@e-mobile-hub/shared/domain/enum';
 import { IBaseRepository } from '../../../../core/interfaces/base.repository.js';
 import { Hub } from '../../../hubs/hub.model.js';
 import { ParkingSpace } from '../../../parking/parking.model.js';
@@ -38,7 +38,7 @@ export interface ITripRepository extends IBaseRepository<Trip> {
   }): Promise<TripRecord[]>;
   findHubById(hubId: string): Promise<Hub | null>;
   listActiveHubs(): Promise<Hub[]>;
-  findAvailableReturnSpaces(hubId: string): Promise<ParkingSpace[]>;
+  findAvailableReturnSpaces(hubId: string, category?: VehicleCategory): Promise<ParkingSpace[]>;
   confirmReturnTx(params: ConfirmReturnTxParams): Promise<{
     trip: TripRecord;
     assignedSpace: ParkingSpace;

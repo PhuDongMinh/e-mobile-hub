@@ -971,4 +971,188 @@ export class HubsService {
       updatedAt: new Date(updated.updatedAt).toISOString(),
     };
   }
+
+  // ADDED: UI-12 Create Hub in PostgreSQL
+  async createHub(payload: {
+    id?: string;
+    name?: string;
+    address?: string | null;
+    latitude?: number;
+    longitude?: number;
+    totalParkingCapacity?: number;
+    status?: string;
+  }) {
+    const name = String(payload.name ?? '').trim();
+    if (!name) {
+      throw new BadRequestError(
+        'Tên Hub (name) không được để trống.',
+        HubErrorCode.INVALID_RESOURCE_STATUS
+      );
+    }
+
+    const rawStatus = payload.status
+      ? String(payload.status).toUpperCase()
+      : HubStatus.ACTIVE;
+    const status =
+      rawStatus === 'DEACTIVATED'
+        ? HubStatus.INACTIVE
+        : Object.values(HubStatus).includes(rawStatus as HubStatus)
+          ? (rawStatus as HubStatus)
+          : HubStatus.ACTIVE;
+
+    const created = await this.hubRepo.create({
+      ...(payload.id ? { id: payload.id } : {}),
+      name,
+      address: payload.address ?? null,
+      latitude: Number.isFinite(Number(payload.latitude))
+        ? Number(payload.latitude)
+        : 10.8805,
+      longitude: Number.isFinite(Number(payload.longitude))
+        ? Number(payload.longitude)
+        : 106.8054,
+      totalParkingCapacity: Number.isFinite(Number(payload.totalParkingCapacity))
+        ? Number(payload.totalParkingCapacity)
+        : 20,
+      status,
+    });
+
+    eventBus?.emit?.('hub.resourcesUpdated', { hubId: created.id });
+    return created;
+  }
+
+  // ADDED: UI-12 Update Hub metadata / status in PostgreSQL
+  async updateHub(
+    hubId: string,
+    payload: {
+      name?: string;
+      address?: string | null;
+      latitude?: number;
+      longitude?: number;
+      totalParkingCapacity?: number;
+      status?: string;
+    }
+  ) {
+    const hub = await this.hubRepo.findById(hubId);
+    if (!hub) {
+      throw new NotFoundError(
+        'Không tìm thấy thông tin Hub có ID tương ứng.',
+        HubErrorCode.HUB_NOT_FOUND
+      );
+    }
+
+    const updates: Partial<typeof hub> = {};
+    if (payload.name !== undefined) {
+      const name = String(payload.name).trim();
+      if (!name) {
+        throw new BadRequestError(
+          'Tên Hub không được để trống.',
+          HubErrorCode.INVALID_RESOURCE_STATUS
+        );
+      }
+      updates.name = name;
+    }
+    if (payload.address !== undefined) updates.address = payload.address;
+    if (
+      payload.latitude !== undefined &&
+      Number.isFinite(Number(payload.latitude))
+    ) {
+      updates.latitude = Number(payload.latitude);
+    }
+    if (
+      payload.longitude !== undefined &&
+      Number.isFinite(Number(payload.longitude))
+    ) {
+      updates.longitude = Number(payload.longitude);
+    }
+    if (
+      payload.totalParkingCapacity !== undefined &&
+      Number.isFinite(Number(payload.totalParkingCapacity))
+    ) {
+      updates.totalParkingCapacity = Number(payload.totalParkingCapacity);
+    }
+    if (payload.status !== undefined) {
+      const rawStatus = String(payload.status).toUpperCase();
+      const mappedStatus =
+        rawStatus === 'DEACTIVATED'
+          ? HubStatus.INACTIVE
+          : (rawStatus as HubStatus);
+      if (!Object.values(HubStatus).includes(mappedStatus)) {
+        throw new BadRequestError(
+          `Trạng thái Hub '${payload.status}' không hợp lệ.`,
+          HubErrorCode.INVALID_RESOURCE_STATUS
+        );
+      }
+      updates.status = mappedStatus;
+    }
+
+    const updated = await this.hubRepo.update(hub.id, updates);
+    eventBus?.emit?.('hub.resourcesUpdated', { hubId: hub.id });
+    return updated;
+  }
+
+  // ADDED: UI-12 Add new charging point at Hub in PostgreSQL
+  async createHubChargingPoint(
+    hubId: string,
+    payload: {
+      code?: string;
+      model?: string;
+      maxPowerKw?: number;
+      power?: number;
+      connector?: string;
+      parkingSpaceId?: string | null;
+      status?: string;
+    },
+    actor?: AuthUserPayload
+  ): Promise<HubResourceChargingPointDto> {
+    const hub = await this.hubRepo.findById(hubId);
+    if (!hub) {
+      throw new NotFoundError(
+        'Không tìm thấy thông tin Hub có ID tương ứng.',
+        HubErrorCode.HUB_NOT_FOUND
+      );
+    }
+
+    this.assertHubScopeAccess(hub.id, actor);
+
+    const existingPoints = await this.hubRepo.getChargingPointsByHubId(hub.id);
+    const code =
+      (payload.code ?? '').trim() ||
+      `CP-${String(existingPoints.length + 1).padStart(2, '0')}`;
+    const maxPowerKw = Number(payload.maxPowerKw ?? payload.power ?? 22);
+    const model =
+      (payload.model ?? payload.connector ?? 'AC Wallbox 22kW').trim();
+    const rawStatus = String(
+      payload.status ?? ChargingPointStatus.OPERATIONAL
+    ).toUpperCase() as ChargingPointStatus;
+    const status = Object.values(ChargingPointStatus).includes(rawStatus)
+      ? rawStatus
+      : ChargingPointStatus.OPERATIONAL;
+
+    if (!this.hubRepo.createChargingPointAtHub) {
+      throw new BadRequestError(
+        'Repository chưa hỗ trợ tạo trụ sạc.',
+        HubErrorCode.INVALID_RESOURCE_STATUS
+      );
+    }
+
+    const created = await this.hubRepo.createChargingPointAtHub(hub.id, {
+      code,
+      model,
+      maxPowerKw: Number.isFinite(maxPowerKw) && maxPowerKw > 0 ? maxPowerKw : 22,
+      parkingSpaceId: payload.parkingSpaceId ?? null,
+      status,
+    });
+
+    eventBus?.emit?.('hub.resourcesUpdated', { hubId: hub.id });
+
+    return {
+      id: created.id,
+      code: created.code,
+      model: created.model ?? null,
+      maxPowerKw: created.maxPowerKw,
+      parkingSpaceId: created.parkingSpaceId ?? null,
+      status: created.status,
+      updatedAt: new Date(created.updatedAt).toISOString(),
+    };
+  }
 }

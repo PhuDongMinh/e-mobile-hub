@@ -142,8 +142,9 @@ function PolicyEditor({ policy, onClose, onSaved }) {
         meta={isDefault ? 'Default fallback policy (POL-001)' : policy?.isActive ? 'Currently active' : 'Inactive policy'}
       />
       {apiError && <Toast>{apiError}</Toast>}
-      <div className="flex items-start gap-3">
-        <Card className="flex min-w-0 flex-1 flex-col gap-5 p-5">
+      {/* CHANGED: stack policy editor and preview card on medium viewports */}
+      <div className="flex flex-col items-start gap-3 lg:flex-row">
+        <Card className="flex w-full min-w-0 flex-1 flex-col gap-5 p-5">
           <Field label="Policy name" error={errors.name}>
             <input
               value={form.name}
@@ -257,7 +258,8 @@ function PolicyEditor({ policy, onClose, onSaved }) {
           </div>
         </Card>
 
-        <Card className="w-[340px] shrink-0 p-4">
+        {/* CHANGED: responsive preview card width */}
+        <Card className="w-full shrink-0 p-4 lg:w-[340px]">
           <p className="mb-2 text-[11px] leading-4 font-semibold tracking-[0.6px] text-so-text-secondary uppercase">
             Preview
           </p>
@@ -418,9 +420,7 @@ export default function UI15ChargingPolicyPage() {
   const activeCount = policies.filter((p) => p.isActive).length;
   const inactiveCount = policies.length - activeCount;
 
-  const TL_LEFT = 200;
-  const TL_W = 536;
-  const x = (h) => TL_LEFT + (h / 24) * TL_W;
+  const pct = (h) => `${(h / 24) * 100}%`;
   const bars = (p) => {
     const startH = toHours(p.startTime);
     const endH = toHours(p.endTime);
@@ -445,8 +445,9 @@ export default function UI15ChargingPolicyPage() {
 
       {policyError && <Toast>{policyError}</Toast>}
 
-      <div className="flex items-start gap-3">
-        <div className="flex w-[768px] shrink-0 flex-col gap-3">
+      {/* CHANGED: remove rigid w-[768px] and stack policies + queue cleanly on narrower screens */}
+      <div className="flex flex-col items-start gap-3 xl:flex-row">
+        <div className="flex w-full min-w-0 flex-1 flex-col gap-3">
           <Card className="overflow-hidden">
             <div className="flex items-center px-4 py-3">
               <h3 className="flex-1 font-display text-base leading-6 font-bold tracking-[-0.1px]">Policies</h3>
@@ -513,40 +514,48 @@ export default function UI15ChargingPolicyPage() {
                 {now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
               </span>
             </div>
-            <div className="relative" style={{ height: 22 + policies.length * 26 }}>
-              {[0, 4, 8, 12, 16, 20, 24].map((h) => (
-                <span
-                  key={h}
-                  className="absolute top-0 text-xs text-so-text-muted"
-                  style={{ left: h === 24 ? x(24) - 15 : x(h) }}
-                >
-                  {pad(h)}
-                </span>
-              ))}
-              {policies.map((p, i) => {
-                const top = 16 + i * 26;
-                const isDefault = p.id === 'POL-001';
-                const color = !p.isActive ? 'bg-so-border-strong' : isDefault ? 'bg-[#9db5a7]' : 'bg-so-primary';
-                return (
-                  <div key={p.id}>
-                    <span className="absolute w-[190px] truncate text-xs text-so-text-secondary" style={{ top: top + 3 }}>
-                      {p.name} · {p.isActive ? formatDays(p.days) : 'inactive'}
+            {/* CHANGED: fluid percentage-based 24h timeline so it never overflows horizontally */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-3">
+                <span className="w-[140px] shrink-0 sm:w-[180px]" />
+                <div className="relative h-4 min-w-0 flex-1">
+                  {[0, 4, 8, 12, 16, 20, 24].map((h) => (
+                    <span
+                      key={h}
+                      className={`absolute top-0 text-xs text-so-text-muted ${h === 24 ? '-translate-x-full' : h > 0 ? '-translate-x-1/2' : ''}`}
+                      style={{ left: pct(h) }}
+                    >
+                      {pad(h)}
                     </span>
-                    <span className="absolute h-[18px] rounded-[4px] bg-so-subtle" style={{ top, left: TL_LEFT, width: TL_W }} />
-                    {bars(p).map(([a, b]) => (
-                      <span
-                        key={a}
-                        className={`absolute h-[18px] rounded-[4px] ${color}`}
-                        style={{ top, left: x(a), width: Math.max(4, x(b) - x(a)) }}
-                      />
-                    ))}
-                  </div>
-                );
-              })}
-              <span
-                className="absolute w-0.5 rounded bg-so-danger"
-                style={{ top: 12, left: x(hour), height: 10 + policies.length * 26 }}
-              />
+                  ))}
+                </div>
+              </div>
+              <div className="relative flex flex-col gap-2">
+                {policies.map((p) => {
+                  const isDefault = p.id === 'POL-001';
+                  const color = !p.isActive ? 'bg-so-border-strong' : isDefault ? 'bg-[#9db5a7]' : 'bg-so-primary';
+                  return (
+                    <div key={p.id} className="flex items-center gap-3">
+                      <span className="w-[140px] shrink-0 truncate text-xs text-so-text-secondary sm:w-[180px]">
+                        {p.name} · {p.isActive ? formatDays(p.days) : 'inactive'}
+                      </span>
+                      <div className="relative h-[18px] min-w-0 flex-1 rounded-[4px] bg-so-subtle">
+                        {bars(p).map(([a, b]) => (
+                          <span
+                            key={a}
+                            className={`absolute top-0 h-[18px] rounded-[4px] ${color}`}
+                            style={{ left: pct(a), width: `max(4px, ${((b - a) / 24) * 100}%)` }}
+                          />
+                        ))}
+                        <span
+                          className="pointer-events-none absolute -top-0.5 h-[22px] w-0.5 rounded bg-so-danger"
+                          style={{ left: pct(hour) }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
             <p className="mt-2.5 text-xs text-so-text-muted">
               Active time-windowed policies override default POL-001 when their window and weekday match.
@@ -554,7 +563,8 @@ export default function UI15ChargingPolicyPage() {
           </Card>
         </div>
 
-        <Card className="min-w-0 flex-1 overflow-hidden">
+        {/* CHANGED: responsive queue panel width */}
+        <Card className="w-full min-w-0 shrink-0 overflow-hidden xl:w-[360px]">
           <div className="flex flex-col gap-2 px-4 py-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.js",
     "start": "tsx src/server.js",
+    "start:cluster": "tsx src/cluster.ts",
     "db:seed": "prisma db seed"
   },
   "prisma": {

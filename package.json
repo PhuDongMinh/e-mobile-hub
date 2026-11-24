@@ -5,19 +5,31 @@
   "workspaces": [
     "client",
     "server",
-    "shared"
+    "shared",
+    "tools/student-simulator"
   ],
   "scripts": {
     "dev": "concurrently -n client,server -c cyan,magenta \"npm run dev --workspace client\" \"npm run dev --workspace server\"",
     "dev:client": "npm run dev --workspace client",
     "dev:server": "npm run dev --workspace server",
+    "start:cluster": "npm run start:cluster --workspace server",
     "build": "npm run build --workspace client",
     "db:generate": "npm exec --workspace=server -- prisma generate",
     "postinstall": "npm run db:generate",
     "typecheck:shared": "tsc -b shared",
+    "typecheck:student-simulator": "npm run typecheck --workspace @e-mobile-hub/student-simulator",
+    "test:student-simulator": "npm run test --workspace @e-mobile-hub/student-simulator",
+    "students:simulate": "npm run start --workspace @e-mobile-hub/student-simulator --",
+    "students:mixed": "npm run mixed --workspace @e-mobile-hub/student-simulator --",
+    "students:load": "npm run load --workspace @e-mobile-hub/student-simulator --",
+    "students:scale": "npm run scale --workspace @e-mobile-hub/student-simulator --",
+    "students:ladder": "npm run ladder --workspace @e-mobile-hub/student-simulator --",
+    "students:report": "npm run report --workspace @e-mobile-hub/student-simulator --",
+    "students:smoke": "npm run smoke --workspace @e-mobile-hub/student-simulator --",
+    "students:prepare": "npm run prepare:accounts --workspace @e-mobile-hub/student-simulator --",
     "typecheck:client": "tsc --noEmit -p client/tsconfig.json",
     "typecheck:server": "tsc -b shared && tsc --noEmit -p server/tsconfig.json",
-    "typecheck": "npm run typecheck:shared && npm run typecheck:client && npm run typecheck:server"
+    "typecheck": "npm run typecheck:shared && npm run typecheck:client && npm run typecheck:server && npm run typecheck:student-simulator"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",

@@ -96,9 +96,10 @@ export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, 
     // isolate: keeps Leaflet's internal z-indexes below the cards overlaid on the map.
     <MapContainer center={[10.85, 106.77]} zoom={12} zoomControl={false} attributionControl={false} className="isolate size-full bg-hub-map">
       <AttributionControl position="bottomright" prefix={false} />
+      {/* CHANGED: Switch from CARTO (which shows API KEY REQUIRED watermark) to OpenStreetMap tiles like HubMap.jsx */}
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url={TILE_URL}
+        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         maxZoom={19}
       />
       <FitBounds hubs={hubs} />

@@ -90,7 +90,8 @@ function Header({ o }) {
       </div>
       <p className="font-display text-base leading-6 font-bold tracking-[-0.1px]">{title(o)}</p>
       <p className="text-xs leading-4 text-so-text-secondary">
-        Requested {o.requestedAt} by {o.requestedBy} · System Operator · {o.direction === 'out' ? `deliver by ${o.due}` : `${o.peer} sends, you check them in`}
+        {/* CHANGED: Avoid repeating "System Operator · System Operator" when requestedBy is already "System Operator" */}
+        Requested {o.requestedAt} by {o.requestedBy}{o.requestedBy === 'System Operator' ? '' : ' · System Operator'} · {o.direction === 'out' ? `deliver by ${o.due}` : `${o.peer} sends, you check them in`}
       </p>
     </div>
   );
@@ -105,34 +106,38 @@ function ActionBar({ note, children }) {
   );
 }
 
-function RequestView({ o, available }) {
+// CHANGED: Use live hubCode, hubFleet, eligibleCount & demandNeed instead of hardcoded HUB.id / 36 / 17 / van 59-X1
+function RequestView({ o, available, hubCode, hubFleet, eligibleCount, demandNeed }) {
   const rejected = o.status === 'rejected';
   return (
     <>
-      <div className="flex gap-5">
-        <div className="flex flex-1 flex-col gap-4">
+      {/* CHANGED: stack request & effect panels on narrower viewports */}
+      <div className="flex flex-col gap-5 xl:flex-row">
+        <div className="flex min-w-0 flex-1 flex-col gap-4">
           <div className="flex flex-col gap-2">
             <Caps>THE REQUEST</Caps>
-            <Rows rows={[['Vehicle type', 'E-bike'], ['Quantity', o.qty], ['To', `${o.peer} ${o.peerFull ?? o.peerName} · ${o.distance}`], ['Travel', o.travel], ['Deliver by', o.due]]} />
+            <Rows rows={[['Vehicle type', o.kind || 'E-bike'], ['Quantity', o.qty], ['To', `${o.peer} ${o.peerFull ?? o.peerName}`], ['Transport', o.travel], ['Deliver by', o.due]]} />
           </div>
           {o.note && (
             <div className="flex flex-col gap-2">
-              <Caps>NOTE FROM SYSTEM OPERATOR</Caps>
+              {/* CHANGED: Show REJECTION REASON when rejected instead of mislabeling it NOTE FROM SYSTEM OPERATOR */}
+              <Caps>{rejected ? 'REJECTION REASON' : 'NOTE FROM SYSTEM OPERATOR'}</Caps>
               <p className="rounded-so-md bg-so-subtle px-3 py-2.5 text-[13px] leading-5">“{o.note}”</p>
             </div>
           )}
         </div>
-        <div className="flex w-[300px] flex-col gap-4">
+        <div className="flex w-full shrink-0 flex-col gap-4 xl:w-[300px]">
           <div className="flex flex-col gap-2">
-            <Caps>EFFECT ON {HUB.id}</Caps>
+            <Caps>EFFECT ON {hubCode}</Caps>
             <div className={`flex flex-col gap-1 rounded-so-md px-3 py-2.5 ${rejected ? 'bg-so-subtle' : 'bg-so-available-bg'}`}>
               <p className={`text-[13px] leading-5 font-medium ${rejected ? '' : 'text-so-available'}`}>
-                {rejected ? `Stays ${available} of ${HUB.fleet} available` : `${available} → ${available - o.qty} of ${HUB.fleet} available`}
+                {rejected ? `Stays ${available} of ${hubFleet} available` : `${available} → ${Math.max(0, available - o.qty)} of ${hubFleet} available`}
               </p>
-              <p className="text-xs leading-4">{rejected ? `No e-bikes leave ${HUB.id} for this order.` : 'Still covers your demand until 17:30 (you need 17).'}</p>
+              <p className="text-xs leading-4">{rejected ? `No vehicles leave ${hubCode} for this order.` : `Target reserve at ${hubCode} is ${demandNeed} vehicles.`}</p>
             </div>
           </div>
-          <Rows rows={[[`Eligible e-bikes (≥ ${MIN_BATTERY}%)`, 17], ['Service van', rejected ? '59-X1 · at HUB-05 until 15:30' : '59-X1 · at hub'], ['Staff on shift', 2]]} />
+          {/* CHANGED: Consistent Transport truck wording */}
+          <Rows rows={[[`Eligible vehicles (≥ ${MIN_BATTERY}%)`, eligibleCount], ['Transport', 'Hub transport truck']]} />
         </div>
       </div>
     </>
@@ -182,13 +187,12 @@ function PickView({ o, vehicles, picked, setPicked }) {
       </div>
       <div className="flex flex-col gap-2">
         <Caps>TRANSPORT</Caps>
-        <div className="flex gap-4">
+        <div className="flex flex-wrap gap-4">
           {[
-            ['Van', '59-X1 234.56 · 14 slots'],
-            ['Driver', 'Nguyễn Văn Bình'],
-            ['Leaves', 'now · arrives ~18 min later'],
+            ['Transport', 'Assigned hub transport truck'],
+            ['Dispatch', 'On confirmation · vehicles switch to In transit'],
           ].map(([k, v]) => (
-            <div key={k} className="flex-1 rounded-so-md border border-so-border-strong bg-white px-3 py-1.5">
+            <div key={k} className="min-w-[180px] flex-1 rounded-so-md border border-so-border-strong bg-white px-3 py-1.5">
               <p className="text-xs leading-4 text-so-text-secondary">{k}</p>
               <p className="text-[13px] leading-5 font-medium">{v}</p>
             </div>
@@ -260,7 +264,7 @@ function DeliveryView({ o, count, setCount, reason, setReason, note, setNote }) 
   );
 }
 
-function DoneView({ o }) {
+function DoneView({ o, hubCode }) {
   return (
     <>
       <div className="flex items-center gap-2 rounded-so-md bg-so-available-bg px-3 py-2.5 text-[13px] leading-5 font-medium text-so-available">
@@ -269,7 +273,7 @@ function DoneView({ o }) {
       </div>
       <div className="flex overflow-hidden rounded-so-md border border-so-border">
         {[
-          [`${HUB.id} ${o.direction === 'in' ? 'after' : 'now'}`, o.after],
+          [`${hubCode} ${o.direction === 'in' ? 'after' : 'now'}`, o.after ?? 'Updated'],
           ['Took', o.took],
           ['System Operator', `notified · ${o.code} closed`],
         ].map(([k, v]) => (
@@ -295,10 +299,13 @@ function DoneView({ o }) {
 
 function RejectModal({ o, onCancel, onConfirm }) {
   const [reason, setReason] = useState(REJECT_REASONS[0]);
-  const [detail, setDetail] = useState('Van 59-X1 is at HUB-05 until 15:30');
+  const [detail, setDetail] = useState('');
+  const isOther = reason === 'Other';
+  const trimmedDetail = detail.trim();
   return (
-    <div className="fixed inset-0 z-[1100] grid place-items-center bg-so-inverse/40" role="dialog" aria-modal="true">
-      <div className="flex w-[440px] flex-col gap-4 rounded-so-lg bg-white p-5 shadow-2xl">
+    <div className="fixed inset-0 z-[1100] grid place-items-center bg-so-inverse/40 px-4" role="dialog" aria-modal="true">
+      {/* CHANGED: Only show note textarea when "Other" is selected, and require text before rejecting */}
+      <div className="flex w-full max-w-[440px] flex-col gap-4 rounded-so-lg bg-white p-5 shadow-2xl">
         <div>
           <h3 className="font-display text-base leading-6 font-bold tracking-[-0.1px]">Reject {o.code}?</h3>
           <p className="mt-1 text-[13px] leading-5 text-so-text-secondary">Pick a reason. The System Operator sees it and can send the order to another hub.</p>
@@ -311,12 +318,21 @@ function RejectModal({ o, onCancel, onConfirm }) {
             </label>
           ))}
         </div>
-        <textarea value={detail} onChange={(e) => setDetail(e.target.value)} rows={2} className="rounded-so-md border border-so-border-strong px-3 py-2 text-[13px] outline-none" />
+        {isOther && (
+          <textarea
+            value={detail}
+            onChange={(e) => setDetail(e.target.value)}
+            rows={2}
+            autoFocus
+            placeholder="Enter the reason for rejecting this order…"
+            className="rounded-so-md border border-so-border-strong px-3 py-2 text-[13px] outline-none focus:border-so-text"
+          />
+        )}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button variant="danger" onClick={() => onConfirm(reason, detail)}>
+          <Button variant="danger" disabled={isOther && !trimmedDetail} onClick={() => onConfirm(reason, isOther ? trimmedDetail : '')}>
             Reject order
           </Button>
         </div>
@@ -362,26 +378,30 @@ export default function UI13VehicleDispatchPage() {
   if (!selected) return null;
   const o = selected;
   const short = o.qty - count;
+  const hubCode = s.activeHub?.code || s.activeHub?.id || HUB.code;
+  const hubFleet = s.activeHub?.fleet ?? HUB.fleet;
+  const eligibleCount = s.vehicles.filter((v) => v.battery >= MIN_BATTERY).length;
+  const demandNeed = s.demandNeed ?? Math.ceil(hubFleet * 0.4);
   const toHub = () => navigate(APP_ROUTES.HO_MY_HUB);
 
   let body;
   let bar;
   if (o.direction === 'in' && !['completed', 'partial'].includes(o.status)) {
-    body = <p className="rounded-so-md bg-so-subtle px-3 py-2.5 text-[13px] leading-5">{o.peer} {o.peerFull} sends these {o.qty} e-bikes; you check them in when the van arrives.</p>;
+    body = <p className="rounded-so-md bg-so-subtle px-3 py-2.5 text-[13px] leading-5">{o.peer} {o.peerFull} sends these {o.qty} vehicles; you check them in when the van arrives.</p>;
     bar = (
       <ActionBar note={`Waiting for ${o.peer}`}>
         <Button onClick={toHub}>Back to My hub</Button>
       </ActionBar>
     );
   } else if (o.status === 'cancelled' || o.status === 'closed') {
-    body = <p className="rounded-so-md bg-so-subtle px-3 py-2.5 text-[13px] leading-5">The System Operator {o.status} this order. No e-bikes need to move.</p>;
+    body = <p className="rounded-so-md bg-so-subtle px-3 py-2.5 text-[13px] leading-5">The System Operator {o.status} this order. No vehicles need to move.</p>;
     bar = (
       <ActionBar note="Closed · nothing to do">
         <Button onClick={toHub}>Back to My hub</Button>
       </ActionBar>
     );
   } else if (o.status === 'awaiting' || o.status === 'rejected') {
-    body = <RequestView o={o} available={s.available} />;
+    body = <RequestView o={o} available={s.available} hubCode={hubCode} hubFleet={hubFleet} eligibleCount={eligibleCount} demandNeed={demandNeed} />;
     bar =
       o.status === 'awaiting' ? (
         <ActionBar note="Accepting commits you to dispatch within 15 minutes">
@@ -400,12 +420,12 @@ export default function UI13VehicleDispatchPage() {
   } else if (o.status === 'accepted') {
     body = <PickView o={o} vehicles={s.vehicles} picked={picked} setPicked={setPicked} />;
     bar = (
-      <ActionBar note={`Selected e-bikes switch to “In transit” and leave ${HUB.id} counts`}>
+      <ActionBar note={`Selected vehicles switch to “In transit” and leave ${hubCode} counts`}>
         <Button variant="ghost" onClick={() => setPicked(autoPick)}>
           Reset pick
         </Button>
         <Button variant="primary" disabled={picked.length !== o.qty} onClick={() => dispatchOrder(o.code, picked)}>
-          Dispatch {picked.length} e-bikes
+          Dispatch {picked.length} vehicles
         </Button>
       </ActionBar>
     );
@@ -418,7 +438,7 @@ export default function UI13VehicleDispatchPage() {
         </Button>
       </ActionBar>
     ) : short > 0 ? (
-      <ActionBar note={`The ${short} e-bikes return to ${HUB.id} as “Unavailable” for checks`}>
+      <ActionBar note={`The ${short} vehicles return to ${hubCode} as “Unavailable” for checks`}>
         <Button variant="ghost" onClick={() => setCount(o.qty)}>
           Back to {o.qty} of {o.qty}
         </Button>
@@ -434,7 +454,7 @@ export default function UI13VehicleDispatchPage() {
         </Button>
       </ActionBar>
     ) : (
-      <ActionBar note={`${o.peer} and ${HUB.id} counts update as soon as you confirm`}>
+      <ActionBar note={`${o.peer} and ${hubCode} counts update as soon as you confirm`}>
         <Button variant="ghost" onClick={() => setCount(o.qty - 1)}>
           Report fewer delivered
         </Button>
@@ -450,24 +470,25 @@ export default function UI13VehicleDispatchPage() {
       </ActionBar>
     );
   } else {
-    body = <DoneView o={o} />;
+    body = <DoneView o={o} hubCode={hubCode} />;
     const awaiting = s.orders.some((x) => x.status === 'awaiting');
     bar = (
-      <ActionBar note={o.direction === 'in' ? 'Closed · nothing to do' : o.status === 'partial' ? `${o.qty - o.delivered} e-bikes are back at ${HUB.id} for repair` : awaiting ? 'Another order needs you' : 'Nothing else needs you right now'}>
+      <ActionBar note={o.direction === 'in' ? 'Closed · nothing to do' : o.status === 'partial' ? `${o.qty - o.delivered} vehicles are back at ${hubCode} for repair` : awaiting ? 'Another order needs you' : 'Nothing else needs you right now'}>
         <Button onClick={toHub}>Back to My hub</Button>
       </ActionBar>
     );
   }
 
   return (
-    <div className="flex h-full min-h-[780px] flex-col gap-3 px-6 py-4">
-      <div className="flex items-baseline gap-3">
+    // CHANGED: remove rigid min-h-[780px] & use responsive list width
+    <div className="flex h-full min-h-0 flex-col gap-3 px-6 py-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="font-display text-2xl leading-8 font-bold tracking-[-0.3px]">Orders</h2>
-        <p className="text-xs text-so-text-secondary">Redistribution orders sent to {HUB.id} by the System Operator</p>
+        <p className="text-xs text-so-text-secondary">Redistribution orders sent to {hubCode} by the System Operator</p>
       </div>
 
       <div className="flex min-h-0 flex-1 overflow-hidden rounded-so-lg border border-so-border bg-white">
-        <div className="flex w-[360px] shrink-0 flex-col overflow-auto border-r border-so-border">
+        <div className="flex w-[280px] shrink-0 flex-col overflow-auto border-r border-so-border lg:w-[320px] xl:w-[360px]">
           {GROUPS.map(([group, statuses]) => {
             const rows = s.orders.filter((x) => statuses.includes(x.status));
             return (
@@ -484,7 +505,8 @@ export default function UI13VehicleDispatchPage() {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13px] leading-5 font-medium">{label(x)}</span>
                         <span className="block text-xs leading-4 text-so-text-secondary">
-                          {x.qty} e-bikes · {x.status === 'awaiting' ? `by ${x.due}` : x.status === 'transit' ? `ETA ${x.eta}` : x.deliveredAt ?? x.rejectedAt ?? x.acceptedAt}
+                          {/* CHANGED: Show cancelledAt/requestedAt fallback so cancelled orders don't leave a trailing dot */}
+                          {x.qty} e-bikes · {x.status === 'awaiting' ? `by ${x.due}` : x.status === 'transit' ? `ETA ${x.eta}` : x.deliveredAt ?? x.rejectedAt ?? x.cancelledAt ?? x.acceptedAt ?? x.requestedAt}
                         </span>
                       </span>
                       <Tag tone={tone}>{text}</Tag>
