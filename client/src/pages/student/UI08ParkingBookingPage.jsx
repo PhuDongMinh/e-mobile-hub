@@ -34,6 +34,8 @@ import {
   freeCancellation,
 } from '../../services/parkingService.js';
 import { useNow } from '../../services/studentStore.js';
+// ADDED: Compare booking status against server-synced simulation clock
+import { simNowMs } from '../../services/clockService.js';
 import { DAY, dayName, fmtCountdown, fmtTime, fmtWindow, setVnClock } from '../../utils/time.js';
 
 function Details({ children }) {
@@ -73,7 +75,7 @@ export default function UI08ParkingBookingPage() {
       const detail = await fetchBookingDetail(code);
       setBooking(detail);
       setLoadState('ready');
-      if (bookingStatus(detail, Date.now()) === 'PARKED') {
+      if (bookingStatus(detail, simNowMs()) === 'PARKED') {
         fetchExtendOptions(code).then(setExtendData).catch(() => {});
       }
     } catch (err) {

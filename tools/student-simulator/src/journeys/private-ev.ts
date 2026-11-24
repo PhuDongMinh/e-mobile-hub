@@ -2,6 +2,8 @@ import { sleep } from 'k6';
 import { ambiguous, ApiError } from '../api/client.ts';
 import { PrivateEvApi, type Booking, type IncidentTarget, type Window } from '../api/private-ev.ts';
 import { RideApi } from '../api/ride.ts';
+// ADDED: Import SimulatorClock so booking timestamps & waits align with server accelerated clock
+import { SimulatorClock } from '../clock.ts';
 import type { MixedConfig, Variant } from './mixed-config.ts';
 import type {Category} from './ride-config.ts';
 
@@ -29,12 +31,17 @@ function capacityRejection(error: unknown): error is ApiError {
 export class PrivateEvJourney {
   private booking: Booking | null = null;
   constructor(private readonly api: PrivateEvApi, private readonly config: MixedConfig & {vehicleCategory: Category},
-    private readonly deadline: number, private readonly progress: (stage: string, details?: object) => void) {}
+    private readonly deadline: number, private readonly progress: (stage: string, details?: object) => void,
+    private readonly clock: SimulatorClock = new SimulatorClock()) {}
 
   private waitUntil(when: number): void {
-    const remaining = when - Date.now();
-    if (when >= this.deadline) throw new Stop(this.booking ? 'unfinished' : 'insufficient_time', 'TIME_BUDGET');
-    if (remaining > 0) sleep(remaining / 1000);
+    // CHANGED: Wait in real time scaled by clock speed while checking real wall-clock deadline
+    const simRemaining = when - this.clock.nowMs();
+    const realRemaining = this.clock.toRealMs(simRemaining);
+    if (Date.now() + realRemaining >= this.deadline) {
+      throw new Stop(this.booking ? 'unfinished' : 'insufficient_time', 'TIME_BUDGET');
+    }
+    if (realRemaining > 0) sleep(realRemaining / 1000);
   }
   private announce(stage: string): void {
     const booking = this.booking;
@@ -100,9 +107,13 @@ export class PrivateEvJourney {
     for (let attempt = 0; attempt < 3 && candidates.length; attempt += 1) {
       const [hub] = candidates.splice(Math.floor(Math.random() * candidates.length), 1);
       if (!hub) break;
-      const start = Date.now() + this.config.bookingLeadSeconds * 1000;
+      // CHANGED: Compute booking window relative to server accelerated clock & scale budget check
+      const start = this.clock.nowMs() + this.config.bookingLeadSeconds * 1000;
       const window: Window = { start, end: start + this.config.bookingMinutes * 60000 };
-      if (start + branchSeconds * 1000 + 5 * this.api.session.requestTimeoutMs >= this.deadline) {
+      const estimatedRealWaitMs = this.clock.toRealMs(
+        (this.config.bookingLeadSeconds + branchSeconds) * 1000
+      );
+      if (Date.now() + estimatedRealWaitMs + 5 * this.api.session.requestTimeoutMs >= this.deadline) {
         throw new Stop('insufficient_time', 'TIME_BUDGET');
       }
       this.progress('checking_availability', { hubId: hub.id });
@@ -119,7 +130,7 @@ export class PrivateEvJourney {
       const resource = resources[Math.floor(Math.random() * resources.length)];
       if (!resource) continue;
       // Keep the reservation in the future even if availability was slow.
-      if (Date.now() >= start) {
+      if (this.clock.nowMs() >= start) {
         this.progress('availability_stale', { hubId: hub.id });
         continue;
       }
@@ -165,9 +176,14 @@ export class PrivateEvJourney {
     const booking = this.booking!;
     this.announce('waiting_for_no_show');
     this.waitUntil(booking.arrivesBy + 1000);
-    const expires = Math.min(this.deadline - 2 * this.api.session.requestTimeoutMs,
-      booking.arrivesBy + this.config.noShowWaitSeconds * 1000);
-    while (Date.now() < expires) {
+    const realBudgetSimMs = this.clock.toSimMs(
+      Math.max(0, this.deadline - Date.now() - 2 * this.api.session.requestTimeoutMs)
+    );
+    const expires = Math.min(
+      this.clock.nowMs() + realBudgetSimMs,
+      booking.arrivesBy + this.config.noShowWaitSeconds * 1000
+    );
+    while (this.clock.nowMs() < expires) {
       // Charging detail can expire lazily. Read the persisted list first to prove the
       // worker (or another ordinary API client) already committed expiry.
       const owned = this.api.owned().find((row) => row.id === booking.id);
@@ -183,7 +199,7 @@ export class PrivateEvJourney {
         return { outcome: 'no_show', reason: 'PERSISTED_EXPIRY_VERIFIED', booking: saved };
       }
       if (!owned || owned.status !== 'CONFIRMED') throw new ApiError('contract', null, 'UNEXPECTED_NO_SHOW_STATE');
-      this.waitUntil(Math.min(expires, Date.now() + this.config.noShowPollSeconds * 1000));
+      this.waitUntil(Math.min(expires, this.clock.nowMs() + this.config.noShowPollSeconds * 1000));
     }
     return { outcome: 'unfinished', reason: 'EXPIRY_NOT_OBSERVED', booking };
   }
@@ -197,7 +213,7 @@ export class PrivateEvJourney {
     if (variant === 'no_show') return this.noShow();
     if (variant === 'reschedule') {
       const before = this.booking!;
-      const start = Math.max(before.start + this.config.rescheduleSeconds * 1000, Date.now() + 5000);
+      const start = Math.max(before.start + this.config.rescheduleSeconds * 1000, this.clock.nowMs() + 5000);
       const window = { start, end: start + before.end - before.start };
       try {
         this.update('rescheduling', (value) => this.api.reschedule(value, window), (value) =>
@@ -214,7 +230,7 @@ export class PrivateEvJourney {
     if (arrival >= before.arrivesBy) throw new Stop('unfinished', 'ARRIVAL_OUTSIDE_WINDOW');
     this.announce(variant === 'late' ? 'waiting_for_late_arrival' : 'waiting_for_start');
     this.waitUntil(arrival);
-    if (Date.now() >= before.arrivesBy) throw new Stop('unfinished', 'ARRIVAL_WINDOW_ELAPSED');
+    if (this.clock.nowMs() >= before.arrivesBy) throw new Stop('unfinished', 'ARRIVAL_WINDOW_ELAPSED');
     const charging = this.api.action === 'charging';
     this.update(charging ? 'plugging_in' : 'checking_in', (value) => this.api.update(value.code, 'arrive'), (value) =>
       this.transition(value, charging ? 'CHARGING' : 'CHECKED_IN', 'CHECKED_IN') &&
@@ -233,7 +249,7 @@ export class PrivateEvJourney {
         }
       }
     }
-    const departAt = Math.min(Date.now() + this.config.dwellSeconds * 1000, this.booking!.end - 1000);
+    const departAt = Math.min(this.clock.nowMs() + this.config.dwellSeconds * 1000, this.booking!.end - 1000);
     this.announce(charging ? 'monitoring_charging' : 'parked');
     this.waitUntil(departAt);
     const active = this.api.detail(before.code);

@@ -2,6 +2,8 @@ import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
 import { APP_ROUTES } from '../app/routes.js';
 import apiClient from './apiClient.js';
 import { AUTH_SESSION_EVENT, getSession } from './authService.js';
+// ADDED: Compare hold expiry against server-synced simulation clock
+import { simNowMs } from './clockService.js';
 // ADDED: Push real-time student notifications on reserve / cancel / pickup
 import { pushNotification } from './studentStore.js';
 
@@ -50,7 +52,7 @@ export function normalizeVehicleReservation(dto) {
     reservationId,
     reservation: dto,
     heldUntil,
-    expiresAt: Number.isFinite(parsedExpires) ? parsedExpires : Date.now() + HOLD_MINUTES * 60 * 1000,
+    expiresAt: Number.isFinite(parsedExpires) ? parsedExpires : simNowMs() + HOLD_MINUTES * 60 * 1000,
   };
 }
 
@@ -87,7 +89,7 @@ export function subscribeReservationSummary(listener) {
 export function getActiveHold() {
   if (!cachedActiveHold) return null;
   if (cachedActiveHold.status !== 'CONFIRMED') return null;
-  if (cachedActiveHold.expiresAt && cachedActiveHold.expiresAt <= Date.now()) return null;
+  if (cachedActiveHold.expiresAt && cachedActiveHold.expiresAt <= simNowMs()) return null;
   return cachedActiveHold;
 }
 

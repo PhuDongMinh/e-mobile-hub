@@ -94,7 +94,8 @@ export default function UI11NetworkDashboardPage() {
           { value: atRisk.length, of: `of ${totals.hubs}`, label: 'Hubs at risk', hint: atRisk.map((h) => h.code).join(' · ') || 'none' },
           { value: totals.available, of: `/ ${totals.fleet}`, label: 'Vehicles available', hint: `${availablePct}% · ${totals.inUse ?? 0} in use` },
           { value: `${parkingPct}%`, label: 'Parking occupancy', hint: tight ? `${tight} hubs at 85% or more` : 'all hubs below 85%', tone: tight ? 'warn' : undefined },
-          { value: totals.openIncidents, label: 'Open incidents', hint: totals.openIncidents ? 'see Incidents' : 'none open', tone: totals.openIncidents ? 'alert' : undefined },
+          // CHANGED: Make "Open incidents · see Incidents" KPI card navigate directly to Incidents page
+          { value: totals.openIncidents, label: 'Open incidents', hint: totals.openIncidents ? 'see Incidents' : 'none open', tone: totals.openIncidents ? 'alert' : undefined, onClick: () => navigate(APP_ROUTES.INCIDENT_MANAGEMENT) },
         ]}
       />
 

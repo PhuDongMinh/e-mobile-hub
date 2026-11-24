@@ -1,7 +1,10 @@
 export enum SystemErrorCode {
   INTERNAL_SERVER_ERROR = 'INTERNAL_SERVER_ERROR',
   UNAUTHORIZED = 'UNAUTHORIZED',
-  FORBIDDEN = 'FORBIDDEN'
+  FORBIDDEN = 'FORBIDDEN',
+  // ADDED: Validation error codes for accelerated simulation clock endpoints
+  INVALID_CLOCK_SPEED = 'INVALID_CLOCK_SPEED',
+  INVALID_CLOCK_OFFSET = 'INVALID_CLOCK_OFFSET'
 }
 
 export enum UserErrorCode {

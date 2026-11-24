@@ -5,6 +5,8 @@ import { useSocketConnected } from '../app/providers/SocketProvider.jsx';
 import { APP_ROUTES } from '../app/routes.js';
 import SoIcon from '../components/operator/SoIcon.jsx';
 import { getSession, logout } from '../services/authService.js';
+// ADDED: Simulation clock controls (1x / 2x / 4x / 8x / 16x) in System Operator top bar
+import { CLOCK_SPEED_PRESETS, resetClockApi, setClockSpeedApi, useSimClock } from '../services/clockService.js';
 import { useNetwork } from '../services/networkService.js';
 import { patch, useSoStore } from '../services/soStore.js';
 
@@ -54,6 +56,10 @@ export default function OperatorLayout() {
   const network = useNetwork();
   const store = useSoStore();
   const [notifOpen, setNotifOpen] = useState(false);
+  // ADDED: Simulation clock popover state
+  const [clockOpen, setClockOpen] = useState(false);
+  const [clockBusy, setClockBusy] = useState(false);
+  const simClock = useSimClock(1000);
   // ADDED: Live top-bar search state & `/` hotkey for System Operator
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -239,6 +245,75 @@ export default function OperatorLayout() {
             <span className={`size-2 rounded-full ${socketConnected ? 'bg-so-available' : 'bg-so-warning'}`} />
             {socketConnected ? 'Live' : 'Syncing'}
           </span>
+          {/* ADDED: System Simulation Clock pill (1x / 2x / 4x / 8x / 16x + live sim time) */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setClockOpen((v) => !v)}
+              title="Simulation clock speed"
+              className={`flex h-8 items-center gap-1.5 rounded-so-md border px-2.5 text-xs font-medium transition-colors ${
+                simClock.speed > 1
+                  ? 'border-so-warning/40 bg-so-warning-bg text-so-warning'
+                  : 'border-so-border bg-so-base text-so-text-secondary hover:text-so-text'
+              }`}
+            >
+              <span className="font-mono tabular-nums">{simClock.timeLabel}</span>
+              <span className="rounded bg-white/80 px-1 py-px text-[11px] font-semibold">{simClock.speed}x</span>
+            </button>
+            {clockOpen && (
+              <>
+                <div aria-hidden="true" className="fixed inset-0 z-[900]" onClick={() => setClockOpen(false)} />
+                <div className="absolute top-10 right-0 z-[1000] w-[260px] rounded-so-lg border border-so-border bg-white p-3 shadow-2xl">
+                  <div className="flex items-center justify-between pb-2">
+                    <p className="text-xs font-semibold text-so-text">Simulation clock</p>
+                    <span className="font-mono text-xs text-so-text-secondary tabular-nums">{simClock.timeLabel}</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {CLOCK_SPEED_PRESETS.map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        disabled={clockBusy}
+                        onClick={async () => {
+                          setClockBusy(true);
+                          try {
+                            await setClockSpeedApi(spd);
+                          } finally {
+                            setClockBusy(false);
+                          }
+                        }}
+                        className={`h-8 rounded-so-md border text-xs font-semibold transition-colors ${
+                          simClock.speed === spd
+                            ? 'border-so-text bg-so-inverse text-white'
+                            : 'border-so-border bg-so-base text-so-text hover:bg-so-subtle'
+                        }`}
+                      >
+                        {spd}x
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between border-t border-so-border pt-2">
+                    <span className="text-[11px] text-so-text-muted">Accelerates all backend timers</span>
+                    <button
+                      type="button"
+                      disabled={clockBusy}
+                      onClick={async () => {
+                        setClockBusy(true);
+                        try {
+                          await resetClockApi();
+                        } finally {
+                          setClockBusy(false);
+                        }
+                      }}
+                      className="text-xs font-medium text-so-primary hover:underline"
+                    >
+                      Reset 1x
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
           {/* CHANGED: Wire interactive search input + instant results dropdown */}
           <div className="relative hidden md:block">
             <label className="flex h-8 w-[200px] items-center gap-2 rounded-so-md border border-so-border bg-so-base px-2.5 text-[13px] text-so-text-muted focus-within:border-so-text xl:w-[280px]">

@@ -19,6 +19,8 @@ export const SOCKET_EVENTS = {
   MAINTENANCE_TASK_UPDATED: 'maintenance.taskUpdated',
   DISPATCH_ASSIGNMENT_CHANGED: 'dispatch.assignmentChanged',
   DASHBOARD_STATISTICS_UPDATED: 'dashboard.statisticsUpdated',
+  // ADDED: Broadcast accelerated simulation clock updates to connected clients
+  CLOCK_UPDATED: 'system.clockUpdated',
 };
 
 export default SOCKET_EVENTS;
