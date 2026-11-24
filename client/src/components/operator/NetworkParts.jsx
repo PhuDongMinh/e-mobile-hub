@@ -119,8 +119,8 @@ export function KpiStrip({ items }) {
 
 export function Tabs({ tabs, value, onChange, children }) {
   return (
-    // CHANGED: overflow-x-auto so tab bars never clip or widen the parent card
-    <div className="flex items-center gap-5 overflow-x-auto border-b border-so-border pr-3 pl-4">
+    // CHANGED: Use flex-wrap shrink-0 instead of overflow-x-auto so `-mb-px` never spawns a phantom vertical scrollbar on Windows
+    <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-b border-so-border pr-3 pl-4">
       {tabs.map((t) => {
         const active = t.id === value;
         return (

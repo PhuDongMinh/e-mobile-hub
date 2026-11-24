@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-// ADDED: Show real-time Socket.IO connection state, live notifications, and Logout button in System Operator workspace
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+// ADDED: Show real-time Socket.IO connection state, live notifications, Logout button & Role Guard
 import { useSocketConnected } from '../app/providers/SocketProvider.jsx';
 import { APP_ROUTES } from '../app/routes.js';
 import SoIcon from '../components/operator/SoIcon.jsx';
-import { getSession, logout } from '../services/authService.js';
+import { getSession, HOME_BY_ROLE, logout } from '../services/authService.js';
 // ADDED: Simulation clock controls (1x / 2x / 4x / 8x / 16x) in System Operator top bar
 import { CLOCK_SPEED_PRESETS, resetClockApi, setClockSpeedApi, useSimClock } from '../services/clockService.js';
 import { useNetwork } from '../services/networkService.js';
@@ -65,7 +65,8 @@ export default function OperatorLayout() {
   const [searchFocused, setSearchFocused] = useState(false);
   const searchRef = useRef(null);
   const title = TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? 'Operations';
-  const sessionUser = getSession()?.user;
+  const session = getSession();
+  const sessionUser = session?.user;
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -168,6 +169,14 @@ export default function OperatorLayout() {
     logout();
     navigate('/login', { replace: true });
   };
+
+  // ADDED: Role Guard — redirect unauthenticated or non-SYSTEM_OPERATOR sessions
+  if (!session?.token) {
+    return <Navigate to="/login" replace />;
+  }
+  if (sessionUser?.role && sessionUser.role !== 'SYSTEM_OPERATOR') {
+    return <Navigate to={HOME_BY_ROLE[sessionUser.role] ?? '/login'} replace />;
+  }
 
   return (
     // CHANGED: overflow-hidden prevents outer horizontal scrollbar when children animate or resize
