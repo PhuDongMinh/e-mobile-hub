@@ -80,6 +80,27 @@ export class RideJourney {
     this.progress('cancelled', { observedVehicleStatus: vehicle.status });
   }
 
+  /**
+   * The agent never decides arrival itself: it polls the tracking status that the IoT simulator
+   * feeds through the backend, and may return only after the simulator reports `trip.arrived`.
+   */
+  private waitForArrival(tripId: string, reserveMs: number): void {
+    let lastState = '';
+    for (;;) {
+      const arrival = this.api.arrival(tripId);
+      if (arrival.state === 'ARRIVED') { this.progress('arrived'); return; }
+      if (arrival.state !== lastState) {
+        lastState = arrival.state;
+        this.progress('travelling', { trackingState: arrival.state, routeProgress: arrival.progress });
+      }
+      if (this.remainingMs() < this.config.arrivalPollSeconds * 1000 + reserveMs) {
+        throw new Stop('blocked_return', 'ARRIVAL_NOT_REPORTED');
+      }
+      // CHANGED: Scale arrival polling interval by accelerated clock speed (floor 0.25s real time)
+      sleep(Math.max(0.25, this.config.arrivalPollSeconds / this.clock.speed));
+    }
+  }
+
   run(): RideResult {
     try {
       this.execute();
@@ -202,11 +223,9 @@ export class RideJourney {
     const ridingVehicle = this.api.detail(vehicle.id);
     this.assert(ridingVehicle.status === 'IN_USE' && ridingVehicle.currentHubId === null &&
       ridingVehicle.currentParkingSpaceId === null, 'PICKUP_RESOURCE_NOT_RELEASED');
+    // CHANGED: Preserve origin/dev IoT arrival polling while logging active clockSpeed
     this.progress('travelling', { distanceKm: vehicle.distanceKm, travelSeconds, clockSpeed: this.clock.speed });
-    // CHANGED: Scale travel wait by accelerated clock speed (e.g., 16x -> 1/16 real wait)
-    for (let remaining = travelSeconds; remaining > 0; remaining -= 30) {
-      this.clock.sleepSimSeconds(Math.min(30, remaining));
-    }
+    this.waitForArrival(tripId, requestMs);
     this.think();
     for (let attempt = 0; attempt < this.config.returnAttempts; attempt += 1) {
       this.progress('checking_return', { attempt: attempt + 1 });

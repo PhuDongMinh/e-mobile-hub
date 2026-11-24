@@ -25,6 +25,7 @@
     "returnAttempts": 3,
     "reconcileAttempts": 3,
     "reconcileDelaySeconds": 1,
+    "arrivalPollSeconds": 5,
     "pickupHubWeights": {},
     "destinationHubWeights": {},
     "vehicleCategoryWeights": {

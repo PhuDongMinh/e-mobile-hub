@@ -42,6 +42,15 @@ export class TrackingController {
     }
   };
 
+  /** Luôn trả 200: chuyến chưa được theo dõi là trạng thái PENDING, không phải lỗi. */
+  getTripStatus = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      res.status(200).json({ success: true, data: this.trackingService.getStatus(String(req.params.tripId)) });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   getTripRoute = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const tripId = String(req.params.tripId);

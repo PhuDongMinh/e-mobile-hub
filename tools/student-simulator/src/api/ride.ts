@@ -35,6 +35,7 @@ export interface TripSummary {
   id: string; vehicleId: string; status: string; returnHubId: string;
   startedAt: number | null; endedAt: number | null;
 }
+export interface Arrival { state: 'PENDING' | 'MOVING' | 'ARRIVED'; progress: number }
 export interface ReturnCheck { hubId: string; ready: boolean; parking: boolean; spaceId: string | null }
 export interface Slot { id: string; hubId: string; category: string; allocation: string; status: string }
 
@@ -141,6 +142,16 @@ export class RideApi {
       status: text(row, 'status'), returnHubId: text(object(row.returnHub), 'id'),
       startedAt: row.startedAt == null ? null : number(row, 'startedAt'),
       endedAt: row.endedAt == null ? null : number(row, 'endedAt') };
+  }
+  /** Trạng thái iot-simulator báo về qua backend; chỉ ARRIVED mới được trả xe. */
+  arrival(tripId: string): Arrival {
+    return this.session.get('/tracking/trips/' + encodeURIComponent(tripId) + '/status', 'tracking.status', (data) => {
+      const row = object(data);
+      const state = text(row, 'state');
+      if (text(row, 'tripId') !== tripId) throw new ApiError('identity');
+      if (state !== 'PENDING' && state !== 'MOVING' && state !== 'ARRIVED') throw new ApiError('contract');
+      return { state, progress: number(row, 'progress') };
+    });
   }
   returnCheck(tripId: string, hubId: string): ReturnCheck {
     return this.session.get('/trips/' + encodeURIComponent(tripId) + '/return-checks?hubId=' + encodeURIComponent(hubId),

@@ -78,8 +78,11 @@ Các trường `ride` chỉnh trong JSON, không có CLI riêng:
 | `vehicleCategoryWeights` | E_BIKE 30, E_MOPED 30, E_MOTORCYCLE 40; chọn loại trước mỗi hành trình mượn xe |
 | `returnAttempts` | 3; đọc lại điều kiện nếu hub đầy hoặc bị tranh chỗ trả |
 | `reconcileAttempts`, `reconcileDelaySeconds` | 3 lần, chờ 1 giây để quan sát kết quả ghi chưa rõ |
+| `arrivalPollSeconds` | 5; chu kỳ hỏi `GET /tracking/trips/:tripId/status` khi đang đi xe |
 
-Thời gian di chuyển = estimatedDistanceKm từ backend / tốc độ × 3.600, chờ theo **giờ thực**, không cắt ngắn để vừa duration. Nếu dự kiến không đủ thời gian còn lại (có chừa thời gian cho API/think time), VU báo `insufficient_time` trước khi đặt xe. Tool không gửi pin/GPS hoặc `endBatterySoc`.
+Sau khi lấy xe, VU **không tự quyết định đã tới nơi**: nó hỏi `GET /tracking/trips/:tripId/status` mỗi `arrivalPollSeconds` và chỉ gọi API trả xe khi backend báo `state = ARRIVED` (tức iot-simulator đã phát `trip.arrived`). Vì vậy cần chạy backend cùng iot-simulator và fake-azure. Nếu hết thời gian chạy mà chưa có `ARRIVED`, VU dừng với `blocked_return` / `ARRIVAL_NOT_REPORTED` và không trả xe.
+
+Thời gian ước tính = estimatedDistanceKm từ backend / tốc độ × 3.600, chỉ dùng để kiểm tra trước khi đặt xe: nếu dự kiến không đủ thời gian còn lại (có chừa thời gian cho API/think time), VU báo `insufficient_time`. Tool không gửi pin/GPS hoặc `endBatterySoc`.
 
 Một VU dùng một account theo `accountOffset + idInTest - 1`; phải đủ pool, không modulo. Giai đoạn này chỉ hỗ trợ một scenario local; chưa hỗ trợ distributed segments hoặc nhiều process cùng chia pool tự động. Nếu chủ động chạy nhiều process, dùng các khoảng offset không giao nhau; ngưỡng ready vẫn áp dụng riêng từng run.
 

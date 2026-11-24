@@ -70,6 +70,17 @@ test('ingest tracks a trip from trip.started to trip.arrived and stores telemetr
   assert.equal(repo.rows.length, 2);
 });
 
+test('getStatus goes PENDING → MOVING → ARRIVED so the student agent knows when it may return', async () => {
+  const { service } = setup();
+  assert.deepEqual(service.getStatus('trip-1'), { tripId: 'trip-1', state: 'PENDING', progress: 0, arrivedAt: null });
+
+  await service.ingest([started, telemetry(10.7771, 0.5)]);
+  assert.deepEqual(service.getStatus('trip-1'), { tripId: 'trip-1', state: 'MOVING', progress: 0.5, arrivedAt: null });
+
+  await service.ingest([{ type: 'trip.arrived', tripId: 'trip-1', vehicleId: 'vehicle-1', at }]);
+  assert.deepEqual(service.getStatus('trip-1'), { tripId: 'trip-1', state: 'ARRIVED', progress: 1, arrivedAt: at });
+});
+
 test('ingest rejects malformed events but keeps the valid ones', async () => {
   const { repo, service } = setup();
   const result = await service.ingest([
