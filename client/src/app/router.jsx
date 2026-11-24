@@ -31,6 +31,8 @@ import UI12HubResourceDetailPage from '../pages/system-operator/UI12HubResourceD
 import UI13VehicleDispatchPage from '../pages/system-operator/UI13VehicleDispatchPage.jsx';
 import UI14IncidentManagementPage from '../pages/system-operator/UI14IncidentManagementPage.jsx';
 import UI15ChargingPolicyPage from '../pages/system-operator/UI15ChargingPolicyPage.jsx';
+import UI16SimulationHomePage from '../pages/system-operator/UI16SimulationHomePage.jsx';
+import UI16VehicleDemandSimulationPage from '../pages/system-operator/UI16VehicleDemandSimulationPage.jsx';
 import UI16WhatIfSimulationPage from '../pages/system-operator/UI16WhatIfSimulationPage.jsx';
 import SO07AuditLogPage from '../pages/system-operator/SO07AuditLogPage.jsx';
 import UI12HubResourceDetailPageHub from '../pages/hub-operator/UI12HubResourceDetailPage.jsx';
@@ -78,7 +80,9 @@ export default function AppRouter() {
         <Route path="dispatch" element={<UI13VehicleDispatchPage />} />
         <Route path="incidents" element={<UI14IncidentManagementPage />} />
         <Route path="charging-policy" element={<UI15ChargingPolicyPage />} />
-        <Route path="simulation" element={<UI16WhatIfSimulationPage />} />
+        <Route path="simulation" element={<UI16SimulationHomePage />} />
+        <Route path="simulation/parking-charging" element={<UI16WhatIfSimulationPage />} />
+        <Route path="simulation/vehicle-demand" element={<UI16VehicleDemandSimulationPage />} />
       </Route>
 
       <Route path="/hub" element={<HubOperatorLayout />}>
