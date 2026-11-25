@@ -13,6 +13,8 @@ import {
 } from '../../../core/errors/app.error.js';
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import { eventBus } from '../../../core/events/EventBus.js';
+// ADDED: Use shared accelerated systemClock for trip duration & return timestamps
+import { systemClock } from '../../../core/time/system-clock.js';
 import type { VehicleChargingHook } from '../../vehicles/vehicle.service.js';
 import { ITripRepository, TripRecord } from './repository/trips.repo.js';
 import {
@@ -59,7 +61,7 @@ function toTripSummaryDto(trip: TripRecord): TripSummaryResponseDto {
       )
     : Math.max(
         0,
-        Math.floor((Date.now() - new Date(trip.startTime).getTime()) / 60000)
+        Math.floor((systemClock.nowMs() - new Date(trip.startTime).getTime()) / 60000)
       );
 
   const batteryUsed =
@@ -80,7 +82,7 @@ function toTripSummaryDto(trip: TripRecord): TripSummaryResponseDto {
       startTime: new Date(trip.startTime).toISOString(),
       endTime: trip.endTime
         ? new Date(trip.endTime).toISOString()
-        : new Date().toISOString(),
+        : systemClock.now().toISOString(),
     },
     summary: {
       durationMinutes,
@@ -106,7 +108,7 @@ function toTripSummaryDto(trip: TripRecord): TripSummaryResponseDto {
     distanceKm: trip.distanceKm,
     batteryUsed,
     startedAt: new Date(trip.startTime).getTime(),
-    endedAt: trip.endTime ? new Date(trip.endTime).getTime() : Date.now(),
+    endedAt: trip.endTime ? new Date(trip.endTime).getTime() : systemClock.nowMs(),
   };
 }
 
@@ -178,7 +180,7 @@ export class TripsService {
 
     const elapsedMinutes = Math.max(
       0,
-      Math.floor((Date.now() - new Date(trip.startTime).getTime()) / 60000)
+      Math.floor((systemClock.nowMs() - new Date(trip.startTime).getTime()) / 60000)
     );
     const batteryUsed = Math.round(elapsedMinutes / 2);
     const currentBattery = Math.max(5, Math.round((trip.startBatterySoc ?? 100) - batteryUsed));
@@ -264,7 +266,7 @@ export class TripsService {
           trip.vehicleId,
           trip.endHubId,
           trip.endBatterySoc ?? 0,
-          trip.endTime ? new Date(trip.endTime) : new Date()
+          trip.endTime ? new Date(trip.endTime) : systemClock.now()
         );
         if (autoCharging) {
           return { ...summary, autoCharging };
@@ -311,7 +313,7 @@ export class TripsService {
       );
     }
 
-    const now = new Date();
+    const now = systemClock.now();
     const { endBatterySoc } = this.computeReturnMetrics(trip, returnHub, now);
     const minBattery =
       (await this.chargingHook?.getHubMinimumBatteryPercent?.(returnHub.id, now)) ??
@@ -354,7 +356,7 @@ export class TripsService {
     tripId: string,
     dto: ConfirmReturnRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<TripSummaryResponseDto> {
     const trip = await this.repo.findByIdDetailed(tripId);
     if (!trip) {

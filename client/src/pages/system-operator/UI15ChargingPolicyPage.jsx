@@ -34,6 +34,7 @@ import {
   updateChargingPolicy,
 } from '../../services/chargingService.js';
 import { refreshNetwork, useNetwork } from '../../services/networkService.js';
+import { simNowMs, useSimClock } from '../../services/clockService.js';
 import { act } from '../../services/soStore.js';
 
 const CLEAR_PAGE_SIZE = 5;
@@ -484,9 +485,10 @@ export default function UI15ChargingPolicyPage({ hubOperatorMode = false }) {
   const [draggedPolicyId, setDraggedPolicyId] = useState(null);
   const [dragOverPolicyId, setDragOverPolicyId] = useState(null);
 
+  const { nowMs: simClockMs } = useSimClock(1000);
   const [selectedHubId, setSelectedHubId] = useState(managedHubId);
   const [queueData, setQueueData] = useState(null);
-  const [liveNowMs, setLiveNowMs] = useState(() => Date.now());
+  const [liveNowMs, setLiveNowMs] = useState(() => simNowMs());
   const [queueLoading, setQueueLoading] = useState(false);
   const [queueError, setQueueError] = useState(null);
   const [queueBusyId, setQueueBusyId] = useState(null);
@@ -573,8 +575,8 @@ export default function UI15ChargingPolicyPage({ hubOperatorMode = false }) {
 
   useEffect(() => {
     if (!hasActiveCharging) return;
-    setLiveNowMs(Date.now());
-    const id = setInterval(() => setLiveNowMs(Date.now()), 1000);
+    setLiveNowMs(simNowMs());
+    const id = setInterval(() => setLiveNowMs(simNowMs()), 1000);
     return () => clearInterval(id);
   }, [hasActiveCharging]);
 
@@ -848,7 +850,7 @@ export default function UI15ChargingPolicyPage({ hubOperatorMode = false }) {
     );
   }
 
-  const now = new Date();
+  const now = new Date(simClockMs);
   const vnNow = getVietnamClockParts(now);
   const hour = vnNow.minutesOfDay / 60;
   const pct = (h) => `${(h / 24) * 100}%`;

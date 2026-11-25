@@ -20,6 +20,8 @@ export declare const SOCKET_EVENTS: {
   readonly MAINTENANCE_TASK_UPDATED: 'maintenance.taskUpdated';
   readonly DISPATCH_ASSIGNMENT_CHANGED: 'dispatch.assignmentChanged';
   readonly DASHBOARD_STATISTICS_UPDATED: 'dashboard.statisticsUpdated';
+  // ADDED: Broadcast accelerated simulation clock updates to connected clients
+  readonly CLOCK_UPDATED: 'system.clockUpdated';
 };
 
 export default SOCKET_EVENTS;

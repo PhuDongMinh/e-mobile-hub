@@ -3,6 +3,7 @@ import { AttributionControl, CircleMarker, MapContainer, Marker, Polyline, TileL
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
+const ROLE = { send: '#d93025', receive: '#1f9d3a', move: '#2f5fd0' };
 const RING = { ink: '#10241a', amber: '#a35a0b', track: '#e2e6df', red: '#bf3434' };
 
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
@@ -33,8 +34,9 @@ function getBadges(hub) {
 // SO-01 legend: ring = share of shared vehicles available, amber under 15 %,
 // P badge = parking ≥ 85 %, plug badge = charging offline (amber when under half online), red = open incidents.
 function ringHtml(hub, selected, placement = 'right') {
-  const ratio = hub.fleet ? Math.min(1, hub.vehiclesAvailable / hub.fleet) : 0;
-  const short = ratio < 0.15;
+  const byParking = hub.parkingView === true;
+  const ratio = byParking ? (hub.parkingTotal ? Math.min(1, hub.parkingUsed / hub.parkingTotal) : 0) : hub.fleet ? Math.min(1, hub.vehiclesAvailable / hub.fleet) : 0;
+  const short = byParking ? ratio >= 0.9 : ratio < 0.15;
   const parkRatio = hub.parkingTotal ? hub.parkingUsed / hub.parkingTotal : 0;
   const full = parkRatio >= 0.95;
   const closed = hub.open === false;
@@ -54,6 +56,8 @@ function ringHtml(hub, selected, placement = 'right') {
     haloColor && !closed
       ? `<circle cx="24" cy="24" r="23" fill="${haloColor}" opacity="${stressed ? '0.2' : '0.12'}"/>`
       : '';
+  const roleColor = ROLE[hub.role];
+  const roleHalo = roleColor ? `<circle cx="24" cy="24" r="23" fill="${roleColor}" fill-opacity="0.22" stroke="${roleColor}" stroke-width="3"/>` : '';
   const badges = getBadges(hub);
   const badgeHtml = badges
     .map(
@@ -68,16 +72,16 @@ function ringHtml(hub, selected, placement = 'right') {
 
   const padRight = badges.length ? 56 : 50;
   const posCss = (LABEL_POS_STYLE[placement] ?? LABEL_POS_STYLE.right)(padRight);
-  const label = `<div style="position:absolute;${posCss}pointer-events:auto;white-space:nowrap;background:rgba(255,255,255,0.96);border:1px solid ${stressed ? RING.red : coordinated ? '#1e7a45' : '#dde3da'};border-radius:5px;padding:2px 7px;font:500 11.5px/15px Inter,sans-serif;color:#000;box-shadow:0 2px 6px rgba(0,0,0,0.08)">
+  const label = `<div style="position:absolute;${posCss}pointer-events:auto;white-space:nowrap;background:rgba(255,255,255,0.96);border:${roleColor ? `2px solid ${roleColor}` : `1px solid ${stressed ? RING.red : coordinated ? '#1e7a45' : '#dde3da'}`};border-radius:5px;padding:2px 7px;font:500 11.5px/15px Inter,sans-serif;color:#000;box-shadow:0 2px 6px rgba(0,0,0,0.08)">
     <div>${escapeHtml(hub.name)} <span style="color:#737373">${escapeHtml(hub.code ?? '')}</span></div>${simTag}
   </div>`;
 
-  const countText = closed ? '–' : hub.vehiclesAvailable;
+  const countText = closed ? '–' : byParking ? hub.parkingUsed : hub.vehiclesAvailable;
   const fontSize = String(countText).length >= 3 ? 11 : 13;
   return `<div style="position:relative;width:48px;height:48px;opacity:${closed ? 0.55 : 1}">
     <svg width="48" height="48" viewBox="0 0 48 48" style="display:block;overflow:visible">
       ${pulseRing}
-      ${halo}
+      ${halo}${roleHalo}
       <circle cx="24" cy="24" r="${r}" fill="#fff" stroke="${RING.track}" stroke-width="5"/>
       <circle cx="24" cy="24" r="${r}" fill="none" stroke="${stroke}" stroke-width="5" stroke-dasharray="${c * ratio} ${c}" transform="rotate(-90 24 24)" stroke-linecap="butt"/>
       ${selected ? `<circle cx="24" cy="24" r="23" fill="none" stroke="${RING.ink}" stroke-width="1.5"/>` : ''}
@@ -435,7 +439,7 @@ function MapScene({ hubs, flows, movers, tracks, flowOffsets, byId, selectedId, 
           ? [0, 0.25, 0.5, 0.75, 1].map((p) => pointAlong(a, b, p, offset))
           : [[a.lat, a.lng], [b.lat, b.lng]];
         return (
-          <Polyline key={`${flow.from}-${flow.to}-${flow.kind}-${i}`} positions={positions} pathOptions={FLOW_STYLE[flow.kind] ?? FLOW_STYLE.suggested}>
+          <Polyline key={`${flow.from}-${flow.to}-${flow.kind}-${i}`} positions={positions} pathOptions={flow.color ? { ...(FLOW_STYLE[flow.kind] ?? FLOW_STYLE.suggested), color: flow.color, weight: 3 } : FLOW_STYLE[flow.kind] ?? FLOW_STYLE.suggested}>
             {flow.label && (
               <Tooltip sticky direction="top" className="!border-so-border !bg-white/95 !px-2 !py-1 !text-[11px] !font-medium !text-so-text !shadow-sm">
                 <span>{flow.label}</span>
@@ -444,6 +448,13 @@ function MapScene({ hubs, flows, movers, tracks, flowOffsets, byId, selectedId, 
             )}
           </Polyline>
         );
+      })}
+      {flows.map((flow, i) => {
+        if (!flow.color) return null;
+        const a = byId[flow.from];
+        const b = byId[flow.to];
+        if (!a || !b) return null;
+        return <CircleMarker key={`end-${flow.from}-${flow.to}-${i}`} center={pointAlong(a, b, 0.88, flowOffsets[i] ?? 0)} radius={5} pathOptions={{ color: '#fff', weight: 1.5, fillColor: flow.color, fillOpacity: 1 }} interactive={false} />;
       })}
       {movers.map((m) => {
         const a = byId[m.from];

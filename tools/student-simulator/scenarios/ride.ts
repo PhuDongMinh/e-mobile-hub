@@ -3,6 +3,8 @@ import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 import type { Options } from 'k6/options';
 import { durationMs } from '../src/config.ts';
+// ADDED: Sync simulator clock with server accelerated clock (/api/v1/system/clock)
+import { fetchServerClock, SimulatorClock, type SimClockSnapshot } from '../src/clock.ts';
 import { assertWorkload, loadRuntime, workload } from '../src/runtime.ts';
 import { ApiClient, ApiError } from '../src/api/client.ts';
 import { StudentSession } from '../src/api/session.ts';
@@ -29,13 +31,14 @@ export const options: Options = {
     checks: ['rate==1'],
   },
 };
-export function setup(): { runId: string } {
+export function setup(): { runId: string; clock: SimClockSnapshot } {
   assertWorkload(config);
   for (const metric of [started, finished, ready, failed, uncertain, unfinished]) metric.add(0);
   const runId = 'ride-' + Date.now();
+  const clock = fetchServerClock(config.baseUrl, config.requestTimeout);
   console.log(JSON.stringify({ event: 'run.started', runId, phase: 2, runtime: 'k6',
-    students: config.students, maxDuration: config.maxDuration, ride }));
-  return { runId };
+    students: config.students, maxDuration: config.maxDuration, clockSpeed: clock.speed, ride }));
+  return { runId, clock };
 }
 function report(result: RideResult, runId: string, accountId: string, began: number): void {
   finished.add(1);
@@ -49,9 +52,10 @@ function report(result: RideResult, runId: string, accountId: string, began: num
     !['failed', 'uncertain', 'blocked_return'].includes(value) });
   console.log(JSON.stringify({ event: 'ride.finished', runId, accountId, ...result }));
 }
-export default function (data: { runId: string }): void {
+export default function (data: { runId: string; clock: SimClockSnapshot }): void {
   const account = accounts[config.accountOffset + exec.vu.idInTest - 1];
   if (!account) { exec.test.abort('No exclusive student account for VU.'); return; }
+  const simClock = new SimulatorClock(data.clock);
   const began = Date.now();
   started.add(1);
   // Account index, not scheduling order, determines this VU's random stream.
@@ -66,7 +70,7 @@ export default function (data: { runId: string }): void {
     const deadline = exec.scenario.startTime +
       durationMs(config.maxDuration, 'maxDuration', 86_400_000) +
       durationMs(config.gracefulStop, 'gracefulStop', 120_000, true);
-    report(new RideJourney(new RideApi(session), ride, () => deadline - Date.now(), data.runId).run(),
+    report(new RideJourney(new RideApi(session), ride, () => simClock.toSimMs(deadline - Date.now()), data.runId, undefined, simClock).run(),
       data.runId, account.id, began);
   } catch (error) {
     const safe = error instanceof ApiError ? error : new ApiError('contract');

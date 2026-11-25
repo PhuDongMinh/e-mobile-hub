@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import { getStoredToken } from '../../services/apiClient.js';
 import { AUTH_SESSION_EVENT } from '../../services/authService.js';
+// ADDED: Sync accelerated simulation clock with server via REST + Socket.IO
+import { applyRemoteClockState, syncClockFromServer } from '../../services/clockService.js';
 import { refreshMaintenanceTasks } from '../../services/mtStore.js';
 import { invalidateNetwork, refreshNetwork } from '../../services/networkService.js';
 import { createSocketClient } from '../../services/socketClient.js';
@@ -60,12 +62,16 @@ export function SocketProvider({ children }) {
     let hadConnectedOnce = false;
     const onConnect = () => {
       setConnected(true);
+      syncClockFromServer().catch(() => {});
       if (hadConnectedOnce) {
         refreshNetwork({ force: true });
       }
       hadConnectedOnce = true;
     };
     const onDisconnect = () => setConnected(false);
+    const onClockUpdate = (payload) => {
+      applyRemoteClockState(payload);
+    };
     const onDomainUpdate = () => {
       invalidateNetwork({ debounced: true });
     };
@@ -74,8 +80,10 @@ export function SocketProvider({ children }) {
       refreshMaintenanceTasks().catch(() => {});
     };
 
+    syncClockFromServer().catch(() => {});
     client.on('connect', onConnect);
     client.on('disconnect', onDisconnect);
+    client.on(SOCKET_EVENTS.CLOCK_UPDATED, onClockUpdate);
     client.io?.on?.('reconnect', onConnect);
 
     for (const eventName of NETWORK_INVALIDATING_EVENTS) {
@@ -93,6 +101,7 @@ export function SocketProvider({ children }) {
     return () => {
       client.off('connect', onConnect);
       client.off('disconnect', onDisconnect);
+      client.off(SOCKET_EVENTS.CLOCK_UPDATED, onClockUpdate);
       client.io?.off?.('reconnect', onConnect);
       for (const eventName of NETWORK_INVALIDATING_EVENTS) {
         client.off(eventName, onDomainUpdate);

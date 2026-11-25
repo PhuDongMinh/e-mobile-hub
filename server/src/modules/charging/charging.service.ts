@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 import { isChargerOnline } from '@e-mobile-hub/shared/charging/policy';
+// ADDED: Use shared accelerated systemClock for charging reservations, holds & session sweeps
+import { systemClock } from '../../core/time/system-clock.js';
 import {
   ChargingPointStatus,
   ChargingSessionStatus,
@@ -163,7 +165,7 @@ export class ChargingService {
   private validateChargingWindow(
     startTimeStr: string,
     endTimeStr: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): { startTime: Date; endTime: Date } {
     let startTime: Date;
     let endTime: Date;
@@ -504,7 +506,7 @@ export class ChargingService {
   async checkAvailability(
     query: ChargingAvailabilityQueryDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ChargingAvailabilityResponseDto> {
     const hub = await this.chargingRepo.findHubById(query.hubId);
     if (!hub) {
@@ -668,7 +670,7 @@ export class ChargingService {
   async createChargingRequest(
     dto: SubmitChargingRequestDto,
     userId: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<SubmitChargingResponseDto> {
     const hub = await this.chargingRepo.findHubById(dto.hubId);
     if (!hub) {
@@ -992,7 +994,7 @@ export class ChargingService {
   async getSessionDetail(
     idOrCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ChargingSessionDetailDto> {
     let reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation) {
@@ -1151,7 +1153,7 @@ export class ChargingService {
   async plugInSession(
     idOrCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ChargingSessionDetailDto> {
     const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation) {
@@ -1285,7 +1287,7 @@ export class ChargingService {
   async stopCharging(
     idOrCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<StopChargingResponseDto> {
     const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation) {
@@ -1396,7 +1398,7 @@ export class ChargingService {
   async cancelSession(
     idOrCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<CancelChargingResponseDto> {
     const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation) {
@@ -1505,7 +1507,7 @@ export class ChargingService {
     idOrCode: string,
     dto: RescheduleChargingDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ChargingSessionDetailDto> {
     const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation) {
@@ -1761,7 +1763,7 @@ export class ChargingService {
    */
   async rebalanceHubChargingPower(
     hubId: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<HubPowerAllocationResult | null> {
     const hub = await this.chargingRepo.findHubById(hubId);
     if (!hub) return null;
@@ -1863,7 +1865,7 @@ export class ChargingService {
    */
   async rebalanceActiveHubsOnPolicyChange(
     hubId?: string | null,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<void> {
     const targetHubIds = hubId
       ? [hubId]
@@ -1886,7 +1888,7 @@ export class ChargingService {
   async handleChargerFault(
     chargerId: string,
     reason?: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<BayFaultResolutionDto> {
     const charger = await this.chargingRepo.findChargerById(chargerId);
     const effectivePolicy = charger ? await this.resolveEffectivePolicy(charger.hubId, now) : null;
@@ -1908,7 +1910,7 @@ export class ChargingService {
   }
 
   async sweepChargingSessions(
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<SweepChargingResponseDto> {
     const holdCutoff = subMinutes(now, chargingPolicy.portHoldMinutes);
     const [expiredMyEvHolds, activeFleetRecords] = await Promise.all([
@@ -2209,7 +2211,7 @@ export class ChargingService {
 
   private async resolveEffectivePolicy(
     hubId: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ChargingPolicyDetailDto> {
     if (!this.policyRepo) {
       return resolveActivePolicyFromList([], hubId, now);
@@ -2358,7 +2360,7 @@ export class ChargingService {
    */
   async projectFleetQueueForHub(
     hubId: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<FleetQueueResponseDto> {
     const hub = await this.chargingRepo.findHubById(hubId);
     if (!hub) {
@@ -2823,7 +2825,7 @@ export class ChargingService {
     dto: CreateFleetChargingRequestDto,
     options: { emitEvent: boolean; skipProject: boolean },
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<FleetQueueItemDto> {
     const hubId = this.resolveHubScope(dto.hubId, actor);
     const hub = await this.chargingRepo.findHubById(hubId);
@@ -3033,7 +3035,7 @@ export class ChargingService {
   async createFleetChargingRequest(
     dto: CreateFleetChargingRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<FleetQueueItemDto> {
     return this.createSingleFleetRequestCore(
       dto,
@@ -3046,7 +3048,7 @@ export class ChargingService {
   async createFleetChargingRequestsBatch(
     dto: BatchFleetChargingRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<BatchFleetChargingResponseDto> {
     const hubId = this.resolveHubScope(dto.hubId, actor);
     const uniqueVehicleIds = [
@@ -3105,7 +3107,7 @@ export class ChargingService {
   async listFleetQueue(
     requestedHubId?: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<FleetQueueResponseDto> {
     const hubId = this.resolveHubScope(requestedHubId, actor);
     return this.projectFleetQueueForHub(hubId, now);
@@ -3315,7 +3317,7 @@ export class ChargingService {
     idOrCode: string,
     dto?: FleetPlugInRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ChargingSessionDetailDto> {
     const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation || reservation.source !== 'HUB_VEHICLE') {
@@ -3339,7 +3341,7 @@ export class ChargingService {
   async plugInFleetSessionsBatch(
     dto: BatchFleetPlugInRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<BatchFleetPlugInResponseDto> {
     const hubId = this.resolveHubScope(dto.hubId, actor);
     const queueView = await this.projectFleetQueueForHub(hubId, now);
@@ -3420,7 +3422,7 @@ export class ChargingService {
     idOrCode: string,
     dto?: FleetStopRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<StopChargingResponseDto> {
     const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation || reservation.source !== 'HUB_VEHICLE') {
@@ -3554,7 +3556,7 @@ export class ChargingService {
   async clearChargingBay(
     chargerId: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ClearBayResponseDto> {
     const charger = await this.chargingRepo.findChargerById(chargerId);
     if (!charger) {
@@ -3644,7 +3646,7 @@ export class ChargingService {
   async cancelFleetQueueItem(
     idOrCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<CancelFleetQueueResponseDto> {
     const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation || reservation.source !== 'HUB_VEHICLE') {
@@ -3707,7 +3709,7 @@ export class ChargingService {
 
   async getHubMinimumBatteryPercent(
     hubId: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<number> {
     const policy = await this.resolveEffectivePolicy(hubId, now);
     return policy.minimumVehicleBatteryPercent;
@@ -3751,7 +3753,7 @@ export class ChargingService {
   async tryAutoChargeHubVehicle(
     vehicleId: string,
     hubId: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<AutoChargeHookResult> {
     const [vehicle, policy] = await Promise.all([
       this.chargingRepo.findVehicleById(vehicleId),
@@ -3838,7 +3840,7 @@ export class ChargingService {
    */
   async interruptFleetChargingForPickup(
     vehicleId: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<{ interrupted: boolean; sessionId?: string }> {
     const existing = await this.chargingRepo.findActiveReservationByContext({ vehicleId });
     if (!existing || existing.source !== 'HUB_VEHICLE') {

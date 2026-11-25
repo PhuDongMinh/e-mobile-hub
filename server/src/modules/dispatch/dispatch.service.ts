@@ -18,6 +18,8 @@ import {
 import { AuthUserPayload } from '../../core/auth/auth.middleware.js';
 import { eventBus } from '../../core/events/EventBus.js';
 import { generateUniqueEntityCode } from '../../core/utils/code-generator.util.js';
+// ADDED: Use shared accelerated systemClock for dispatch order timestamps
+import { systemClock } from '../../core/time/system-clock.js';
 import { normalizeHubId } from '../hubs/repository/hubs.prisma.repo.js';
 import { Vehicle, VehicleType } from '../vehicles/vehicle.model.js';
 import { DispatchOrder, DispatchOrderItem } from './dispatch.model.js';
@@ -562,7 +564,7 @@ export class DispatchService {
       );
     }
 
-    let scheduledDate = new Date();
+    let scheduledDate = systemClock.now();
     if (
       dto.scheduledDeparture !== undefined &&
       dto.scheduledDeparture !== null &&
@@ -814,7 +816,7 @@ export class DispatchService {
 
     const updated = await this.dispatchRepo.update(order.id, {
       status: DispatchOrderStatus.IN_TRANSIT,
-      actualDeparture: new Date(),
+      actualDeparture: systemClock.now(),
       ...(dto.notes ? { notes: dto.notes } : {}),
     });
 
@@ -910,12 +912,11 @@ export class DispatchService {
       finalNotes = dto.notes.trim();
     }
 
-    const now = new Date();
+    const now = systemClock.now();
     // Block direct completion from PENDING if any selected vehicle is currently plugged into a charger
     if (order.status === DispatchOrderStatus.PENDING) {
       await this.assertOrderVehiclesNotCharging(items);
     }
-
     const updated = await this.dispatchRepo.update(order.id, {
       status: DispatchOrderStatus.COMPLETED,
       actualDeparture: order.actualDeparture ?? now,

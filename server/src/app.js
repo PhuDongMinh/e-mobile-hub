@@ -32,6 +32,8 @@ import {
 } from './core/middlewares/load-balancer.middleware.js';
 import trackingRoutes from './modules/tracking/tracking.routes.js';
 import { registerTrackingListener } from './modules/tracking/tracking.listener.js';
+// ADDED: Mount system simulation clock control routes (/api/v1/system/clock)
+import clockRoutes from './modules/system/clock.routes.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -110,6 +112,8 @@ export function createApp() {
   v1Router.use('/simulation', simulationRoutes);
   v1Router.use('/tracking', trackingRoutes);
   v1Router.use('/analytics', analyticsRoutes);
+  // ADDED: System simulation clock endpoints (GET/PATCH /api/v1/system/clock, /advance, /reset)
+  v1Router.use('/system/clock', clockRoutes);
 
   v1Router.get('/maintenance', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.maintenance ?? [] });

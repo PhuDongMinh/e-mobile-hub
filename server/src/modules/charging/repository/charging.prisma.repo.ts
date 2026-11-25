@@ -47,6 +47,7 @@ import {
   RescheduleCombinedParams,
   StopCombinedParams,
 } from './charging.repo.js';
+import { systemClock } from '../../../core/time/system-clock.js';
 
 const ACTIVE_CHARGING_RESERVATION_STATUSES: ReservationStatus[] = [
   ReservationStatus.PENDING,
@@ -124,7 +125,7 @@ function buildFlowStatusWhere(flowStatus: string): Prisma.ChargingReservationWhe
 export class ChargingPrismaRepository implements IChargingRepository {
   async listAllChargers(hubId?: string): Promise<ChargingPoint[]> {
     // CHANGED: Derive live `busy` flag from active charging sessions or in-window confirmed/checked-in reservations
-    const now = new Date();
+    const now = systemClock.now();
     const [rows, activeReservations] = await Promise.all([
       prisma.chargingPoint.findMany({
         ...(hubId ? { where: { hubId } } : {}),

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+// ADDED: Anchor default schedule window to accelerated simulation clock
+import { simNowMs } from '../../services/clockService.js';
 import { HubServiceMode } from '@e-mobile-hub/shared/domain/enum';
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import SearchBar from '../../components/SearchBar';
@@ -41,7 +43,7 @@ const ROUTE_TABS = {
   dropoff: { label: 'Hubs near destination', missing: 'Search a destination to see drop-off hubs near it.' },
 };
 
-function defaultScheduleWindow(now = Date.now()) {
+function defaultScheduleWindow(now = simNowMs()) {
   const start = ceilTo(now + 10 * MINUTE, 15).getTime();
   return { start, end: start + 2 * HOUR };
 }

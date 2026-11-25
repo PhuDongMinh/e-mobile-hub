@@ -53,6 +53,7 @@ import {
 import { Hub } from './hub.model.js';
 import { normalizeHubId } from './repository/hubs.prisma.repo.js';
 import type { IHubRepository } from './repository/hubs.repo.js';
+import { systemClock } from '../../core/time/system-clock.js';
 
 export const UNIVERSITY_VILLAGE_BOUNDS = {
   minLat: 10.84,
@@ -168,7 +169,7 @@ export class HubsService {
   private resolveTimeWindow(
     startTimeRaw?: string,
     endTimeRaw?: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): { startTime: Date; endTime: Date; timezoneOffset: string } {
     const startStr = startTimeRaw?.trim();
     const endStr = endTimeRaw?.trim();
@@ -440,7 +441,7 @@ export class HubsService {
    */
   async searchParkingChargingHubs(
     query: SearchParkingChargingHubsQueryDto = {},
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<SearchParkingChargingHubsResponseDto> {
     if (query.service !== undefined && String(query.service).trim() !== '') {
       const normalized = String(query.service).trim().toLowerCase();
@@ -611,7 +612,7 @@ export class HubsService {
   async getHubParkingChargingDetail(
     hubId: string,
     query: { startTime?: string | undefined; endTime?: string | undefined } = {},
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<HubParkingChargingDetailResponseDto> {
     const hub = await this.hubRepo.findById(hubId);
     if (!hub || hub.status !== HubStatus.ACTIVE) {

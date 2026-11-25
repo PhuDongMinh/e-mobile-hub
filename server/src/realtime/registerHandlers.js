@@ -91,6 +91,10 @@ export function registerRealtimeHandlers(io, eventBus) {
   }
 
   const unsubscribers = [
+    // ADDED: Broadcast system clock speed changes to ALL connected sockets (Student, HO, SO, MT)
+    eventBus.on(SOCKET_EVENTS.CLOCK_UPDATED, (envelope) => {
+      io.emit(SOCKET_EVENTS.CLOCK_UPDATED, envelope?.payload ?? envelope ?? {});
+    }),
     ...BRIDGED_REALTIME_EVENTS.map((eventName) =>
       eventBus.on(eventName, (envelope) => forwardToRooms(io, eventName, envelope))
     ),

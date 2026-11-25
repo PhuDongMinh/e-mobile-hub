@@ -11,6 +11,8 @@ import {
   SystemErrorCode,
 } from '@e-mobile-hub/shared/domain/error-codes';
 import { AuthUserPayload } from '../../core/auth/auth.middleware.js';
+// ADDED: Use shared accelerated systemClock for vehicle hold/pickup business time
+import { systemClock } from '../../core/time/system-clock.js';
 import {
   BadRequestError,
   ConflictError,
@@ -219,7 +221,7 @@ export class VehicleService {
     idOrCode: string,
     destinationHubId?: string
   ): Promise<VehicleDetailDto> {
-    await this.vehicleRepo.expireStaleVehicleHolds(new Date());
+    await this.vehicleRepo.expireStaleVehicleHolds(systemClock.now());
     const vehicle = await this.vehicleRepo.findByIdOrCode(idOrCode);
     if (!vehicle) {
       throw new NotFoundError(
@@ -265,7 +267,7 @@ export class VehicleService {
   async relocateVehicles(
     dto: RelocateVehiclesRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<RelocateVehiclesResponseDto> {
     if (!Array.isArray(dto.vehicleIds) || dto.vehicleIds.length === 0) {
       throw new BadRequestError(
@@ -337,7 +339,7 @@ export class VehicleService {
   async reserveVehicle(
     dto: CreateVehicleReservationRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<VehicleReservationItemDto> {
     const userId = actor?.id ?? dto.userId;
     if (!userId || !dto.vehicleId || !dto.pickupHubId || !dto.destinationHubId) {
@@ -439,7 +441,7 @@ export class VehicleService {
       page?: number | undefined;
       limit?: number | undefined;
     } = {},
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<VehicleReservationItemDto[] | PaginatedResultDto<VehicleReservationItemDto>> {
     await this.vehicleRepo.expireStaleVehicleHolds(now);
 
@@ -485,7 +487,7 @@ export class VehicleService {
   async getVehicleReservationDetail(
     reservationId: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<VehicleReservationItemDto> {
     await this.vehicleRepo.expireStaleVehicleHolds(now);
     const reservation = await this.vehicleRepo.findReservationById(reservationId);
@@ -510,7 +512,7 @@ export class VehicleService {
   async cancelVehicleReservation(
     reservationId: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<CancelVehicleReservationResponseDto> {
     const reservation = await this.vehicleRepo.findReservationById(reservationId);
     if (!reservation) {
@@ -568,7 +570,7 @@ export class VehicleService {
   async pickupVehicle(
     dto: PickupVehicleRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<PickupVehicleResponseDto> {
     const userId = actor?.id ?? dto.userId;
     if (!userId) {

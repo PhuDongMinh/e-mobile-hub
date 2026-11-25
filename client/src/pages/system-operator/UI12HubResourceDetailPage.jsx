@@ -407,15 +407,49 @@ function ChargingDrawer({ point, hub, incident, onClose, onSaved, onOpenIncident
 
 // --------------------------------------------------------------------------- SO-02A · Hub detail
 
+const PAGE_SIZE_OPTIONS = [25, 50, 100, 200];
+const FILTER_SUGGESTIONS = {
+  vehicles: ['Available', 'In use', 'Charging', 'Maintenance', 'E-bike', 'E-motorcycle', 'E-moped'],
+  parking: ['Available', 'Occupied', 'Reserved', 'E-bike', 'E-motorcycle'],
+  charging: ['Available', 'Occupied', 'Maintenance', 'Offline'],
+};
+
 function HubDetail({ network, hub, onBack }) {
   const navigate = useNavigate();
   const [tab, setTab] = useState('charging');
+  // CHANGED: Add quick filter suggestions & configurable pageSize (25/50/100/200)
+  const [filter, setFilter] = useState('');
+  const [filterFocused, setFilterFocused] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const [drawer, setDrawer] = useState(null); // edit | addCharging | { point }
   const [confirm, setConfirm] = useState(false);
   const [toast, setToast] = useState(null);
   const vehicles = network.vehicles.filter((v) => v.hubId === hub.id);
   const parking = network.parking.filter((p) => p.hubId === hub.id);
   const charging = network.charging.filter((c) => c.hubId === hub.id);
+
+  const q = filter.trim().toLowerCase();
+  const matchesQuery = (text) => text.toLowerCase().replace(/_/g, ' ').includes(q.replace(/_/g, ' '));
+  const filteredVehicles = q
+    ? vehicles.filter((v) => matchesQuery(`${v.code} ${v.kind} ${v.status}`))
+    : vehicles;
+  const filteredParking = q
+    ? parking.filter((p) => matchesQuery(`${p.code} ${p.allowed} ${p.status}`))
+    : parking;
+  const filteredCharging = q
+    ? charging.filter((c) => matchesQuery(`${c.code} ${c.connector ?? ''} ${c.status} ${c.status === 'OPERATIONAL' ? 'available' : ''}`))
+    : charging;
+
+  const activeTotal = tab === 'vehicles' ? filteredVehicles.length : tab === 'parking' ? filteredParking.length : filteredCharging.length;
+  const totalPages = Math.max(1, Math.ceil(activeTotal / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const slicePage = (list) => list.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const changeTab = (nextTab) => {
+    setTab(nextTab);
+    setFilter('');
+    setPage(1);
+  };
   const incidents = network.incidents.filter((i) => i.hubId === hub.id && ['REPORTED', 'ASSIGNED', 'IN_PROGRESS'].includes(i.status));
   const [effectivePolicy, setEffectivePolicy] = useState(null);
   useEffect(() => {
@@ -491,16 +525,93 @@ function HubDetail({ network, hub, onBack }) {
       {/* CHANGED: Enable vertical scrolling inside resource table Card while keeping Tabs pinned */}
       <div className="flex min-h-0 flex-1 flex-col items-start gap-3 lg:flex-row">
         <Card className="flex min-h-[360px] w-full min-w-0 flex-1 flex-col self-stretch overflow-hidden lg:min-h-0">
-          <Tabs tabs={tabs} value={tab} onChange={setTab}>
+          <Tabs tabs={tabs} value={tab} onChange={changeTab}>
             {tab === 'charging' && <Button onClick={() => setDrawer('addCharging')}>Add charging point</Button>}
           </Tabs>
+          {/* ADDED: Dedicated filter bar outside Tabs (avoids overflow-x-auto clipping the Quick filters popover) */}
+          <div className="relative z-20 flex flex-wrap items-center gap-2 border-b border-so-border bg-white px-4 py-2">
+            <div className="relative">
+              <div className="flex h-8 w-[200px] items-center rounded-so-md border border-so-border bg-so-base px-2.5 focus-within:border-so-text sm:w-[240px]">
+                <input
+                  value={filter}
+                  onFocus={() => setFilterFocused(true)}
+                  onBlur={() => setTimeout(() => setFilterFocused(false), 150)}
+                  onChange={(e) => {
+                    setFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder={`Filter ${tab}…`}
+                  className="min-w-0 flex-1 bg-transparent text-xs text-so-text outline-none placeholder:text-so-text-muted"
+                />
+                {filter && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setFilter('');
+                      setPage(1);
+                    }}
+                    className="ml-1 text-xs text-so-text-muted hover:text-so-text"
+                    aria-label="Clear filter"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              {filterFocused && (
+                <div className="absolute top-9 left-0 z-[500] w-[260px] rounded-so-md border border-so-border bg-white p-2.5 shadow-xl">
+                  <p className="mb-1.5 text-[10px] font-semibold tracking-wide text-so-text-muted uppercase">Quick filters</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(FILTER_SUGGESTIONS[tab] ?? []).map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setFilter(suggestion);
+                          setPage(1);
+                          setFilterFocused(false);
+                        }}
+                        className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          filter.toLowerCase() === suggestion.toLowerCase()
+                            ? 'border-so-text bg-so-inverse text-white'
+                            : 'border-so-border bg-so-base text-so-text-secondary hover:border-so-text hover:text-so-text'
+                        }`}
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(FILTER_SUGGESTIONS[tab] ?? []).slice(0, 4).map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  onClick={() => {
+                    setFilter((cur) => (cur.toLowerCase() === suggestion.toLowerCase() ? '' : suggestion));
+                    setPage(1);
+                  }}
+                  className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                    filter.toLowerCase() === suggestion.toLowerCase()
+                      ? 'border-so-text bg-so-inverse text-white'
+                      : 'border-so-border bg-so-base text-so-text-secondary hover:border-so-text hover:text-so-text'
+                  }`}
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="hub-scroll min-h-0 flex-1 overflow-y-auto">
             {tab === 'charging' && (
               <Table
-                rows={charging}
+                rows={slicePage(filteredCharging)}
                 rowKey={(c) => c.id}
                 onRowClick={(c) => setDrawer({ point: c })}
-                empty="No charging points yet."
+                empty="No charging points match."
                 columns={[
                   { key: 'id', label: 'ID', width: 'w-[100px]', render: (c) => <span className="font-medium">{c.code}</span> },
                   { key: 'pw', label: 'Power · connector', width: 'w-[150px]', render: (c) => <span className="text-so-text-secondary">{[c.power && `${c.power} kW`, c.connector].filter(Boolean).join(' · ') || '—'}</span> },
@@ -519,9 +630,9 @@ function HubDetail({ network, hub, onBack }) {
             )}
             {tab === 'vehicles' && (
               <Table
-                rows={vehicles}
+                rows={slicePage(filteredVehicles)}
                 rowKey={(v) => v.id}
-                empty="No vehicles at this hub."
+                empty="No vehicles match."
                 columns={[
                   { key: 'id', label: 'ID', width: 'w-[100px]', render: (v) => <span className="font-medium">{v.code}</span> },
                   { key: 'kind', label: 'Type', width: 'w-[150px]', render: (v) => <span className="text-so-text-secondary">{v.kind}</span> },
@@ -532,9 +643,9 @@ function HubDetail({ network, hub, onBack }) {
             )}
             {tab === 'parking' && (
               <Table
-                rows={parking}
+                rows={slicePage(filteredParking)}
                 rowKey={(p) => p.id}
-                empty="No parking spaces at this hub."
+                empty="No parking spaces match."
                 columns={[
                   { key: 'id', label: 'Space', width: 'w-[100px]', render: (p) => <span className="font-medium">{p.code}</span> },
                   { key: 'allowed', label: 'Allowed vehicle', width: 'w-[150px]', render: (p) => <span className="text-so-text-secondary">{String(p.allowed).replace(/_/g, '-') || '—'}</span> },
@@ -543,6 +654,46 @@ function HubDetail({ network, hub, onBack }) {
               />
             )}
           </div>
+          {activeTotal > 0 && (
+            // CHANGED: Always show footer with selectable rows-per-page (25 / 50 / 100 / 200) & Prev/Next
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-so-border px-4 py-2 text-xs text-so-text-secondary">
+              <div className="flex items-center gap-3">
+                <span>
+                  Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, activeTotal)} of {activeTotal}
+                </span>
+                <label className="flex items-center gap-1.5">
+                  <span>Per page</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value));
+                      setPage(1);
+                    }}
+                    className="h-7 rounded-so-sm border border-so-border bg-white px-1.5 text-xs font-medium text-so-text outline-none focus:border-so-text"
+                  >
+                    {PAGE_SIZE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {totalPages > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <Button variant="ghost" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                    Prev
+                  </Button>
+                  <span className="px-1 font-medium text-so-text">
+                    {safePage} / {totalPages}
+                  </span>
+                  <Button variant="ghost" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+                    Next
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </Card>
 
         {/* CHANGED: responsive width on settings panel */}

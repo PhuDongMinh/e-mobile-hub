@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
+// ADDED: Anchor default charging start time to accelerated simulation clock
+import { simNowMs } from '../../services/clockService.js';
 import { NoteCard, PageBody, PageHeading } from '../../components/student/Blocks.jsx';
 import SchedulePopup from '../../components/student/SchedulePopup.jsx';
 import StudentTopBar from '../../components/student/StudentTopBar.jsx';
@@ -26,7 +28,7 @@ const VEHICLE_CATEGORIES = [
 ];
 
 const defaultWindow = () => {
-  const start = ceilTo(Date.now() + 10 * MINUTE, 15).getTime();
+  const start = ceilTo(simNowMs() + 10 * MINUTE, 15).getTime();
   return { start, end: start + 2 * HOUR };
 };
 

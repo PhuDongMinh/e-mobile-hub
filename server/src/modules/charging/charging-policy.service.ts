@@ -31,6 +31,7 @@ import {
   ChargingPolicyStatusDto,
   ChargingPriority,
 } from './charging-policy.dto.js';
+import { systemClock } from '../../core/time/system-clock.js';
 
 export const DEFAULT_POLICY_ID = SHARED_DEFAULT_POLICY_ID;
 export { getPolicyWindowDurationMinutes, isPolicyInScheduleWindow };
@@ -175,7 +176,7 @@ function toDetail(policy: SmartChargingPolicy): ChargingPolicyDetailDto {
 export function resolveActivePolicyFromList(
   policies: SmartChargingPolicy[],
   hubId?: string,
-  now: Date = new Date()
+  now: Date = systemClock.now()
 ): ChargingPolicyDetailDto {
   const details = policies.map(toDetail);
   const winner = resolveEffectivePolicyFromList(details, hubId, now);
@@ -197,7 +198,7 @@ export function resolveActivePolicyFromList(
 export function computeFleetQueuePriority(
   input: FleetQueueScoreInput,
   policy: Pick<ChargingPolicyDetailDto, 'priority' | 'minimumVehicleBatteryPercent'>,
-  now: Date = new Date()
+  now: Date = systemClock.now()
 ): FleetQueueScoreResult {
   const clampedBattery = Math.max(0, Math.min(100, input.batteryPercent));
   const isBelowThreshold = clampedBattery < policy.minimumVehicleBatteryPercent;
@@ -357,7 +358,7 @@ export class ChargingPolicyService {
 
   async createPolicy(input: ChargingPolicyInputDto): Promise<ChargingPolicyDetailDto> {
     validateInput(input, true);
-    const now = new Date();
+    const now = systemClock.now();
     const normalizedHubId = await this.validateHubScope(input.hubId);
     const params = pickParameters(input) as ChargingPolicyParameters;
 
@@ -523,7 +524,7 @@ export class ChargingPolicyService {
 
   async resolveEffectivePolicy(
     hubId?: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ChargingPolicyDetailDto> {
     const policies = await this.repo.findAllPolicies();
     return resolveActivePolicyFromList(policies, hubId, now);
