@@ -199,11 +199,13 @@ export class ChargingController {
   createFleetRequest = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const body = req.body || {};
+      const leaveBy = body.leaveBy ? String(body.leaveBy).trim() : undefined;
       const dto: CreateFleetChargingRequestDto = {
         vehicleId: String(body.vehicleId || '').trim(),
         hubId: body.hubId ? String(body.hubId).trim() : '',
         ...(body.batterySoc !== undefined ? { batterySoc: Number(body.batterySoc) } : {}),
         ...(body.targetBattery !== undefined ? { targetBattery: Number(body.targetBattery) } : {}),
+        ...(leaveBy !== undefined ? { leaveBy } : {}),
         ...(body.force !== undefined
           ? { force: typeof body.force === 'boolean' ? body.force : body.force === 'true' }
           : {}),
@@ -265,6 +267,20 @@ export class ChargingController {
       res.status(200).json({
         success: true,
         message: 'Fleet vehicle charging completed and released',
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  cancelFleet = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const sessionId = String(req.params.id || '').trim();
+      const result = await this.service.cancelFleetQueueItem(sessionId, req.user);
+      res.status(200).json({
+        success: true,
+        message: 'Fleet charging request removed from queue',
         data: result,
       });
     } catch (error) {

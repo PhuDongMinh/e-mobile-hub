@@ -2,6 +2,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import {
   ChargingPointStatus,
   ChargingSessionStatus,
+  DispatchOrderStatus,
   ParkingReservationOrigin,
   ParkingSessionStatus,
   ParkingSpaceStatus,
@@ -212,15 +213,24 @@ export class ChargingPrismaRepository implements IChargingRepository {
     chargingPointId: string,
     startTime: Date,
     endTime: Date,
-    excludeBookingCode?: string
+    excludeBookingCode?: string,
+    options?: { ignoreFleetPending?: boolean }
   ): Promise<ChargingReservation[]> {
+    const statusFilter: Prisma.ChargingReservationWhereInput = options?.ignoreFleetPending
+      ? {
+          OR: [
+            { status: { in: [ReservationStatus.CONFIRMED, ReservationStatus.CHECKED_IN] } },
+            { status: ReservationStatus.PENDING, source: { not: 'HUB_VEHICLE' } },
+          ],
+        }
+      : {
+          status: { in: ACTIVE_CHARGING_RESERVATION_STATUSES },
+        };
+
     const rows = await prisma.chargingReservation.findMany({
       where: {
         chargingPointId,
-        OR: [
-          { status: { in: [ReservationStatus.CONFIRMED, ReservationStatus.CHECKED_IN] } },
-          { status: ReservationStatus.PENDING, source: { not: 'HUB_VEHICLE' } },
-        ],
+        ...statusFilter,
         startTime: { lt: endTime },
         endTime: { gt: startTime },
         ...buildExcludeChargingFilter(excludeBookingCode),
@@ -239,10 +249,7 @@ export class ChargingPrismaRepository implements IChargingRepository {
     const rows = await prisma.chargingReservation.findMany({
       where: {
         hubId,
-        OR: [
-          { status: { in: [ReservationStatus.CONFIRMED, ReservationStatus.CHECKED_IN] } },
-          { status: ReservationStatus.PENDING, source: { not: 'HUB_VEHICLE' } },
-        ],
+        status: { in: ACTIVE_CHARGING_RESERVATION_STATUSES },
         startTime: { lt: endTime },
         endTime: { gt: startTime },
         ...buildExcludeChargingFilter(excludeBookingCode),
@@ -878,6 +885,72 @@ export class ChargingPrismaRepository implements IChargingRepository {
         status: ChargingSessionStatus.CHARGING,
         ...(hubId ? { reservation: { hubId } } : {}),
       },
+    });
+  }
+
+  async findVehicleDepartureDeadlines(
+    vehicleIds: string[],
+    now: Date
+  ): Promise<Map<string, Date>> {
+    const deadlines = new Map<string, Date>();
+    if (vehicleIds.length === 0) return deadlines;
+
+    const recordEarliest = (vehicleId: string, candidate: Date) => {
+      if (!Number.isFinite(candidate.getTime())) return;
+      const existing = deadlines.get(vehicleId);
+      if (!existing || candidate.getTime() < existing.getTime()) {
+        deadlines.set(vehicleId, candidate);
+      }
+    };
+
+    const [dispatchItems, vehicleReservations] = await Promise.all([
+      prisma.dispatchOrderItem.findMany({
+        where: {
+          vehicleId: { in: vehicleIds },
+          dispatchOrder: { status: DispatchOrderStatus.PENDING },
+        },
+        include: {
+          dispatchOrder: { select: { scheduledDeparture: true } },
+        },
+      }),
+      prisma.vehicleReservation.findMany({
+        where: {
+          vehicleId: { in: vehicleIds },
+          status: { in: [ReservationStatus.PENDING, ReservationStatus.CONFIRMED] },
+          endTime: { gte: now },
+        },
+        select: { vehicleId: true, startTime: true },
+      }),
+    ]);
+
+    for (const item of dispatchItems) {
+      recordEarliest(item.vehicleId, new Date(item.dispatchOrder.scheduledDeparture));
+    }
+    for (const res of vehicleReservations) {
+      recordEarliest(res.vehicleId, new Date(res.startTime));
+    }
+
+    return deadlines;
+  }
+
+  async cancelFleetRequestTx(params: {
+    chargingReservationId: string;
+    vehicleId: string;
+    nextVehicleStatus: VehicleStatus;
+    cancelledAt: Date;
+  }): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      await tx.chargingReservation.update({
+        where: { id: params.chargingReservationId },
+        data: {
+          status: ReservationStatus.CANCELLED,
+          cancelledAt: params.cancelledAt,
+        },
+      });
+      await tx.vehicle.update({
+        where: { id: params.vehicleId },
+        data: { status: params.nextVehicleStatus },
+      });
     });
   }
 

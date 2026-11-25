@@ -75,57 +75,20 @@ export class ChargingPolicyPrismaRepository implements IChargingPolicyRepository
     }
   }
 
-  async activatePolicy(id: string): Promise<SmartChargingPolicy | null> {
-    return prisma.$transaction(async (tx) => {
-      const target = await tx.smartChargingPolicy.findUnique({ where: { id } });
-      if (!target) return null;
-
-      await tx.smartChargingPolicy.updateMany({
-        where: { id: { not: id }, isActive: true },
-        data: { isActive: false },
-      });
-
-      const updated = await tx.smartChargingPolicy.update({
-        where: { id },
-        data: { isActive: true },
-      });
-      return toSmartChargingPolicyModel(updated);
-    });
+  async setPolicyActive(
+    id: string,
+    isActive: boolean
+  ): Promise<SmartChargingPolicy | null> {
+    return this.updatePolicy(id, { isActive });
   }
 
-  async deactivatePolicy(
-    id: string,
-    fallbackDefaultId: string
-  ): Promise<SmartChargingPolicy | null> {
-    return prisma.$transaction(async (tx) => {
-      const target = await tx.smartChargingPolicy.findUnique({ where: { id } });
-      if (!target) return null;
-
-      let updated = await tx.smartChargingPolicy.update({
-        where: { id },
-        data: { isActive: false },
-      });
-
-      const activeCount = await tx.smartChargingPolicy.count({
-        where: { isActive: true },
-      });
-
-      if (activeCount === 0) {
-        const defaultPolicy = await tx.smartChargingPolicy.findUnique({
-          where: { id: fallbackDefaultId },
-        });
-        if (defaultPolicy) {
-          const reactivated = await tx.smartChargingPolicy.update({
-            where: { id: fallbackDefaultId },
-            data: { isActive: true },
-          });
-          if (id === fallbackDefaultId) {
-            updated = reactivated;
-          }
-        }
-      }
-
-      return toSmartChargingPolicyModel(updated);
-    });
+  async deletePolicy(id: string): Promise<boolean> {
+    try {
+      await prisma.smartChargingPolicy.delete({ where: { id } });
+      return true;
+    } catch (error) {
+      if (isPrismaRecordNotFound(error)) return false;
+      throw error;
+    }
   }
 }

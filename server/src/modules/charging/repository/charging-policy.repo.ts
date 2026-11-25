@@ -9,9 +9,6 @@ export interface IChargingPolicyRepository {
     id: string,
     changes: Partial<SmartChargingPolicy>
   ): Promise<SmartChargingPolicy | null>;
-  activatePolicy(id: string): Promise<SmartChargingPolicy | null>;
-  deactivatePolicy(
-    id: string,
-    fallbackDefaultId: string
-  ): Promise<SmartChargingPolicy | null>;
+  setPolicyActive(id: string, isActive: boolean): Promise<SmartChargingPolicy | null>;
+  deletePolicy(id: string): Promise<boolean>;
 }

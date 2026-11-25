@@ -66,7 +66,6 @@ export function createChargingRoutes(
    *               - days
    *               - priority
    *               - minimumVehicleBatteryPercent
-   *               - maximumConcurrentSessions
    *             properties:
    *               name:
    *                 type: string
@@ -89,9 +88,6 @@ export function createChargingRoutes(
    *               minimumVehicleBatteryPercent:
    *                 type: integer
    *                 example: 25
-   *               maximumConcurrentSessions:
-   *                 type: integer
-   *                 example: 10
    *     responses:
    *       201:
    *         description: Policy created
@@ -162,8 +158,6 @@ export function createChargingRoutes(
    *                 enum: [fifo, battery_first, departure_first]
    *               minimumVehicleBatteryPercent:
    *                 type: integer
-   *               maximumConcurrentSessions:
-   *                 type: integer
    *     responses:
    *       200:
    *         description: Policy updated
@@ -173,6 +167,32 @@ export function createChargingRoutes(
    *         description: Policy not found
    */
   chargingRoutes.patch('/policies/:policyId', chargingPolicyController.updatePolicy);
+  chargingRoutes.put('/policies/:policyId', chargingPolicyController.updatePolicy);
+
+  /**
+   * @openapi
+   * /charging/policies/{policyId}:
+   *   delete:
+   *     summary: Hard-delete a custom smart charging policy (POL-001 is immutable) (UI-15)
+   *     tags: [Charging Policies (UI-14 Smart Charging)]
+   *     security:
+   *       - bearerAuth: []
+   *     parameters:
+   *       - in: path
+   *         name: policyId
+   *         required: true
+   *         schema:
+   *           type: string
+   *           example: POL-004
+   *     responses:
+   *       200:
+   *         description: Policy deleted
+   *       400:
+   *         description: Default policy POL-001 is immutable
+   *       404:
+   *         description: Policy not found
+   */
+  chargingRoutes.delete('/policies/:policyId', chargingPolicyController.deletePolicy);
 
   /**
    * @openapi
@@ -649,6 +669,13 @@ export function createChargingRoutes(
     verifyToken,
     requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
     chargingController.stopFleet
+  );
+
+  chargingRoutes.post(
+    '/fleet-queue/:id/cancel',
+    verifyToken,
+    requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
+    chargingController.cancelFleet
   );
 
   /**

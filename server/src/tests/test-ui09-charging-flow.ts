@@ -441,42 +441,66 @@ async function runChargingTests() {
       console.log('✅ Part 3: Use Case B subset window, cancel->keep parking, re-book CHG-2 (Partial Unique Index), & chargingStart no-show passed');
     }
 
-    // ================= 4. UI-14 SMART CHARGING POLICIES ON POSTGRESQL =================
+    // ================= 4. UI-15 INDEPENDENT SMART CHARGING POLICIES & IMMUTABLE POL-001 =================
     {
       const listBefore = await chargingPolicyService.listPolicies();
-      assert.ok(listBefore.some((p) => p.id === 'POL-001'));
+      const pol1 = listBefore.find((p) => p.id === 'POL-001');
+      assert.ok(pol1);
+      assert.equal(pol1.isDefault, true);
+      assert.equal(pol1.priority, 'fifo');
+      assert.equal(pol1.minimumVehicleBatteryPercent, 30);
+
+      // POL-001 is immutable
+      await assert.rejects(
+        () => chargingPolicyService.updatePolicy('POL-001', { minimumVehicleBatteryPercent: 15 }),
+        (err: any) => err.errorCode === ChargingErrorCode.DEFAULT_POLICY_IMMUTABLE
+      );
+      await assert.rejects(
+        () => chargingPolicyService.deactivatePolicy('POL-001'),
+        (err: any) => err.errorCode === ChargingErrorCode.DEFAULT_POLICY_IMMUTABLE
+      );
+      await assert.rejects(
+        () => chargingPolicyService.deletePolicy('POL-001'),
+        (err: any) => err.errorCode === ChargingErrorCode.DEFAULT_POLICY_IMMUTABLE
+      );
 
       const created = await chargingPolicyService.createPolicy({
         name: 'Test Night Policy',
-        startTime: '22:00',
-        endTime: '23:30',
+        startTime: '22:15',
+        endTime: '05:45',
         days: ['Mon', 'Wed', 'Fri'],
         priority: 'departure_first',
         minimumVehicleBatteryPercent: 25,
-        maximumConcurrentSessions: 8,
       });
       createdPolicyIds.push(created.id);
       assert.equal(created.isActive, false);
 
       const updated = await chargingPolicyService.updatePolicy(created.id, {
-        maximumConcurrentSessions: 12,
+        minimumVehicleBatteryPercent: 22,
       });
-      assert.equal(updated.maximumConcurrentSessions, 12);
+      assert.equal(updated.minimumVehicleBatteryPercent, 22);
 
+      // Independent activation keeps POL-001 active
       const act = await chargingPolicyService.activatePolicy(created.id);
       assert.equal(act.isActive, true);
       const pol1While = await chargingPolicyService.getPolicy('POL-001');
-      assert.equal(pol1While.isActive, false);
+      assert.equal(pol1While.isActive, true);
 
       const deact = await chargingPolicyService.deactivatePolicy(created.id);
       assert.equal(deact.isActive, false);
-      const pol1After = await chargingPolicyService.getPolicy('POL-001');
-      assert.equal(pol1After.isActive, true);
 
-      console.log('✅ Part 4: UI-14 SmartChargingPolicy Prisma CRUD & atomic activation passed');
+      // Hard delete removes the policy completely
+      const del = await chargingPolicyService.deletePolicy(created.id);
+      assert.equal(del.deleted, true);
+      await assert.rejects(
+        () => chargingPolicyService.getPolicy(created.id),
+        (err: any) => err.errorCode === ChargingErrorCode.POLICY_NOT_FOUND
+      );
+
+      console.log('✅ Part 4: UI-15 Independent SmartChargingPolicy CRUD, Hard Delete & Immutable POL-001 passed');
     }
 
-    // ================= 5. HUB_VEHICLE FLEET QUEUE + SMART CHARGING POLICY =================
+    // ================= 5. HUB_VEHICLE FLEET QUEUE + 50/40/8/2 SCORING & SWAP =================
     {
       await assert.rejects(
         () => chargingService.listFleetQueue('hub-2', hubOp1),
@@ -502,6 +526,11 @@ async function runChargingTests() {
       createdChargingIds.push(q5.reservationId);
       assert.equal(q5.status, 'PENDING');
       assert.ok(q5.sessionId.startsWith('FLT-'));
+      // Verify default 60-minute placeholder hold
+      assert.equal(
+        Date.parse(q5.scheduledEndTime!) - Date.parse(q5.scheduledStartTime!),
+        60 * 60_000
+      );
 
       const tReq2 = new Date(baseNow.getTime() + 5000);
       const q7 = await chargingService.createFleetChargingRequest(
@@ -528,7 +557,7 @@ async function runChargingTests() {
         (err: any) => err.errorCode === SystemErrorCode.FORBIDDEN
       );
 
-      // Under POL-001 (fifo), vehicle-5 comes before vehicle-7
+      // Under POL-001 (fifo, 30%), both below 30% (+50 tier): vehicle-5 arrived earlier -> comes first
       const fifoQueue = await chargingService.listFleetQueue('hub-1', hubOp1, tReq2);
       assert.equal(fifoQueue.appliedPolicy.id, 'POL-001');
       assert.equal(fifoQueue.appliedPolicy.priority, 'fifo');
@@ -537,37 +566,69 @@ async function runChargingTests() {
         .map((i) => i.vehicleId);
       assert.deepEqual(fifoIds, ['vehicle-5', 'vehicle-7']);
 
-      // Activate POL-004 (Mon-Fri 16:00-20:00 +07:00, battery_first, minBat: 30)
+      // Activate POL-004 (Mon-Fri 16:00-20:00 +07:00, battery_first, minBat: 20)
       await chargingPolicyService.activatePolicy('POL-004');
       const mondayPeakNow = new Date('2026-11-16T17:30:00+07:00');
       const peakQueue = await chargingService.listFleetQueue('hub-1', hubOp1, mondayPeakNow);
       assert.equal(peakQueue.appliedPolicy.id, 'POL-004');
       assert.equal(peakQueue.appliedPolicy.priority, 'battery_first');
+      assert.equal(peakQueue.appliedPolicy.minimumVehicleBatteryPercent, 20);
       const peakIds = peakQueue.items
         .filter((i) => i.vehicleId === 'vehicle-5' || i.vehicleId === 'vehicle-7')
         .map((i) => i.vehicleId);
       assert.deepEqual(peakIds, ['vehicle-7', 'vehicle-5']);
 
-      // Outside POL-004 window (Sunday 10:00 +07:00) falls back to POL-001 (fifo)
+      // Test 50/40/8/2 Secondary Departure Tie-Break Swap (force: true since 28% >= POL-004's 20% threshold):
+      const q6 = await chargingService.createFleetChargingRequest(
+        {
+          vehicleId: 'vehicle-6',
+          hubId: 'hub-1',
+          batterySoc: 28,
+          leaveBy: new Date(mondayPeakNow.getTime() + 45 * 60_000).toISOString(),
+          force: true,
+        },
+        hubOp1,
+        mondayPeakNow
+      );
+      createdChargingIds.push(q6.reservationId);
+      const swapQueue = await chargingService.listFleetQueue('hub-1', hubOp1, mondayPeakNow);
+      const swapIds = swapQueue.items
+        .filter((i) => ['vehicle-5', 'vehicle-6', 'vehicle-7'].includes(i.vehicleId))
+        .map((i) => i.vehicleId);
+      // vehicle-7 (12% SoC -> +50 tier) > vehicle-6 (28% SoC, departing in 45m) > vehicle-5 (28% SoC, no deadline)
+      assert.deepEqual(swapIds, ['vehicle-7', 'vehicle-6', 'vehicle-5']);
+
+      // Cancel q6 cleanly via cancelFleetQueueItem
+      const cancelled6 = await chargingService.cancelFleetQueueItem(q6.sessionId, hubOp1, mondayPeakNow);
+      assert.equal(cancelled6.status, 'CANCELLED');
+      assert.equal(cancelled6.vehicleStatus, VehicleStatus.AVAILABLE); // 28% >= 20% POL-004 threshold
+
+      // Outside POL-004 window (Sunday 10:00 +07:00) resolves to POL-001 (fifo)
       const sundayMorningNow = new Date('2026-11-15T10:00:00+07:00');
       const fallbackQueue = await chargingService.listFleetQueue('hub-1', hubOp1, sundayMorningNow);
       assert.equal(fallbackQueue.appliedPolicy.id, 'POL-001');
 
-      // Test maxConcurrentSessions enforcement with a strict cap policy
-      const strictCapPolicy = await chargingPolicyService.createPolicy({
-        name: 'Test Strict Concurrency Cap 1',
+      // Test narrower window precedence & strict policy order (No Override) + physical charger cap
+      const batFirstAllDay = await chargingPolicyService.createPolicy({
+        name: 'Test All-Day Battery First',
         startTime: '00:00',
         endTime: '23:59',
         days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
         priority: 'battery_first',
         minimumVehicleBatteryPercent: 30,
-        maximumConcurrentSessions: 1,
       });
-      createdPolicyIds.push(strictCapPolicy.id);
-      await chargingPolicyService.activatePolicy(strictCapPolicy.id);
+      createdPolicyIds.push(batFirstAllDay.id);
+      await chargingPolicyService.activatePolicy(batFirstAllDay.id);
+      await chargingPolicyService.deactivatePolicy('POL-004');
 
-      // Plug in vehicle-7 (auto-selects FLEXIBLE bay P-E02 / charging-2, skips PRIVATE_ONLY charging-1)
+      // No Override: vehicle-5 (#2) cannot cut ahead of vehicle-7 (#1) when only 1 fleet charger is free
       const plugNow = new Date(baseNow.getTime() + 10_000);
+      await assert.rejects(
+        () => chargingService.plugInFleetSession(q5.sessionId, undefined, hubOp1, plugNow),
+        (err: any) => err.errorCode === ChargingErrorCode.CHARGING_PORTS_FULL
+      );
+
+      // Plug in vehicle-7 (#1, auto-selects FLEXIBLE bay P-E02 / charging-2, skips PRIVATE_ONLY charging-1)
       const plugged7 = await chargingService.plugInFleetSession(
         q7.sessionId,
         undefined,
@@ -587,14 +648,14 @@ async function runChargingTests() {
       assert.equal(ch2Busy.status, ChargingPointStatus.CHARGING);
       assert.equal(sp2Busy.status, ParkingSpaceStatus.OCCUPIED);
 
-      // Concurrent session cap = 1 blocks vehicle-5 plug-in
+      // Physical charger cap (only 1 fleet charger at hub-1) blocks vehicle-5 plug-in while charging-2 is busy
       await assert.rejects(
         () => chargingService.plugInFleetSession(q5.sessionId, undefined, hubOp1, plugNow),
         (err: any) => err.errorCode === ChargingErrorCode.CHARGING_PORTS_FULL
       );
 
-      // Explicit chargerId pointing to PRIVATE_ONLY bay (charging-1) is also rejected
-      await chargingPolicyService.activatePolicy('POL-001');
+      // Deactivate batFirstAllDay -> returns to POL-001; PRIVATE_ONLY charging-1 still rejected
+      await chargingPolicyService.deactivatePolicy(batFirstAllDay.id);
       await assert.rejects(
         () =>
           chargingService.plugInFleetSession(
@@ -643,7 +704,7 @@ async function runChargingTests() {
       assert.equal(veh5After.status, VehicleStatus.AVAILABLE);
       assert.equal(veh5After.currentBatterySoc, 85);
 
-      console.log('✅ Part 5: HUB_VEHICLE fleet queue, SmartChargingPolicy priority/concurrency & plug-in/stop passed');
+      console.log('✅ Part 5: HUB_VEHICLE fleet queue, 50/40/8/2 swap scoring, 1h hold & plug-in/stop/cancel passed');
     }
 
     // ================= 6. 1.A.2 RESCHEDULE & 1.A.5 HANDLE CHARGER FAULT =================
@@ -818,6 +879,10 @@ async function runChargingTests() {
     await prisma.vehicle.update({
       where: { id: 'vehicle-5' },
       data: { status: VehicleStatus.AVAILABLE, currentBatterySoc: 68.0, currentParkingSpaceId: null },
+    });
+    await prisma.vehicle.update({
+      where: { id: 'vehicle-6' },
+      data: { status: VehicleStatus.AVAILABLE, currentBatterySoc: 84.0, currentParkingSpaceId: null },
     });
     await prisma.vehicle.update({
       where: { id: 'vehicle-7' },

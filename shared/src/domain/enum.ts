@@ -104,6 +104,17 @@ export enum ChargingSessionStatus {
   COMPLETED = 'COMPLETED'            // Charging stopped / target reached
 }
 
+export enum ChargingPolicyPriority {
+  FIFO = 'fifo',
+  BATTERY_FIRST = 'battery_first',
+  DEPARTURE_FIRST = 'departure_first'
+}
+
+export enum SmartChargingPolicyStatus {
+  ACTIVE = 'ACTIVE',
+  INACTIVE = 'INACTIVE'
+}
+
 export enum DispatchOrderStatus {
   PENDING = 'PENDING',               // Order created, waiting for pickup
   IN_TRANSIT = 'IN_TRANSIT',         // Vehicles are being transported

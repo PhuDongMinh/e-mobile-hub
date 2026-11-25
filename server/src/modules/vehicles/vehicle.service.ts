@@ -11,7 +11,6 @@ import {
   SystemErrorCode,
 } from '@e-mobile-hub/shared/domain/error-codes';
 import { AuthUserPayload } from '../../core/auth/auth.middleware.js';
-import { chargingPolicy } from '../../core/configs/config.js';
 import {
   BadRequestError,
   ConflictError,
@@ -291,7 +290,7 @@ export class VehicleService {
     const results: RelocateVehiclesResponseDto['vehicles'] = [];
     for (const v of relocated) {
       let autoChargeTriggered = false;
-      if (v.currentBatterySoc < chargingPolicy.priorityBattery && this.chargingHook) {
+      if (this.chargingHook) {
         const hookRes = await this.chargingHook.tryAutoChargeHubVehicle(v.id, targetHub.id, now);
         autoChargeTriggered = hookRes.queued;
       }

@@ -65,6 +65,3 @@ export interface SmartChargingPolicy {
   createdAt: Date;
   updatedAt: Date;
 }
-
-// [DEPRECATED / REMOVED]: ConnectorType & ConnectorStatus were merged/removed in shared/src/domain/enum.ts
-// export interface ChargingConnector { ... }

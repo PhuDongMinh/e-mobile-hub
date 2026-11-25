@@ -154,7 +154,8 @@ export interface IChargingRepository {
     chargingPointId: string,
     startTime: Date,
     endTime: Date,
-    excludeBookingCode?: string
+    excludeBookingCode?: string,
+    options?: { ignoreFleetPending?: boolean }
   ): Promise<ChargingReservation[]>;
   findConflictingChargerIdsForHub(
     hubId: string,
@@ -193,6 +194,13 @@ export interface IChargingRepository {
   // Fleet Vehicle (HUB_VEHICLE) operations
   findVehicleById(vehicleId: string): Promise<Vehicle | null>;
   countActiveChargingSessions(hubId?: string): Promise<number>;
+  findVehicleDepartureDeadlines(vehicleIds: string[], now: Date): Promise<Map<string, Date>>;
+  cancelFleetRequestTx(params: {
+    chargingReservationId: string;
+    vehicleId: string;
+    nextVehicleStatus: VehicleStatus;
+    cancelledAt: Date;
+  }): Promise<void>;
   createFleetRequestTx(params: {
     reservation: ChargingReservation;
     vehicleId: string;

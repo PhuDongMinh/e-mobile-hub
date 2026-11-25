@@ -60,4 +60,13 @@ export class ChargingPolicyController {
       next(error);
     }
   };
+
+  deletePolicy = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const data = await this.policyService.deletePolicy(req.params.policyId as string);
+      res.status(200).json({ status: 'success', data });
+    } catch (error) {
+      next(error);
+    }
+  };
 }

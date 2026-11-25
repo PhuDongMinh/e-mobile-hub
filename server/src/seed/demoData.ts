@@ -18,7 +18,7 @@ import { User } from '../modules/users/user.model';
 import { Hub } from '../modules/hubs/hub.model';
 import { Vehicle, VehicleReservation, VehicleType } from '../modules/vehicles/vehicle.model';
 import { ParkingReservation, ParkingSpace } from '../modules/parking/parking.model';
-import { ChargingPoint, ChargingReservation, SmartChargingPolicy } from '../modules/charging/charging.model';
+import { ChargingPoint, ChargingReservation } from '../modules/charging/charging.model';
 import { Incident } from '../modules/incidents/incident.model';
 import { DispatchOrder, DispatchOrderItem } from '../modules/dispatch/dispatch.model';
 import { Trip } from '../modules/bookings/trips/trip.model';
@@ -238,11 +238,6 @@ export const demoIncidents: Incident[] = [
   { id: 'incident-1', code: 'INC-001', title: 'Charging station fault', description: 'Fault', hubId: 'hub-2', reporterId: 'user-student-1', targetType: IncidentTargetType.CHARGING_POINT, status: IncidentStatus.REPORTED, severity: IncidentSeverity.MEDIUM, reportedAt: new Date(), createdAt: new Date(), updatedAt: new Date() },
 ];
 
-export const demoChargingPolicies: SmartChargingPolicy[] = [
-  { id: 'POL-001', hubId: null, name: 'Default policy', parameters: { startTime: '00:00', endTime: '23:59', days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], priority: 'fifo', minimumVehicleBatteryPercent: 20, maximumConcurrentSessions: 10 }, isActive: true, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'POL-004', hubId: null, name: 'Evening peak priority', parameters: { startTime: '16:00', endTime: '20:00', days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], priority: 'battery_first', minimumVehicleBatteryPercent: 30, maximumConcurrentSessions: 12 }, isActive: false, createdAt: new Date(), updatedAt: new Date() },
-];
-
 export const mockSeed = {
   users: demoUsers,
   hubs: demoHubs,
@@ -257,7 +252,6 @@ export const mockSeed = {
   dispatchOrders: demoDispatchOrders,
   dispatchOrderItems: demoDispatchOrderItems,
   incidents: demoIncidents,
-  smartChargingPolicies: demoChargingPolicies,
 };
 
 export default mockSeed;

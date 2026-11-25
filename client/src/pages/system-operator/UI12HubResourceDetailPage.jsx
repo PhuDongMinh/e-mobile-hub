@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { APP_ROUTES } from '../../app/routes.js';
 import SoIcon from '../../components/operator/SoIcon.jsx';
@@ -18,8 +18,9 @@ import {
   Toast,
   inputClass,
 } from '../../components/operator/NetworkParts.jsx';
+import { fetchFleetChargingQueue } from '../../services/chargingService.js';
 import { DEFAULT_SETTINGS, isChargingLow, isParkingTight, isShort, useNetwork } from '../../services/networkService.js';
-import { act, useSoStore } from '../../services/soStore.js';
+import { act } from '../../services/soStore.js';
 
 const hubPath = (id) => APP_ROUTES.HUB_DETAIL.replace(':id', encodeURIComponent(id));
 const HEALTH = {
@@ -370,10 +371,18 @@ function HubDetail({ network, hub, onBack }) {
   const parking = network.parking.filter((p) => p.hubId === hub.id);
   const charging = network.charging.filter((c) => c.hubId === hub.id);
   const incidents = network.incidents.filter((i) => i.hubId === hub.id && ['REPORTED', 'ASSIGNED', 'IN_PROGRESS'].includes(i.status));
-  const policy = useSoStore((s) => {
-    const active = s.policies.filter((p) => p.status === 'active');
-    return active.find((p) => !p.isDefault && p.hubs.includes(hub.code)) ?? active.find((p) => p.isDefault);
-  });
+  const [effectivePolicy, setEffectivePolicy] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    fetchFleetChargingQueue(hub.id)
+      .then((res) => {
+        if (alive && res?.appliedPolicy) setEffectivePolicy(res.appliedPolicy);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [hub.id]);
   const deactivated = hub.status === 'DEACTIVATED';
 
   const flash = (msg) => {
@@ -488,7 +497,7 @@ function HubDetail({ network, hub, onBack }) {
               ['Capacity alert', `at ${hub.settings.capacityAlert}% parking`],
               ['Redirect demand', `at ${hub.settings.redirectAt}% parking`],
               ['Shortage alert', `below ${hub.settings.shortageBelow}% vehicles`],
-              ['Charging policy', policy ? `${policy.name} v${policy.version}${policy.isDefault ? '' : ` · ${policy.start}–${policy.end}`}` : '—'],
+              ['Charging policy', effectivePolicy ? `${effectivePolicy.name} (${effectivePolicy.priority} · <${effectivePolicy.minimumVehicleBatteryPercent}%)` : 'Default policy (fifo · <30%)'],
               ['Hub operator', hub.operator ?? '—'],
               ['Created', hub.createdAt ? new Date(hub.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'],
             ].map(([k, v], i) => (

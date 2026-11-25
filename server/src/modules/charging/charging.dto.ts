@@ -223,6 +223,7 @@ export interface CreateFleetChargingRequestDto {
   hubId: string;
   batterySoc?: number | undefined;
   targetBattery?: number | undefined;
+  leaveBy?: string | undefined;
   force?: boolean | undefined;
 }
 
@@ -232,6 +233,13 @@ export interface FleetPlugInRequestDto {
 
 export interface FleetStopRequestDto {
   finalBattery?: number | undefined;
+}
+
+export interface CancelFleetQueueResponseDto {
+  sessionId: string;
+  status: 'CANCELLED';
+  vehicleStatus: string;
+  cancelledAt: string;
 }
 
 export interface FleetQueueItemDto {
@@ -252,7 +260,12 @@ export interface FleetQueueItemDto {
   appliedPolicyId?: string | null | undefined;
   priorityScore: number;
   priorityReason: string;
+  rank?: number | undefined;
+  isTopEligible?: boolean | undefined;
+  canPlugInNow?: boolean | undefined;
+  departureTime?: string | null | undefined;
   scheduledStartTime?: string | undefined;
+  scheduledEndTime?: string | undefined;
   createdAt: string;
   startedAt?: string | null | undefined;
 }
@@ -264,10 +277,12 @@ export interface FleetQueueResponseDto {
     name: string;
     priority: string;
     minimumVehicleBatteryPercent: number;
-    maximumConcurrentSessions: number;
   };
   activeChargingCount: number;
-  maximumConcurrentSessions: number;
+  usableFleetChargersCount: number;
+  availableFleetChargersCount: number;
   canStartMoreSessions: boolean;
+  readyToPlugInCount?: number | undefined;
+  recommendedNextSessionId?: string | null | undefined;
   items: FleetQueueItemDto[];
 }

@@ -1,4 +1,9 @@
-export type ChargingPriority = 'fifo' | 'battery_first' | 'departure_first';
+import {
+  ChargingPolicyPriority,
+  SmartChargingPolicyStatus,
+} from '@e-mobile-hub/shared/domain/enum';
+
+export type ChargingPriority = ChargingPolicyPriority | `${ChargingPolicyPriority}`;
 
 export interface ChargingPolicyParameters {
   startTime: string; // HH:mm
@@ -6,26 +11,34 @@ export interface ChargingPolicyParameters {
   days: string[]; // Mon..Sun
   priority: ChargingPriority;
   minimumVehicleBatteryPercent: number;
-  maximumConcurrentSessions: number;
 }
 
-export interface ChargingPolicyListItemDto {
+export interface ChargingPolicyListItemDto extends ChargingPolicyParameters {
   id: string;
+  hubId: string | null;
   name: string;
   isActive: boolean;
-  startTime: string;
-  endTime: string;
+  status: SmartChargingPolicyStatus;
+  isDefault: boolean;
+  updatedAt: string;
 }
 
 export interface ChargingPolicyDetailDto extends ChargingPolicyParameters {
   id: string;
+  hubId: string | null;
   name: string;
   isActive: boolean;
+  status: SmartChargingPolicyStatus;
+  isDefault: boolean;
+  updatedAt?: string;
 }
 
-export type ChargingPolicyInputDto = Partial<ChargingPolicyParameters & { name: string }>;
+export type ChargingPolicyInputDto = Partial<
+  ChargingPolicyParameters & { name: string; hubId?: string | null }
+>;
 
 export interface ChargingPolicyStatusDto {
   id: string;
   isActive: boolean;
+  status: SmartChargingPolicyStatus;
 }
