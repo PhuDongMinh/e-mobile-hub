@@ -3,6 +3,8 @@ import { AuthErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { UnauthorizedError } from '../../core/errors/app.error.js';
 import { normalizePagination } from '../../core/utils/pagination.util.js';
 import {
+  BatchFleetChargingRequestDto,
+  BatchFleetPlugInRequestDto,
   ChargingAvailabilityQueryDto,
   CreateFleetChargingRequestDto,
   FleetPlugInRequestDto,
@@ -199,13 +201,11 @@ export class ChargingController {
   createFleetRequest = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const body = req.body || {};
-      const leaveBy = body.leaveBy ? String(body.leaveBy).trim() : undefined;
       const dto: CreateFleetChargingRequestDto = {
         vehicleId: String(body.vehicleId || '').trim(),
         hubId: body.hubId ? String(body.hubId).trim() : '',
         ...(body.batterySoc !== undefined ? { batterySoc: Number(body.batterySoc) } : {}),
         ...(body.targetBattery !== undefined ? { targetBattery: Number(body.targetBattery) } : {}),
-        ...(leaveBy !== undefined ? { leaveBy } : {}),
         ...(body.force !== undefined
           ? { force: typeof body.force === 'boolean' ? body.force : body.force === 'true' }
           : {}),
@@ -215,6 +215,33 @@ export class ChargingController {
       res.status(201).json({
         success: true,
         message: 'Fleet charging request added to hub queue',
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  createFleetRequestsBatch = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const body = req.body || {};
+      const dto: BatchFleetChargingRequestDto = {
+        hubId: body.hubId ? String(body.hubId).trim() : '',
+        vehicleIds: Array.isArray(body.vehicleIds) ? body.vehicleIds.map(String) : [],
+        ...(body.targetBattery !== undefined ? { targetBattery: Number(body.targetBattery) } : {}),
+        ...(body.force !== undefined
+          ? { force: typeof body.force === 'boolean' ? body.force : body.force === 'true' }
+          : {}),
+      };
+
+      const result = await this.service.createFleetChargingRequestsBatch(dto, req.user);
+      res.status(201).json({
+        success: true,
+        message: `${result.enqueued.length} fleet vehicle(s) queued for charging`,
         data: result,
       });
     } catch (error) {
@@ -255,6 +282,29 @@ export class ChargingController {
     }
   };
 
+  plugInFleetBatch = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const body = req.body || {};
+      const dto: BatchFleetPlugInRequestDto = {
+        hubId: body.hubId ? String(body.hubId).trim() : '',
+        ...(Array.isArray(body.sessionIds) ? { sessionIds: body.sessionIds.map(String) } : {}),
+      };
+
+      const result = await this.service.plugInFleetSessionsBatch(dto, req.user);
+      res.status(200).json({
+        success: true,
+        message: `${result.pluggedIn.length} fleet vehicle(s) plugged in`,
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   stopFleet = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const sessionId = String(req.params.id || '').trim();
@@ -266,7 +316,7 @@ export class ChargingController {
       const result = await this.service.stopFleetSession(sessionId, dto, req.user);
       res.status(200).json({
         success: true,
-        message: 'Fleet vehicle charging completed and released',
+        message: 'Fleet charging completed; bay remains OCCUPIED until physically moved or auto-swapped',
         data: result,
       });
     } catch (error) {
@@ -306,6 +356,20 @@ export class ChargingController {
       res.status(200).json({
         success: true,
         message: 'Charging schedule updated successfully',
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  clearBay = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const chargerId = String(req.params.chargerId || '').trim();
+      const result = await this.service.clearChargingBay(chargerId, req.user);
+      res.status(200).json({
+        success: true,
+        message: `Charging bay ${result.chargerCode} cleared (${result.nextParkingStatus}/${result.nextChargerStatus}).`,
         data: result,
       });
     } catch (error) {

@@ -14,6 +14,7 @@ export const SOCKET_EVENTS = {
   CHARGING_FLEET_QUEUE_UPDATED: 'charging.fleetQueueUpdated',
   CHARGING_FLEET_COMPLETED: 'charging.fleetCompleted',
   CHARGING_BAY_FAULT_ALERT: 'charging.bayFaultAlert',
+  CHARGING_POLICY_UPDATED: 'charging.policyUpdated',
   INCIDENT_REPORTED: 'incident.reported',
   INCIDENT_UPDATED: 'incident.updated',
   MAINTENANCE_TASK_UPDATED: 'maintenance.taskUpdated',

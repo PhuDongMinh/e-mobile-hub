@@ -113,8 +113,51 @@ function toTripSummaryDto(trip: TripRecord): TripSummaryResponseDto {
 export class TripsService {
   constructor(
     private readonly repo: ITripRepository,
-    private readonly chargingHook?: Pick<VehicleChargingHook, 'tryAutoChargeHubVehicle'>
+    private readonly chargingHook?: Pick<
+      VehicleChargingHook,
+      'tryAutoChargeHubVehicle' | 'getHubMinimumBatteryPercent' | 'getTripAutoChargingSummary'
+    >
   ) {}
+
+  private computeReturnMetrics(
+    trip: TripRecord,
+    returnHub: { latitude: number; longitude: number },
+    now: Date,
+    explicitEndBatterySoc?: number
+  ) {
+    const elapsedMinutes = Math.max(
+      1,
+      Math.round((now.getTime() - new Date(trip.startTime).getTime()) / 60000)
+    );
+    const distanceKm = calculateDistanceKm(
+      trip.startHub?.latitude,
+      trip.startHub?.longitude,
+      returnHub.latitude,
+      returnHub.longitude,
+      elapsedMinutes
+    );
+
+    const maxRangeKm =
+      trip.vehicle?.vehicleType?.maxRangeKm && trip.vehicle.vehicleType.maxRangeKm > 0
+        ? trip.vehicle.vehicleType.maxRangeKm
+        : 50;
+    const distanceBatteryUsed = Math.round((distanceKm / maxRangeKm) * 100);
+    const timeBatteryUsed = Math.round(elapsedMinutes / 2);
+    const calculatedBatteryUsed = Math.min(
+      trip.startBatterySoc,
+      Math.max(2, distanceBatteryUsed, timeBatteryUsed)
+    );
+    const simulatedSoc =
+      explicitEndBatterySoc !== undefined && Number.isFinite(Number(explicitEndBatterySoc))
+        ? Math.max(4, Math.min(100, Math.round(Number(explicitEndBatterySoc))))
+        : undefined;
+    const endBatterySoc =
+      simulatedSoc !== undefined
+        ? simulatedSoc
+        : Math.max(5, Math.round(trip.startBatterySoc - calculatedBatteryUsed));
+
+    return { elapsedMinutes, distanceKm, endBatterySoc };
+  }
 
   private assertTripOwnership(trip: TripRecord, actor?: AuthUserPayload): void {
     if (actor?.role === Role.STUDENT && trip.userId && trip.userId !== actor.id) {
@@ -209,7 +252,28 @@ export class TripsService {
       );
     }
     this.assertTripOwnership(trip, actor);
-    return toTripSummaryDto(trip);
+    const summary = toTripSummaryDto(trip);
+    if (
+      trip.status === TripStatus.COMPLETED &&
+      trip.vehicleId &&
+      trip.endHubId &&
+      this.chargingHook?.getTripAutoChargingSummary
+    ) {
+      try {
+        const autoCharging = await this.chargingHook.getTripAutoChargingSummary(
+          trip.vehicleId,
+          trip.endHubId,
+          trip.endBatterySoc ?? 0,
+          trip.endTime ? new Date(trip.endTime) : new Date()
+        );
+        if (autoCharging) {
+          return { ...summary, autoCharging };
+        }
+      } catch {
+        // Non-fatal hydration fallback
+      }
+    }
+    return summary;
   }
 
   async checkReturnConditions(
@@ -247,8 +311,17 @@ export class TripsService {
       );
     }
 
+    const now = new Date();
+    const { endBatterySoc } = this.computeReturnMetrics(trip, returnHub, now);
+    const minBattery =
+      (await this.chargingHook?.getHubMinimumBatteryPercent?.(returnHub.id, now)) ??
+      chargingPolicy.priorityBattery;
+    const preferCharger = endBatterySoc < minBattery;
+
     const [availableBays, allHubs] = await Promise.all([
-      this.repo.findAvailableReturnSpaces(returnHub.id, trip.vehicle?.vehicleType?.category),
+      this.repo.findAvailableReturnSpaces(returnHub.id, trip.vehicle?.vehicleType?.category, {
+        preferCharger,
+      }),
       this.repo.listActiveHubs(),
     ]);
 
@@ -307,36 +380,16 @@ export class TripsService {
       );
     }
 
-    const elapsedMinutes = Math.max(
-      1,
-      Math.round((now.getTime() - new Date(trip.startTime).getTime()) / 60000)
+    const { distanceKm, endBatterySoc } = this.computeReturnMetrics(
+      trip,
+      returnHub,
+      now,
+      dto.endBatterySoc
     );
-    const distanceKm = calculateDistanceKm(
-      trip.startHub?.latitude,
-      trip.startHub?.longitude,
-      returnHub.latitude,
-      returnHub.longitude,
-      elapsedMinutes
-    );
-
-    const maxRangeKm =
-      trip.vehicle?.vehicleType?.maxRangeKm && trip.vehicle.vehicleType.maxRangeKm > 0
-        ? trip.vehicle.vehicleType.maxRangeKm
-        : 50;
-    const distanceBatteryUsed = Math.round((distanceKm / maxRangeKm) * 100);
-    const timeBatteryUsed = Math.round(elapsedMinutes / 2);
-    const calculatedBatteryUsed = Math.min(
-      trip.startBatterySoc,
-      Math.max(2, distanceBatteryUsed, timeBatteryUsed)
-    );
-    const simulatedSoc =
-      dto.endBatterySoc !== undefined && Number.isFinite(Number(dto.endBatterySoc))
-        ? Math.max(4, Math.min(100, Math.round(Number(dto.endBatterySoc))))
-        : undefined;
-    const endBatterySoc =
-      simulatedSoc !== undefined
-        ? simulatedSoc
-        : Math.max(5, Math.round(trip.startBatterySoc - calculatedBatteryUsed));
+    const minBattery =
+      (await this.chargingHook?.getHubMinimumBatteryPercent?.(returnHub.id, now)) ??
+      chargingPolicy.priorityBattery;
+    const preferCharger = endBatterySoc < minBattery;
 
     const vehicleId = trip.vehicleId ?? trip.reservation?.vehicleId;
     if (!vehicleId) {
@@ -352,6 +405,7 @@ export class TripsService {
       vehicleId,
       returnHubId: returnHub.id,
       preferredSpaceId: dto.parkingSpaceId || dto.parkingSlot,
+      preferCharger,
       endTime: now,
       distanceKm,
       endBatterySoc,

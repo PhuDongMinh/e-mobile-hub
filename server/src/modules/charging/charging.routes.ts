@@ -25,7 +25,9 @@ export function createChargingRoutes(
    *     description: Hub vehicle charging queue prioritized by SmartChargingPolicy (UI-14)
    */
 
-  chargingRoutes.use('/policies', verifyToken, requireRole([Role.SYSTEM_OPERATOR]));
+  chargingRoutes.use('/policies', verifyToken);
+  const requireSysOp = requireRole([Role.SYSTEM_OPERATOR]);
+  const requireOpsRead = requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]);
 
   /**
    * @openapi
@@ -41,9 +43,9 @@ export function createChargingRoutes(
    *       401:
    *         description: Unauthorized
    *       403:
-   *         description: Forbidden (SYSTEM_OPERATOR role required)
+   *         description: Forbidden (Operator role required)
    */
-  chargingRoutes.get('/policies', chargingPolicyController.listPolicies);
+  chargingRoutes.get('/policies', requireOpsRead, chargingPolicyController.listPolicies);
 
   /**
    * @openapi
@@ -94,7 +96,7 @@ export function createChargingRoutes(
    *       400:
    *         description: Invalid policy data
    */
-  chargingRoutes.post('/policies', chargingPolicyController.createPolicy);
+  chargingRoutes.post('/policies', requireSysOp, chargingPolicyController.createPolicy);
 
   /**
    * @openapi
@@ -117,7 +119,7 @@ export function createChargingRoutes(
    *       404:
    *         description: Policy not found
    */
-  chargingRoutes.get('/policies/:policyId', chargingPolicyController.getPolicy);
+  chargingRoutes.get('/policies/:policyId', requireOpsRead, chargingPolicyController.getPolicy);
 
   /**
    * @openapi
@@ -166,8 +168,8 @@ export function createChargingRoutes(
    *       404:
    *         description: Policy not found
    */
-  chargingRoutes.patch('/policies/:policyId', chargingPolicyController.updatePolicy);
-  chargingRoutes.put('/policies/:policyId', chargingPolicyController.updatePolicy);
+  chargingRoutes.patch('/policies/:policyId', requireSysOp, chargingPolicyController.updatePolicy);
+  chargingRoutes.put('/policies/:policyId', requireSysOp, chargingPolicyController.updatePolicy);
 
   /**
    * @openapi
@@ -192,7 +194,7 @@ export function createChargingRoutes(
    *       404:
    *         description: Policy not found
    */
-  chargingRoutes.delete('/policies/:policyId', chargingPolicyController.deletePolicy);
+  chargingRoutes.delete('/policies/:policyId', requireSysOp, chargingPolicyController.deletePolicy);
 
   /**
    * @openapi
@@ -215,7 +217,7 @@ export function createChargingRoutes(
    *       404:
    *         description: Policy not found
    */
-  chargingRoutes.post('/policies/:policyId/activate', chargingPolicyController.activatePolicy);
+  chargingRoutes.post('/policies/:policyId/activate', requireSysOp, chargingPolicyController.activatePolicy);
 
   /**
    * @openapi
@@ -238,7 +240,7 @@ export function createChargingRoutes(
    *       404:
    *         description: Policy not found
    */
-  chargingRoutes.post('/policies/:policyId/deactivate', chargingPolicyController.deactivatePolicy);
+  chargingRoutes.post('/policies/:policyId/deactivate', requireSysOp, chargingPolicyController.deactivatePolicy);
 
   // ---------------------------------------------------------------------------
   // UI-09: Private Vehicle Charging (MY_EV time-window availability & lifecycle)
@@ -574,11 +576,25 @@ export function createChargingRoutes(
    *       404:
    *         description: Hub not found
    */
+  chargingRoutes.post(
+    '/fleet-requests/batch',
+    verifyToken,
+    requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
+    chargingController.createFleetRequestsBatch
+  );
+
   chargingRoutes.get(
     '/fleet-queue',
     verifyToken,
     requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
     chargingController.listFleetQueue
+  );
+
+  chargingRoutes.post(
+    '/fleet-queue/plug-in/batch',
+    verifyToken,
+    requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
+    chargingController.plugInFleetBatch
   );
 
   /**
@@ -718,6 +734,13 @@ export function createChargingRoutes(
     verifyToken,
     requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
     chargingController.reportChargerFault
+  );
+
+  chargingRoutes.post(
+    '/points/:chargerId/clear-bay',
+    verifyToken,
+    requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
+    chargingController.clearBay
   );
 
   /**

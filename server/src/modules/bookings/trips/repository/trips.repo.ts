@@ -22,6 +22,7 @@ export interface ConfirmReturnTxParams {
   vehicleId: string;
   returnHubId: string;
   preferredSpaceId?: string | undefined;
+  preferCharger?: boolean | undefined;
   endTime: Date;
   distanceKm: number;
   endBatterySoc: number;
@@ -38,7 +39,11 @@ export interface ITripRepository extends IBaseRepository<Trip> {
   }): Promise<TripRecord[]>;
   findHubById(hubId: string): Promise<Hub | null>;
   listActiveHubs(): Promise<Hub[]>;
-  findAvailableReturnSpaces(hubId: string, category?: VehicleCategory): Promise<ParkingSpace[]>;
+  findAvailableReturnSpaces(
+    hubId: string,
+    category?: VehicleCategory,
+    options?: { preferCharger?: boolean | undefined }
+  ): Promise<ParkingSpace[]>;
   confirmReturnTx(params: ConfirmReturnTxParams): Promise<{
     trip: TripRecord;
     assignedSpace: ParkingSpace;

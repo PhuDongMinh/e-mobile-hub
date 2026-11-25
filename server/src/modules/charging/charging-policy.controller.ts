@@ -45,7 +45,12 @@ export class ChargingPolicyController {
 
   activatePolicy = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const data = await this.policyService.activatePolicy(req.params.policyId as string);
+      const requestedRank =
+        req.body?.priorityRank !== undefined ? Number(req.body.priorityRank) : undefined;
+      const data = await this.policyService.activatePolicy(
+        req.params.policyId as string,
+        requestedRank
+      );
       res.status(200).json({ status: 'success', data });
     } catch (error) {
       next(error);

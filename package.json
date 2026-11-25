@@ -35,6 +35,7 @@
     "students:prepare": "npm run prepare:accounts --workspace @e-mobile-hub/student-simulator --",
     "typecheck:client": "tsc --noEmit -p client/tsconfig.json",
     "typecheck:server": "tsc -b shared && tsc --noEmit -p server/tsconfig.json",
+    "sim:charging": "tsx server/src/scripts/simulate-smart-charging.ts",
     "typecheck": "npm run typecheck:shared && npm run typecheck:client && npm run typecheck:server && npm run typecheck:student-simulator && npm run typecheck --workspace @e-mobile-hub/iot-simulator && npm run typecheck --workspace @e-mobile-hub/fake-azure"
   },
   "devDependencies": {

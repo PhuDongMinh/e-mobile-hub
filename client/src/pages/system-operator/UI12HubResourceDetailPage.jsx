@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { isChargerOnline } from '@e-mobile-hub/shared/charging/policy';
 import { APP_ROUTES } from '../../app/routes.js';
 import SoIcon from '../../components/operator/SoIcon.jsx';
 import {
@@ -255,7 +256,7 @@ function AddChargingDrawer({ hub, existing, onClose, onSaved }) {
   const nextCode = `CP-${hub.code.replace('HUB-', '')}-${String(existing + 1).padStart(2, '0')}`;
   const [power, setPower] = useState('22');
   const [connector, setConnector] = useState('Type 2');
-  const [state, setState] = useState('OPERATIONAL');
+  const [state, setState] = useState('AVAILABLE');
 
   // CHANGED: Wire AddChargingDrawer to POST /api/v1/hubs/:hubId/resources/charging-points
   const save = async () => {
@@ -317,7 +318,7 @@ function AddChargingDrawer({ hub, existing, onClose, onSaved }) {
           value={state}
           onChange={setState}
           options={[
-            { id: 'OPERATIONAL', label: 'Available' },
+            { id: 'AVAILABLE', label: 'Available' },
             { id: 'MAINTENANCE', label: 'Unavailable' },
           ]}
         />
@@ -353,7 +354,7 @@ function ChargingDrawer({ point, hub, incident, onClose, onSaved, onOpenIncident
       onClose={onClose}
       footer={
         deactivated ? (
-          <Button variant="primary" onClick={() => setStatus('OPERATIONAL', 'Reactivated charging point')}>
+          <Button variant="primary" onClick={() => setStatus('AVAILABLE', 'Reactivated charging point')}>
             Reactivate
           </Button>
         ) : (
@@ -381,7 +382,7 @@ function ChargingDrawer({ point, hub, incident, onClose, onSaved, onOpenIncident
           ['Power', point.power ? `${point.power} kW` : '—'],
           ['Connector', point.connector || '—'],
           ['Hub', `${hub.code} · ${hub.name}`],
-          ['Scheduler', point.status === 'OPERATIONAL' ? 'Receiving sessions' : 'Excluded until available'],
+          ['Scheduler', isChargerOnline(point.status) ? 'Receiving sessions' : 'Excluded until available'],
         ].map(([k, v], i) => (
           <div key={k} className={`flex items-center px-3 py-2 ${i ? 'border-t border-so-border' : ''}`}>
             <span className="flex-1 text-xs text-so-text-secondary">{k}</span>
@@ -452,7 +453,7 @@ function HubDetail({ network, hub, onBack }) {
   };
 
   const parkPct = hub.parkingTotal ? Math.round((hub.parkingUsed / hub.parkingTotal) * 100) : 0;
-  const unavailablePorts = charging.filter((c) => c.status !== 'OPERATIONAL').length;
+  const unavailablePorts = charging.filter((c) => !isChargerOnline(c.status)).length;
   const tabs = [
     { id: 'vehicles', label: 'Vehicles', count: vehicles.length },
     { id: 'parking', label: 'Parking spaces', count: parking.length },

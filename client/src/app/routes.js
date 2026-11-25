@@ -34,6 +34,7 @@ export const APP_ROUTES = {
   WHAT_IF: '/system/simulation',
   HO_MY_HUB: '/hub/my-hub',
   HO_ORDERS: '/hub/dispatch',
+  HO_CHARGING: '/hub/charging',
   ASSIGNED_TASKS: '/maintenance/tasks',
   TASK_DETAIL: '/maintenance/tasks/:id',
 };

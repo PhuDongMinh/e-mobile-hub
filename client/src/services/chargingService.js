@@ -8,7 +8,7 @@ import { refreshActiveParkingSummary } from './parkingService.js';
 import { pushNotification } from './studentStore.js';
 import { MINUTE, toIsoOffsetVn } from '../utils/time.js';
 
-export const PORT_HOLD_MINUTES = 10;
+export const PORT_HOLD_MINUTES = 15;
 export const PORT_HOLD = PORT_HOLD_MINUTES * MINUTE;
 export const CHARGING_SUMMARY_EVENT = 'emh:charging-summary';
 
@@ -355,9 +355,10 @@ export async function deleteChargingPolicy(policyId) {
   return res.data;
 }
 
-export async function activateChargingPolicy(policyId) {
+export async function activateChargingPolicy(policyId, payload) {
   const res = await apiClient(API_V1_ROUTES.CHARGING_API.POLICY_ACTIVATE(policyId), {
     method: 'POST',
+    ...(payload ? { body: JSON.stringify(payload) } : {}),
   });
   return res.data;
 }
@@ -385,7 +386,7 @@ export async function fetchFleetChargingQueue(hubId) {
   );
 }
 
-export async function enqueueFleetVehicle({ vehicleId, hubId, batterySoc, targetBattery, leaveBy, force = false }) {
+export async function enqueueFleetVehicle({ vehicleId, hubId, batterySoc, targetBattery, force = false }) {
   const res = await apiClient(API_V1_ROUTES.CHARGING_API.FLEET_REQUESTS, {
     method: 'POST',
     body: JSON.stringify({
@@ -393,9 +394,28 @@ export async function enqueueFleetVehicle({ vehicleId, hubId, batterySoc, target
       hubId,
       ...(batterySoc !== undefined && batterySoc !== '' ? { batterySoc: Number(batterySoc) } : {}),
       ...(targetBattery !== undefined ? { targetBattery: Number(targetBattery) } : {}),
-      ...(leaveBy?.trim() ? { leaveBy: leaveBy.trim() } : {}),
       force: Boolean(force),
     }),
+  });
+  return res.data;
+}
+
+export async function enqueueFleetVehiclesBatch({ hubId, vehicleIds, targetBattery, force = false }) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.FLEET_REQUESTS_BATCH, {
+    method: 'POST',
+    body: JSON.stringify({
+      hubId,
+      vehicleIds,
+      ...(targetBattery !== undefined ? { targetBattery: Number(targetBattery) } : {}),
+      force: Boolean(force),
+    }),
+  });
+  return res.data;
+}
+
+export async function clearChargingBay(chargerId) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.CLEAR_BAY(chargerId), {
+    method: 'POST',
   });
   return res.data;
 }
@@ -404,6 +424,17 @@ export async function plugInFleetQueueItem(sessionId, { chargerId } = {}) {
   const res = await apiClient(API_V1_ROUTES.CHARGING_API.FLEET_PLUG_IN(sessionId), {
     method: 'POST',
     body: JSON.stringify(chargerId ? { chargerId } : {}),
+  });
+  return res.data;
+}
+
+export async function plugInFleetQueueBatch({ hubId, sessionIds } = {}) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.FLEET_PLUG_IN_BATCH, {
+    method: 'POST',
+    body: JSON.stringify({
+      hubId,
+      ...(Array.isArray(sessionIds) && sessionIds.length > 0 ? { sessionIds } : {}),
+    }),
   });
   return res.data;
 }

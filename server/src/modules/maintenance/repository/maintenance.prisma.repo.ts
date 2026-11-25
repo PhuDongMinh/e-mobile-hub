@@ -387,7 +387,7 @@ export class MaintenancePrismaRepository implements IMaintenanceRepository {
         } else if (incident.chargingPointId) {
           await tx.chargingPoint.update({
             where: { id: incident.chargingPointId },
-            data: { status: ChargingPointStatus.OPERATIONAL },
+            data: { status: ChargingPointStatus.AVAILABLE },
           });
         } else if (incident.parkingSpaceId) {
           await tx.parkingSpace.update({

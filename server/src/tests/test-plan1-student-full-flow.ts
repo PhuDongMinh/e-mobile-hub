@@ -29,14 +29,15 @@ async function runTests() {
     fullName: 'Student Demo 2',
   });
 
-  const v5Original = await prisma.vehicle.findUnique({ where: { id: 'vehicle-5' } });
-  const cp4Original = await prisma.chargingPoint.findUnique({ where: { id: 'charging-4' } });
+  const vTestOriginal = await prisma.vehicle.findUnique({ where: { id: 'vehicle-H01-013' } });
+  const cp4Original = await prisma.chargingPoint.findUnique({ where: { id: 'charging-H02-004' } });
 
   const createdTripIds: string[] = [];
   const createdVehicleReservationIds: string[] = [];
   const createdParkingIds: string[] = [];
   const createdChargingIds: string[] = [];
   const createdIncidentIds: string[] = [];
+  let returnedSlotId: string | null = null;
 
   try {
     // 1. Swagger cleanup check
@@ -85,23 +86,23 @@ async function runTests() {
 
     // 3. Pickup + confirmReturn with simulated low battery -> PENDING FLT-XXXX & Vehicle UNAVAILABLE
     await prisma.vehicle.update({
-      where: { id: 'vehicle-5' },
+      where: { id: 'vehicle-H01-013' },
       data: {
         status: VehicleStatus.AVAILABLE,
         currentBatterySoc: 85,
         currentHubId: 'hub-1',
-        currentParkingSpaceId: 'parking-3',
+        currentParkingSpaceId: 'parking-H01-fleet-013',
       },
     });
     await prisma.parkingSpace.update({
-      where: { id: 'parking-3' },
+      where: { id: 'parking-H01-fleet-013' },
       data: { status: ParkingSpaceStatus.OCCUPIED },
     });
 
     const pickupRes = await requestJson(baseUrl, '/api/v1/vehicles/pickup', {
       method: 'POST',
       token: studentToken,
-      body: { vehicleCode: 'EB-2045', destinationHubId: 'hub-2' },
+      body: { vehicleCode: 'EB-101013', destinationHubId: 'hub-2' },
     });
     assert.equal(pickupRes.status, 200, `Expected 200 on walk-up pickup, got ${JSON.stringify(pickupRes.body)}`);
     const tripId: string = pickupRes.body.data.tripId;
@@ -125,10 +126,12 @@ async function runTests() {
     assert.equal(returnRes.body.data.autoCharging.endBatterySoc, 22);
     assert.ok(String(returnRes.body.data.autoCharging.sessionId || '').startsWith('FLT-'));
     assert.ok(returnRes.body.data.autoCharging.scheduledStartTime);
+    const returnedVeh = await prisma.vehicle.findUnique({ where: { id: 'vehicle-H01-013' } });
+    returnedSlotId = returnedVeh?.currentParkingSpaceId ?? null;
 
     const pendingFleetReq = await prisma.chargingReservation.findFirst({
       where: {
-        vehicleId: 'vehicle-5',
+        vehicleId: 'vehicle-H01-013',
         source: 'HUB_VEHICLE',
         status: ReservationStatus.PENDING,
       },
@@ -143,9 +146,9 @@ async function runTests() {
     });
     assert.equal(linkedSession, null, 'Hook 2 MUST stop at PENDING request and NOT auto-plug in');
 
-    const v5Queued = await prisma.vehicle.findUnique({ where: { id: 'vehicle-5' } });
+    const vQueued = await prisma.vehicle.findUnique({ where: { id: 'vehicle-H01-013' } });
     assert.equal(
-      v5Queued?.status,
+      vQueued?.status,
       VehicleStatus.UNAVAILABLE,
       'Queued HUB_VEHICLE must stay UNAVAILABLE (not AVAILABLE)'
     );
@@ -171,7 +174,7 @@ async function runTests() {
       token: studentToken,
       body: {
         targetType: IncidentTargetType.VEHICLE,
-        targetId: 'vehicle-5',
+        targetId: 'vehicle-H01-013',
         issueType: 'Battery or display fault',
         description: 'Battery gauge dropped suddenly during ride',
         severity: 'HIGH',
@@ -185,8 +188,8 @@ async function runTests() {
     assert.equal(incident.hubId, 'hub-2');
     assert.equal(incident.status, IncidentStatus.REPORTED);
 
-    const v5Maint = await prisma.vehicle.findUnique({ where: { id: 'vehicle-5' } });
-    assert.equal(v5Maint?.status, VehicleStatus.MAINTENANCE);
+    const vMaint = await prisma.vehicle.findUnique({ where: { id: 'vehicle-H01-013' } });
+    assert.equal(vMaint?.status, VehicleStatus.MAINTENANCE);
 
     const pendingAfterIncident = await prisma.chargingReservation.findUnique({
       where: { id: pendingFleetReq.id },
@@ -202,7 +205,7 @@ async function runTests() {
       token: studentToken,
       body: {
         targetType: IncidentTargetType.VEHICLE,
-        targetId: 'EB-2045',
+        targetId: 'EB-101013',
         issueType: 'Flat tyre',
         description: 'Second duplicate incident report attempt',
       },
@@ -258,8 +261,8 @@ async function runTests() {
       token: studentToken,
       body: {
         hubId: 'hub-1',
-        slotId: 'parking-cp-2',
-        chargerId: 'charging-2',
+        slotId: 'parking-H01-private-016',
+        chargerId: 'charging-H01-016',
         fromParkingFlow: true,
         parkingStartTime: pkStart,
         parkingEndTime: pkEnd,
@@ -324,13 +327,20 @@ async function runTests() {
         where: { id: { in: createdParkingIds } },
       });
     }
+    const slotsToRelease = ['parking-H01-private-016', ...(returnedSlotId ? [returnedSlotId] : [])];
+    if (vTestOriginal) {
+      await prisma.vehicle.update({
+        where: { id: 'vehicle-H01-013' },
+        data: { currentParkingSpaceId: null },
+      });
+    }
     await prisma.parkingSpace.updateMany({
-      where: { id: { in: ['parking-3', 'parking-7', 'parking-8', 'parking-cp-2'] } },
+      where: { id: { in: slotsToRelease } },
       data: { status: ParkingSpaceStatus.AVAILABLE },
     });
     await prisma.chargingPoint.updateMany({
-      where: { id: { in: ['charging-2'] } },
-      data: { status: ChargingPointStatus.OPERATIONAL },
+      where: { id: { in: ['charging-H01-016'] } },
+      data: { status: ChargingPointStatus.AVAILABLE },
     });
     if (createdTripIds.length > 0) {
       await prisma.trip.deleteMany({ where: { id: { in: createdTripIds } } });
@@ -340,16 +350,22 @@ async function runTests() {
         where: { id: { in: createdVehicleReservationIds } },
       });
     }
-    if (v5Original) {
+    if (vTestOriginal) {
       await prisma.vehicle.update({
-        where: { id: 'vehicle-5' },
+        where: { id: 'vehicle-H01-013' },
         data: {
-          status: v5Original.status,
-          currentBatterySoc: v5Original.currentBatterySoc,
-          currentHubId: v5Original.currentHubId,
-          currentParkingSpaceId: v5Original.currentParkingSpaceId,
+          status: vTestOriginal.status,
+          currentBatterySoc: vTestOriginal.currentBatterySoc,
+          currentHubId: vTestOriginal.currentHubId,
+          currentParkingSpaceId: vTestOriginal.currentParkingSpaceId,
         },
       });
+      if (vTestOriginal.currentParkingSpaceId) {
+        await prisma.parkingSpace.update({
+          where: { id: vTestOriginal.currentParkingSpaceId },
+          data: { status: ParkingSpaceStatus.OCCUPIED },
+        });
+      }
     }
     if (cp4Original) {
       await prisma.chargingPoint.update({

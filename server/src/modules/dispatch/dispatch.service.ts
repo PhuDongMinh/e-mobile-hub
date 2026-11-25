@@ -17,9 +17,10 @@ import {
 } from '../../core/errors/app.error.js';
 import { AuthUserPayload } from '../../core/auth/auth.middleware.js';
 import { eventBus } from '../../core/events/EventBus.js';
+import { generateUniqueEntityCode } from '../../core/utils/code-generator.util.js';
 import { normalizeHubId } from '../hubs/repository/hubs.prisma.repo.js';
 import { Vehicle, VehicleType } from '../vehicles/vehicle.model.js';
-import { DispatchOrder } from './dispatch.model.js';
+import { DispatchOrder, DispatchOrderItem } from './dispatch.model.js';
 import {
   AcceptDispatchOrderRequestDto,
   CompleteDispatchOrderRequestDto,
@@ -35,13 +36,6 @@ import {
 } from './dispatch.dto.js';
 import { IDispatchRepository } from './repository/dispatch.repo.js';
 import { dispatchPrismaRepository } from './repository/dispatch.prisma.repo.js';
-
-function formatOrderDatePart(date: Date): string {
-  const y = date.getUTCFullYear();
-  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(date.getUTCDate()).padStart(2, '0');
-  return `${y}${m}${d}`;
-}
 
 function formatHubCode(hubId: string): string {
   const match = /^hub-(\d+)$/i.exec(hubId);
@@ -183,6 +177,24 @@ export class DispatchService {
           HubErrorCode.HUB_ACCESS_FORBIDDEN
         );
       }
+    }
+  }
+
+  private async assertOrderVehiclesNotCharging(
+    items: DispatchOrderItem[]
+  ): Promise<void> {
+    const chargingBlockedCodes: string[] = [];
+    for (const item of items) {
+      const v = await this.dispatchRepo.findVehicleByIdOrCode(item.vehicleId);
+      if (v && v.status === VehicleStatus.CHARGING) {
+        chargingBlockedCodes.push(v.code ?? v.id);
+      }
+    }
+    if (chargingBlockedCodes.length > 0) {
+      throw new ConflictError(
+        `Xe ${chargingBlockedCodes.join(', ')} đang cắm sạc (CHARGING). Vui lòng ngắt sạc trước khi xuất bến điều phối.`,
+        DispatchErrorCode.INVALID_DISPATCH_STATUS_TRANSITION
+      );
     }
   }
 
@@ -581,14 +593,11 @@ export class DispatchService {
       dto
     );
 
-    const existingOrders = await this.dispatchRepo.findAll();
-    const datePart = formatOrderDatePart(scheduledDate);
-    let seqNum = existingOrders.length + 1;
-    let code = `DO-${datePart}-${String(seqNum).padStart(3, '0')}`;
-    while (await this.dispatchRepo.findByCode(code)) {
-      seqNum += 1;
-      code = `DO-${datePart}-${String(seqNum).padStart(3, '0')}`;
-    }
+    const code = await generateUniqueEntityCode({
+      prefix: 'DO',
+      length: 6,
+      exists: async (candidate) => Boolean(await this.dispatchRepo.findByCode(candidate)),
+    });
 
     const createdOrder = await this.dispatchRepo.create({
       code,
@@ -800,6 +809,9 @@ export class DispatchService {
       }
     }
 
+    // Block starting dispatch if any selected vehicle is currently plugged into a charger
+    await this.assertOrderVehiclesNotCharging(items);
+
     const updated = await this.dispatchRepo.update(order.id, {
       status: DispatchOrderStatus.IN_TRANSIT,
       actualDeparture: new Date(),
@@ -899,6 +911,11 @@ export class DispatchService {
     }
 
     const now = new Date();
+    // Block direct completion from PENDING if any selected vehicle is currently plugged into a charger
+    if (order.status === DispatchOrderStatus.PENDING) {
+      await this.assertOrderVehiclesNotCharging(items);
+    }
+
     const updated = await this.dispatchRepo.update(order.id, {
       status: DispatchOrderStatus.COMPLETED,
       actualDeparture: order.actualDeparture ?? now,
@@ -979,6 +996,11 @@ export class DispatchService {
 
     const items = await this.dispatchRepo.findItemsByOrderId(order.id);
     for (const item of items) {
+      const currentVehicle = await this.dispatchRepo.findVehicleByIdOrCode(item.vehicleId);
+      // Do not overwrite an actively plugged-in CHARGING vehicle back to AVAILABLE while cable is attached
+      if (currentVehicle?.status === VehicleStatus.CHARGING) {
+        continue;
+      }
       await this.dispatchRepo.updateVehicle(item.vehicleId, {
         currentHubId: order.fromHubId,
         status: VehicleStatus.AVAILABLE,

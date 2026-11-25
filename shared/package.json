@@ -9,6 +9,8 @@
     "./routes": "./src/routes/index.js",
     "./domain/enum": "./src/domain/enum.ts",
     "./domain/error-codes": "./src/domain/error-codes.ts",
+    "./charging/policy": "./src/charging/policy.ts",
+    "./charging/physics": "./src/charging/physics.ts",
     "./time": "./src/time/index.ts"
   }
 }

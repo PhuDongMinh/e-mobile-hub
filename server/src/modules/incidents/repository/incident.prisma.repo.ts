@@ -477,7 +477,7 @@ export class IncidentPrismaRepository implements IIncidentRepository {
         });
       }
 
-      // If incident is dismissed/resolved/closed, unlock equipment back to AVAILABLE / OPERATIONAL
+      // If incident is dismissed/resolved/closed, unlock equipment back to AVAILABLE
       if (isClosing) {
         if (existing.vehicleId) {
           await tx.vehicle.update({
@@ -487,7 +487,7 @@ export class IncidentPrismaRepository implements IIncidentRepository {
         } else if (existing.chargingPointId) {
           await tx.chargingPoint.update({
             where: { id: existing.chargingPointId },
-            data: { status: ChargingPointStatus.OPERATIONAL },
+            data: { status: ChargingPointStatus.AVAILABLE },
           });
         } else if (existing.parkingSpaceId) {
           await tx.parkingSpace.update({

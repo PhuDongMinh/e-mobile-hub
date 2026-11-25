@@ -14,6 +14,7 @@ export declare const SOCKET_EVENTS: {
   readonly CHARGING_FLEET_QUEUE_UPDATED: 'charging.fleetQueueUpdated';
   readonly CHARGING_FLEET_COMPLETED: 'charging.fleetCompleted';
   readonly CHARGING_BAY_FAULT_ALERT: 'charging.bayFaultAlert';
+  readonly CHARGING_POLICY_UPDATED: 'charging.policyUpdated';
   readonly INCIDENT_REPORTED: 'incident.reported';
   readonly INCIDENT_UPDATED: 'incident.updated';
   readonly MAINTENANCE_TASK_UPDATED: 'maintenance.taskUpdated';

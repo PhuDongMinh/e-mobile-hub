@@ -1,12 +1,28 @@
 import {
+  DEFAULT_POLICY_ID as SHARED_DEFAULT_POLICY_ID,
+  DEFAULT_POLICY_PRIORITY_RANK,
+  POLICY_DAYS,
+  POLICY_TIME_PATTERN,
+  getPolicyWindowDurationMinutes,
+  isPolicyInScheduleWindow,
+  normalizePolicyPriority,
+  resolveEffectivePolicyFromList,
+  sortPoliciesByPriorityRank,
+} from '@e-mobile-hub/shared/charging/policy';
+import {
   ChargingPolicyPriority,
   SmartChargingPolicyStatus,
 } from '@e-mobile-hub/shared/domain/enum';
-import { ChargingErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
+import { ChargingErrorCode, HubErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
+import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
+import { isPrismaUniqueConstraint } from '../../core/database/prisma-errors.js';
 import { BadRequestError, NotFoundError } from '../../core/errors/app.error.js';
-import { formatIsoWithOffset, getVietnamTimeParts } from '../../core/utils/time.util.js';
+import { eventBus } from '../../core/events/EventBus.js';
+import { formatPolicyId, parsePolicyNumber } from '../../core/utils/code-generator.util.js';
+import { formatIsoWithOffset } from '../../core/utils/time.util.js';
+import { normalizeHubId } from '../hubs/repository/hubs.prisma.repo.js';
 import { SmartChargingPolicy } from './charging.model.js';
-import type { IChargingPolicyRepository } from './repository/charging-policy.repo.js';
+import type { IChargingPolicyRepository, PolicyRankMutation } from './repository/charging-policy.repo.js';
 import {
   ChargingPolicyDetailDto,
   ChargingPolicyInputDto,
@@ -16,28 +32,20 @@ import {
   ChargingPriority,
 } from './charging-policy.dto.js';
 
-export const DEFAULT_POLICY_ID = 'POL-001';
+export const DEFAULT_POLICY_ID = SHARED_DEFAULT_POLICY_ID;
+export { getPolicyWindowDurationMinutes, isPolicyInScheduleWindow };
 
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const PRIORITIES: ChargingPriority[] = [
   ChargingPolicyPriority.FIFO,
   ChargingPolicyPriority.BATTERY_FIRST,
   ChargingPolicyPriority.DEPARTURE_FIRST,
 ];
-const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-export const IMMUTABLE_DEFAULT_POLICY_PARAMS: ChargingPolicyParameters = {
-  startTime: '00:00',
-  endTime: '23:59',
-  days: [...DAYS],
-  priority: ChargingPolicyPriority.FIFO,
-  minimumVehicleBatteryPercent: 30,
-};
 
 export interface FleetQueueScoreInput {
   batteryPercent: number;
   departureTime?: Date | null | undefined;
   createdAt: Date;
+  isForced?: boolean | undefined;
 }
 
 export interface FleetQueueScoreResult {
@@ -80,20 +88,32 @@ function validateInput(input: ChargingPolicyInputDto, requireAll: boolean): void
   if (input.name !== undefined && (typeof input.name !== 'string' || !input.name.trim())) {
     invalid('name must be a non-empty string');
   }
-  if (input.startTime !== undefined && !TIME_PATTERN.test(String(input.startTime))) {
+  if (input.startTime !== undefined && !POLICY_TIME_PATTERN.test(String(input.startTime))) {
     invalid('startTime must be HH:mm');
   }
-  if (input.endTime !== undefined && !TIME_PATTERN.test(String(input.endTime))) {
+  if (input.endTime !== undefined && !POLICY_TIME_PATTERN.test(String(input.endTime))) {
     invalid('endTime must be HH:mm');
   }
   if (
-    input.days !== undefined &&
-    (!Array.isArray(input.days) || !input.days.length || input.days.some((d) => !DAYS.includes(d)))
+    input.startTime !== undefined &&
+    input.endTime !== undefined &&
+    String(input.startTime).trim() === String(input.endTime).trim()
   ) {
-    invalid(`days must be a non-empty array of ${DAYS.join(', ')}`);
+    invalid('Start time and end time cannot be identical (use 00:00-23:59 for all-day).');
   }
-  if (input.priority !== undefined && !PRIORITIES.includes(input.priority)) {
-    invalid(`priority must be one of ${PRIORITIES.join(', ')}`);
+  if (
+    input.days !== undefined &&
+    (!Array.isArray(input.days) ||
+      !input.days.length ||
+      input.days.some((d) => !(POLICY_DAYS as readonly string[]).includes(d)))
+  ) {
+    invalid(`days must be a non-empty array of ${POLICY_DAYS.join(', ')}`);
+  }
+  if (input.priority !== undefined) {
+    const raw = String(input.priority);
+    if (raw !== 'dispatch_first' && !PRIORITIES.includes(raw as ChargingPriority)) {
+      invalid(`priority must be one of ${PRIORITIES.join(', ')}`);
+    }
   }
   if (
     input.minimumVehicleBatteryPercent !== undefined &&
@@ -101,126 +121,78 @@ function validateInput(input: ChargingPolicyInputDto, requireAll: boolean): void
   ) {
     invalid('minimumVehicleBatteryPercent must be an integer from 0 to 100');
   }
+  if (
+    input.priorityRank !== undefined &&
+    input.priorityRank !== null &&
+    !isIntInRange(input.priorityRank, 1, DEFAULT_POLICY_PRIORITY_RANK - 1)
+  ) {
+    invalid(`priorityRank must be an integer from 1 to ${DEFAULT_POLICY_PRIORITY_RANK - 1}`);
+  }
 }
 
 function pickParameters(input: ChargingPolicyInputDto): Partial<ChargingPolicyParameters> {
-  const { name: _name, hubId: _hubId, ...rest } = input;
-  return Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
-}
-
-const DEFAULT_POLICY_BASELINE_ISO = '2026-01-01T00:00:00.000Z';
-
-export function buildImmutableDefaultPolicyDto(
-  policy?: SmartChargingPolicy
-): ChargingPolicyListItemDto {
-  return {
-    id: DEFAULT_POLICY_ID,
-    hubId: null,
-    name: policy?.name || 'Default policy',
-    isActive: true,
-    status: SmartChargingPolicyStatus.ACTIVE,
-    isDefault: true,
-    ...IMMUTABLE_DEFAULT_POLICY_PARAMS,
-    days: [...IMMUTABLE_DEFAULT_POLICY_PARAMS.days],
-    updatedAt: policy?.updatedAt ? policy.updatedAt.toISOString() : DEFAULT_POLICY_BASELINE_ISO,
-  };
+  const result: Partial<ChargingPolicyParameters> = {};
+  if (input.startTime !== undefined) result.startTime = input.startTime;
+  if (input.endTime !== undefined) result.endTime = input.endTime;
+  if (input.days !== undefined) result.days = [...input.days];
+  if (input.priority !== undefined) result.priority = normalizePolicyPriority(input.priority);
+  if (input.minimumVehicleBatteryPercent !== undefined) {
+    result.minimumVehicleBatteryPercent = input.minimumVehicleBatteryPercent;
+  }
+  return result;
 }
 
 function toDetail(policy: SmartChargingPolicy): ChargingPolicyDetailDto {
-  if (policy.id === DEFAULT_POLICY_ID) {
-    return buildImmutableDefaultPolicyDto(policy);
-  }
-
-  const params = policy.parameters as ChargingPolicyParameters;
+  const isDefault = policy.id === DEFAULT_POLICY_ID;
+  const effectiveActive = isDefault ? true : policy.isActive;
+  const effectiveRank = isDefault
+    ? DEFAULT_POLICY_PRIORITY_RANK
+    : effectiveActive
+      ? (policy.priorityRank ?? null)
+      : null;
+  const params = policy.parameters;
   return {
     id: policy.id,
     hubId: policy.hubId ?? null,
     name: policy.name,
-    isActive: policy.isActive,
-    status: policy.isActive ? SmartChargingPolicyStatus.ACTIVE : SmartChargingPolicyStatus.INACTIVE,
-    isDefault: false,
+    priorityRank: effectiveRank,
+    isActive: effectiveActive,
+    status: effectiveActive ? SmartChargingPolicyStatus.ACTIVE : SmartChargingPolicyStatus.INACTIVE,
+    isDefault,
     startTime: params.startTime,
     endTime: params.endTime,
-    days: params.days,
-    priority: params.priority,
+    days: Array.isArray(params.days) ? [...params.days] : [...POLICY_DAYS],
+    priority: normalizePolicyPriority(params.priority),
     minimumVehicleBatteryPercent: params.minimumVehicleBatteryPercent,
     updatedAt: policy.updatedAt.toISOString(),
   };
 }
 
-function parseHhmmToMinutes(hhmm: string): number | null {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(hhmm).trim());
-  if (!match) return null;
-  return Number(match[1]) * 60 + Number(match[2]);
-}
-
-export function getPolicyWindowDurationMinutes(startTime: string, endTime: string): number {
-  const startMin = parseHhmmToMinutes(startTime);
-  const endMin = parseHhmmToMinutes(endTime);
-  if (startMin === null || endMin === null || startMin === endMin) return 1440;
-  return startMin < endMin ? endMin - startMin : 1440 - startMin + endMin;
-}
-
-export function isPolicyInScheduleWindow(policy: ChargingPolicyDetailDto, now: Date): boolean {
-  const vn = getVietnamTimeParts(now);
-  if (Array.isArray(policy.days) && policy.days.length > 0 && !policy.days.includes(vn.day)) {
-    return false;
-  }
-  const startMin = parseHhmmToMinutes(policy.startTime);
-  const endMin = parseHhmmToMinutes(policy.endTime);
-  if (startMin === null || endMin === null || startMin === endMin) return true;
-  if (startMin < endMin) {
-    return vn.minutesOfDay >= startMin && vn.minutesOfDay <= endMin;
-  }
-  // Cross-midnight window (e.g. 22:30..05:45)
-  return vn.minutesOfDay >= startMin || vn.minutesOfDay <= endMin;
-}
-
 /**
- * Pure resolver returning the currently effective SmartChargingPolicy for a hub at timestamp `now`.
- * Precedence:
- *   1. Active custom policies matching hub scope + schedule window:
- *      - Hub-scoped (hubId matches) > Network-wide (hubId == null)
- *      - Narrower schedule window (smaller durationMinutes) > wider window
- *      - Most recently updated (updatedAt DESC)
- *   2. Immutable Default Policy POL-001 (always active 24/7, FIFO, 30%, lowest precedence).
+ * Pure resolver returning the currently effective SmartChargingPolicy for a hub at timestamp `now`
+ * using strict manual `priorityRank` index (1 > 2 > 3... > POL-001 fallback at 999).
  */
 export function resolveActivePolicyFromList(
   policies: SmartChargingPolicy[],
   hubId?: string,
   now: Date = new Date()
 ): ChargingPolicyDetailDto {
-  const matchingCustom = policies
-    .filter((p) => p.id !== DEFAULT_POLICY_ID && p.isActive)
-    .filter((p) => !p.hubId || (hubId !== undefined && p.hubId === hubId))
-    .map((raw) => ({ raw, detail: toDetail(raw) }))
-    .filter(({ detail }) => isPolicyInScheduleWindow(detail, now));
-
-  if (matchingCustom.length > 0) {
-    matchingCustom.sort((a, b) => {
-      const scopeA = a.raw.hubId ? 1 : 0;
-      const scopeB = b.raw.hubId ? 1 : 0;
-      if (scopeB !== scopeA) return scopeB - scopeA;
-
-      const durA = getPolicyWindowDurationMinutes(a.detail.startTime, a.detail.endTime);
-      const durB = getPolicyWindowDurationMinutes(b.detail.startTime, b.detail.endTime);
-      if (durA !== durB) return durA - durB;
-
-      return new Date(b.raw.updatedAt).getTime() - new Date(a.raw.updatedAt).getTime();
-    });
-    return matchingCustom[0]!.detail;
+  const details = policies.map(toDetail);
+  const winner = resolveEffectivePolicyFromList(details, hubId, now);
+  if (!winner) {
+    throw new NotFoundError(
+      `Default policy '${DEFAULT_POLICY_ID}' not found in database. Please run database seed.`,
+      ChargingErrorCode.POLICY_NOT_FOUND
+    );
   }
-
-  const dbDefault = policies.find((p) => p.id === DEFAULT_POLICY_ID);
-  return buildImmutableDefaultPolicyDto(dbDefault);
+  return winner;
 }
 
 /**
- * CSS-Specificity-style Multi-Tier Weighted Scoring (50 / 40 / 8 / 2 = 100 scale):
- *  - Tier 1 (+50 pts): Below policy minimumVehicleBatteryPercent threshold
- *  - Tier 2 (0..40 pts): Primary policy criterion (battery_first | departure_first | fifo)
- *  - Tier 3 (0..8 pts): Secondary criterion (departure for battery_first; battery otherwise)
- *  - Tier 4 (0..2 pts): Final tie-breaker (fifo; or departure when fifo is primary)
+ * Strict Tiered Queue Scoring normalized to [0.0 .. 100.0]:
+ *  - Force items: [70.0 .. 100.0] (strictly ahead of all non-forced items)
+ *  - Non-forced items: [0.0 .. 70.0)
+ * Based internally on 50 (below threshold) / 40 (primary rule) / 8 (secondary) / 2 (tie-breaker).
  */
 export function computeFleetQueuePriority(
   input: FleetQueueScoreInput,
@@ -252,21 +224,22 @@ export function computeFleetQueuePriority(
   let tier4 = 0;
   let priorityReason = '';
 
+  const normalizedPriority = normalizePolicyPriority(policy.priority);
   const roundedBat = Math.round(clampedBattery);
-  if (policy.priority === ChargingPolicyPriority.BATTERY_FIRST) {
+  if (normalizedPriority === ChargingPolicyPriority.BATTERY_FIRST) {
     tier2 = 40 * sBattery;
     tier3 = 8 * sDeparture;
     tier4 = 2 * sFifo;
     priorityReason = isBelowThreshold
-      ? `Low <${policy.minimumVehicleBatteryPercent}% (${roundedBat}%)${depLabel ? ` · Ready ${depLabel}` : ''}`
-      : `Battery ${roundedBat}%${depLabel ? ` · Ready ${depLabel}` : ''}`;
-  } else if (policy.priority === ChargingPolicyPriority.DEPARTURE_FIRST) {
+      ? `Low <${policy.minimumVehicleBatteryPercent}% (${roundedBat}%)${depLabel ? ` · Departure ${depLabel}` : ''}`
+      : `Battery ${roundedBat}%${depLabel ? ` · Departure ${depLabel}` : ''}`;
+  } else if (normalizedPriority === ChargingPolicyPriority.DEPARTURE_FIRST) {
     tier2 = 40 * sDeparture;
     tier3 = 8 * sBattery;
     tier4 = 2 * sFifo;
     priorityReason = depLabel
-      ? `Ready ${depLabel} · ${roundedBat}% SoC`
-      : `No deadline · ${roundedBat}% SoC`;
+      ? `Departure ${depLabel} · ${roundedBat}% SoC`
+      : `No departure · ${roundedBat}% SoC`;
   } else {
     tier2 = 40 * sFifo;
     tier3 = 8 * sBattery;
@@ -276,8 +249,17 @@ export function computeFleetQueuePriority(
       : `FIFO · ${roundedBat}% SoC`;
   }
 
+  if (input.isForced) {
+    priorityReason = `Forced · ${priorityReason}`;
+  }
+
+  const baseScore = tier1 + tier2 + tier3 + tier4; // 0..100
+  const normalizedScore = input.isForced
+    ? 70.0 + baseScore * 0.3
+    : baseScore * 0.6999;
+
   return {
-    priorityScore: Number((tier1 + tier2 + tier3 + tier4).toFixed(4)),
+    priorityScore: Number(normalizedScore.toFixed(4)),
     priorityReason,
     isBelowThreshold,
   };
@@ -297,14 +279,64 @@ export class ChargingPolicyService {
     return policy;
   }
 
-  private async nextPolicyId(): Promise<string> {
+  private async validateHubScope(rawHubId: string | null | undefined): Promise<string | null> {
+    if (rawHubId === null || rawHubId === undefined) return null;
+    const trimmed = String(rawHubId).trim();
+    if (!trimmed) return null;
+    const normalized = normalizeHubId(trimmed);
+    if (this.repo.findHubById) {
+      const exists = await this.repo.findHubById(normalized);
+      if (!exists) {
+        throw new NotFoundError(
+          `Hub '${normalized}' not found`,
+          HubErrorCode.HUB_NOT_FOUND
+        );
+      }
+    }
+    return normalized;
+  }
+
+  private async commitRankMutations(
+    mutations: PolicyRankMutation[],
+    deleteId?: string
+  ): Promise<void> {
+    if (this.repo.applyRankMutationsTx) {
+      await this.repo.applyRankMutationsTx(mutations, deleteId);
+      return;
+    }
+    for (const m of mutations) {
+      await this.repo.updatePolicy(m.id, m.changes);
+    }
+    if (deleteId) {
+      await this.repo.deletePolicy(deleteId);
+    }
+  }
+
+  private emitPolicyChanged(hubId: string | null | undefined, policyId: string, action: string): void {
+    const payload = { hubId: hubId ?? null, policyId, action };
+    eventBus?.emit?.('charging.policyChanged', payload);
+    eventBus?.emit?.(SOCKET_EVENTS.CHARGING_POLICY_UPDATED, payload);
+  }
+
+  private async getOrderedActiveCustom(excludeId?: string): Promise<SmartChargingPolicy[]> {
+    const all = await this.repo.findAllPolicies();
+    return all
+      .filter((p) => p.id !== DEFAULT_POLICY_ID && p.isActive && p.id !== excludeId)
+      .sort((a, b) => {
+        const ra = a.priorityRank ?? DEFAULT_POLICY_PRIORITY_RANK - 1;
+        const rb = b.priorityRank ?? DEFAULT_POLICY_PRIORITY_RANK - 1;
+        if (ra !== rb) return ra - rb;
+        return parsePolicyNumber(a.id) - parsePolicyNumber(b.id);
+      });
+  }
+
+  private async nextPolicyNumber(): Promise<number> {
     const policies = await this.repo.findAllPolicies();
-    // Reserve POL-001 strictly for the immutable system default policy
     const max = policies
-      .map((p) => Number(p.id.replace('POL-', '')))
-      .filter(Number.isFinite)
+      .map((p) => parsePolicyNumber(p.id))
+      .filter((num) => num !== Number.MAX_SAFE_INTEGER)
       .reduce((a, b) => Math.max(a, b), 1);
-    return `POL-${String(max + 1).padStart(3, '0')}`;
+    return max + 1;
   }
 
   async listPolicies(): Promise<ChargingPolicyListItemDto[]> {
@@ -316,99 +348,176 @@ export class ChargingPolicyService {
         updatedAt: detail.updatedAt ?? p.updatedAt.toISOString(),
       };
     });
-    const hasDefault = mapped.some((p) => p.id === DEFAULT_POLICY_ID);
-    const withDefault = hasDefault ? mapped : [buildImmutableDefaultPolicyDto(), ...mapped];
-    return withDefault.sort((a, b) => {
-      if (a.id === DEFAULT_POLICY_ID) return -1;
-      if (b.id === DEFAULT_POLICY_ID) return 1;
-      return a.id.localeCompare(b.id);
-    });
+    return sortPoliciesByPriorityRank(mapped);
   }
 
   async getPolicy(id: string): Promise<ChargingPolicyDetailDto> {
-    if (id === DEFAULT_POLICY_ID) {
-      const policy = await this.repo.findPolicyById(DEFAULT_POLICY_ID);
-      return buildImmutableDefaultPolicyDto(policy ?? undefined);
-    }
     return toDetail(await this.getPolicyOrThrow(id));
   }
 
   async createPolicy(input: ChargingPolicyInputDto): Promise<ChargingPolicyDetailDto> {
     validateInput(input, true);
     const now = new Date();
-    const id = await this.nextPolicyId();
-    const normalizedHubId =
-      typeof input.hubId === 'string' && input.hubId.trim() ? input.hubId.trim() : null;
-    const policy = await this.repo.createPolicy({
-      id,
-      hubId: normalizedHubId,
-      name: input.name!.trim(),
-      parameters: pickParameters(input),
-      isActive: false,
-      createdAt: now,
-      updatedAt: now,
-    });
-    return toDetail(policy);
+    const normalizedHubId = await this.validateHubScope(input.hubId);
+    const params = pickParameters(input) as ChargingPolicyParameters;
+
+    let nextNum = await this.nextPolicyNumber();
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const id = formatPolicyId(nextNum + attempt);
+      try {
+        const policy = await this.repo.createPolicy({
+          id,
+          hubId: normalizedHubId,
+          name: input.name!.trim(),
+          parameters: params,
+          priorityRank: null, // Created inactive; auto-assigned rank on Activate
+          isActive: false,
+          createdAt: now,
+          updatedAt: now,
+        });
+        this.emitPolicyChanged(policy.hubId, policy.id, 'created');
+        return toDetail(policy);
+      } catch (error) {
+        if (isPrismaUniqueConstraint(error) && attempt < 7) {
+          nextNum = Math.max(nextNum + attempt + 1, await this.nextPolicyNumber());
+          continue;
+        }
+        throw error;
+      }
+    }
+
+    throw new BadRequestError(
+      'Unable to allocate a unique policy ID after concurrent attempts.',
+      ChargingErrorCode.INVALID_POLICY_DATA
+    );
   }
 
   async updatePolicy(id: string, input: ChargingPolicyInputDto): Promise<ChargingPolicyDetailDto> {
     assertMutablePolicy(id);
     const policy = await this.getPolicyOrThrow(id);
     validateInput(input, false);
+
+    const nextStart = input.startTime ?? policy.parameters.startTime;
+    const nextEnd = input.endTime ?? policy.parameters.endTime;
+    if (String(nextStart).trim() === String(nextEnd).trim()) {
+      invalid('Start time and end time cannot be identical (use 00:00-23:59 for all-day).');
+    }
+
     const normalizedHubId =
-      input.hubId === undefined
-        ? undefined
-        : typeof input.hubId === 'string' && input.hubId.trim()
-          ? input.hubId.trim()
-          : null;
-    const updated = await this.repo.updatePolicy(id, {
+      input.hubId === undefined ? undefined : await this.validateHubScope(input.hubId);
+
+    const nextChanges: Partial<SmartChargingPolicy> = {
       ...(normalizedHubId !== undefined ? { hubId: normalizedHubId } : {}),
       ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-      parameters: { ...policy.parameters, ...pickParameters(input) },
-    });
-    return toDetail(updated!);
+      parameters: {
+        ...policy.parameters,
+        ...pickParameters(input),
+      } as ChargingPolicyParameters,
+    };
+
+    if (input.priorityRank !== undefined) {
+      if (!policy.isActive && input.priorityRank !== null) {
+        invalid('Inactive policies cannot be ranked until activated.');
+      }
+      if (policy.isActive && input.priorityRank !== null) {
+        const siblings = await this.getOrderedActiveCustom(id);
+        const clampedIndex = Math.max(0, Math.min(siblings.length, input.priorityRank - 1));
+        const reordered = [...siblings];
+        reordered.splice(clampedIndex, 0, policy);
+
+        const mutations: PolicyRankMutation[] = reordered.map((item, idx) => ({
+          id: item.id,
+          changes: item.id === id ? { ...nextChanges, priorityRank: idx + 1 } : { priorityRank: idx + 1 },
+        }));
+        await this.commitRankMutations(mutations);
+        const refreshed = await this.getPolicyOrThrow(id);
+        this.emitPolicyChanged(refreshed.hubId, refreshed.id, 'updated');
+        return toDetail(refreshed);
+      }
+    }
+
+    const updated = await this.repo.updatePolicy(id, nextChanges);
+    const finalPolicy = updated ?? policy;
+    this.emitPolicyChanged(finalPolicy.hubId, finalPolicy.id, 'updated');
+    return toDetail(finalPolicy);
   }
 
-  async activatePolicy(id: string): Promise<ChargingPolicyStatusDto> {
-    if (id === DEFAULT_POLICY_ID) {
+  async activatePolicy(id: string, requestedRank?: number): Promise<ChargingPolicyStatusDto> {
+    const existing = await this.getPolicyOrThrow(id);
+    if (existing.id === DEFAULT_POLICY_ID) {
       return {
         id: DEFAULT_POLICY_ID,
+        priorityRank: DEFAULT_POLICY_PRIORITY_RANK,
         isActive: true,
         status: SmartChargingPolicyStatus.ACTIVE,
       };
     }
-    await this.getPolicyOrThrow(id);
-    const updated = await this.repo.setPolicyActive(id, true);
-    const active = updated?.isActive ?? true;
+
+    if (requestedRank !== undefined && !isIntInRange(requestedRank, 1, DEFAULT_POLICY_PRIORITY_RANK - 1)) {
+      invalid(`priorityRank must be an integer from 1 to ${DEFAULT_POLICY_PRIORITY_RANK - 1}`);
+    }
+
+    const siblings = await this.getOrderedActiveCustom(id);
+    const targetIdx =
+      requestedRank !== undefined
+        ? Math.max(0, Math.min(siblings.length, requestedRank - 1))
+        : existing.isActive && existing.priorityRank != null
+          ? Math.max(0, Math.min(siblings.length, existing.priorityRank - 1))
+          : siblings.length; // Default: append to end of active custom list (K + 1, right above POL-001)
+
+    const nextActiveList = [...siblings];
+    nextActiveList.splice(targetIdx, 0, existing);
+
+    const mutations: PolicyRankMutation[] = nextActiveList.map((item, idx) => ({
+      id: item.id,
+      changes: item.id === id ? { isActive: true, priorityRank: idx + 1 } : { priorityRank: idx + 1 },
+    }));
+    await this.commitRankMutations(mutations);
+    const assignedRank = targetIdx + 1;
+    this.emitPolicyChanged(existing.hubId, existing.id, 'activated');
+
     return {
       id,
-      isActive: active,
-      status: active ? SmartChargingPolicyStatus.ACTIVE : SmartChargingPolicyStatus.INACTIVE,
+      priorityRank: assignedRank,
+      isActive: true,
+      status: SmartChargingPolicyStatus.ACTIVE,
     };
   }
 
   async deactivatePolicy(id: string): Promise<ChargingPolicyStatusDto> {
     assertMutablePolicy(id);
-    await this.getPolicyOrThrow(id);
-    const updated = await this.repo.setPolicyActive(id, false);
-    const active = updated?.isActive ?? false;
+    const existing = await this.getPolicyOrThrow(id);
+    const remainingActive = await this.getOrderedActiveCustom(id);
+
+    const mutations: PolicyRankMutation[] = [
+      { id, changes: { isActive: false, priorityRank: null } },
+      ...remainingActive.map((item, idx) => ({
+        id: item.id,
+        changes: { priorityRank: idx + 1 },
+      })),
+    ];
+    await this.commitRankMutations(mutations);
+    this.emitPolicyChanged(existing.hubId, existing.id, 'deactivated');
+
     return {
       id,
-      isActive: active,
-      status: active ? SmartChargingPolicyStatus.ACTIVE : SmartChargingPolicyStatus.INACTIVE,
+      priorityRank: null,
+      isActive: false,
+      status: SmartChargingPolicyStatus.INACTIVE,
     };
   }
 
   async deletePolicy(id: string): Promise<{ id: string; deleted: true }> {
     assertMutablePolicy(id);
-    await this.getPolicyOrThrow(id);
-    const deleted = await this.repo.deletePolicy(id);
-    if (!deleted) {
-      throw new NotFoundError(
-        `Charging policy '${id}' not found`,
-        ChargingErrorCode.POLICY_NOT_FOUND
-      );
-    }
+    const existing = await this.getPolicyOrThrow(id);
+    const remainingActive = await this.getOrderedActiveCustom(id);
+    const mutations: PolicyRankMutation[] = remainingActive.map((item, idx) => ({
+      id: item.id,
+      changes: { priorityRank: idx + 1 },
+    }));
+
+    await this.commitRankMutations(mutations, id);
+    this.emitPolicyChanged(existing.hubId, existing.id, 'deleted');
     return { id, deleted: true };
   }
 

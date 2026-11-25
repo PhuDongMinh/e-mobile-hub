@@ -69,6 +69,7 @@ export const config = {
     leavingSoonThresholdHours: 2,
     simulatedPlugInSeconds: 30,
     simulatedSecondsPerPercent: 6,
+    simulationSpeedMultiplier: Number(process.env.CHARGING_SIM_SPEED_MULTIPLIER || 6),
     sweeperIntervalMs: 60_000,
   },
   tracking: {

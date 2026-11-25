@@ -17,6 +17,7 @@ export interface ChargingPolicyListItemDto extends ChargingPolicyParameters {
   id: string;
   hubId: string | null;
   name: string;
+  priorityRank: number | null;
   isActive: boolean;
   status: SmartChargingPolicyStatus;
   isDefault: boolean;
@@ -27,6 +28,7 @@ export interface ChargingPolicyDetailDto extends ChargingPolicyParameters {
   id: string;
   hubId: string | null;
   name: string;
+  priorityRank: number | null;
   isActive: boolean;
   status: SmartChargingPolicyStatus;
   isDefault: boolean;
@@ -34,11 +36,16 @@ export interface ChargingPolicyDetailDto extends ChargingPolicyParameters {
 }
 
 export type ChargingPolicyInputDto = Partial<
-  ChargingPolicyParameters & { name: string; hubId?: string | null }
+  ChargingPolicyParameters & {
+    name: string;
+    hubId?: string | null;
+    priorityRank?: number | null;
+  }
 >;
 
 export interface ChargingPolicyStatusDto {
   id: string;
+  priorityRank?: number | null | undefined;
   isActive: boolean;
   status: SmartChargingPolicyStatus;
 }

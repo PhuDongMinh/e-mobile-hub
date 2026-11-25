@@ -45,6 +45,7 @@ export default function HubOperatorLayout() {
           items: [
             { to: APP_ROUTES.HO_MY_HUB, label: 'My hub', icon: 'layout-dashboard' },
             { to: APP_ROUTES.HO_ORDERS, label: 'Orders', icon: 'arrow-left-right', count: awaiting },
+            { to: APP_ROUTES.HO_CHARGING, label: 'Charging queue', icon: 'plug-zap' },
           ],
         },
       ]}

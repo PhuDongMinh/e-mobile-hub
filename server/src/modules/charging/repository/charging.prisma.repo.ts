@@ -20,11 +20,12 @@ import {
   toParkingReservationModel,
   toParkingSpaceModel,
   toVehicleModel,
+  toVehicleTypeModel,
 } from '../../../core/database/prisma-mappers.js';
 import { ConflictError } from '../../../core/errors/app.error.js';
 import { Hub } from '../../hubs/hub.model.js';
 import { ParkingReservation, ParkingSpace } from '../../parking/parking.model.js';
-import { Vehicle } from '../../vehicles/vehicle.model.js';
+import { Vehicle, VehicleType } from '../../vehicles/vehicle.model.js';
 import {
   ChargingPoint,
   ChargingReservation,
@@ -32,6 +33,7 @@ import {
 } from '../charging.model.js';
 import {
   ActiveChargingContextQuery,
+  ActiveChargingForRebalanceRecord,
   ActiveFleetChargingRecord,
   CancelOrExpireChargingParams,
   ChargingReservationRecord,
@@ -41,6 +43,7 @@ import {
   ListChargingReservationsFilter,
   ListChargingReservationsResult,
   PlugInCombinedParams,
+  PowerAllocationCheckpointUpdate,
   RescheduleCombinedParams,
   StopCombinedParams,
 } from './charging.repo.js';
@@ -364,7 +367,9 @@ export class ChargingPrismaRepository implements IChargingRepository {
       },
       include: {
         session: true,
-        vehicle: true,
+        vehicle: {
+          include: { vehicleType: true },
+        },
         chargingPoint: {
           include: { parkingSpace: true },
         },
@@ -380,6 +385,7 @@ export class ChargingPrismaRepository implements IChargingRepository {
         ? toParkingSpaceModel(row.chargingPoint.parkingSpace)
         : null,
       vehicle: row.vehicle ? toVehicleModel(row.vehicle) : null,
+      vehicleType: row.vehicle?.vehicleType ? toVehicleTypeModel(row.vehicle.vehicleType) : null,
     }));
   }
 
@@ -641,7 +647,7 @@ export class ChargingPrismaRepository implements IChargingRepository {
             port: chargingReservation.port ?? null,
             batteryStart: chargingReservation.batteryStart ?? null,
             targetBattery: chargingReservation.targetBattery ?? null,
-            leaveBy: chargingReservation.leaveBy ?? null,
+            isForced: Boolean(chargingReservation.isForced),
             allocatedPowerKw: chargingReservation.allocatedPowerKw,
             status: chargingReservation.status,
             startTime: chargingReservation.startTime,
@@ -899,6 +905,113 @@ export class ChargingPrismaRepository implements IChargingRepository {
     return row ? toVehicleModel(row) : null;
   }
 
+  async findVehicleTypes(): Promise<VehicleType[]> {
+    const rows = await prisma.vehicleType.findMany({ orderBy: { id: 'asc' } });
+    return rows.map(toVehicleTypeModel);
+  }
+
+  async findParkedVehiclesBySpaceIds(spaceIds: string[]): Promise<Map<string, Vehicle>> {
+    const map = new Map<string, Vehicle>();
+    if (spaceIds.length === 0) return map;
+    const rows = await prisma.vehicle.findMany({
+      where: { currentParkingSpaceId: { in: spaceIds } },
+    });
+    for (const row of rows) {
+      if (row.currentParkingSpaceId) {
+        map.set(row.currentParkingSpaceId, toVehicleModel(row));
+      }
+    }
+    return map;
+  }
+
+  async findPendingDispatchVehicleIds(vehicleIds: string[]): Promise<Set<string>> {
+    const set = new Set<string>();
+    if (vehicleIds.length === 0) return set;
+    const rows = await prisma.dispatchOrderItem.findMany({
+      where: {
+        vehicleId: { in: vehicleIds },
+        dispatchOrder: { status: DispatchOrderStatus.PENDING },
+      },
+      select: { vehicleId: true },
+    });
+    for (const row of rows) {
+      set.add(row.vehicleId);
+    }
+    return set;
+  }
+
+  async findActiveChargingForRebalance(
+    hubId: string
+  ): Promise<ActiveChargingForRebalanceRecord[]> {
+    const rows = await prisma.chargingSession.findMany({
+      where: {
+        status: ChargingSessionStatus.CHARGING,
+        reservation: { hubId },
+      },
+      include: {
+        reservation: {
+          include: {
+            chargingPoint: { include: { parkingSpace: true } },
+            parkingReservation: true,
+            vehicle: { include: { vehicleType: true } },
+          },
+        },
+      },
+      orderBy: { startedAt: 'asc' },
+    });
+
+    return rows.map((row) => ({
+      reservation: toChargingReservationModel(row.reservation),
+      session: toChargingSessionModel(row),
+      charger: row.reservation.chargingPoint
+        ? toChargingPointModel(row.reservation.chargingPoint)
+        : null,
+      space: row.reservation.chargingPoint?.parkingSpace
+        ? toParkingSpaceModel(row.reservation.chargingPoint.parkingSpace)
+        : null,
+      linkedParking: row.reservation.parkingReservation
+        ? toParkingReservationModel(row.reservation.parkingReservation)
+        : null,
+      vehicle: row.reservation.vehicle ? toVehicleModel(row.reservation.vehicle) : null,
+      vehicleType: row.reservation.vehicle?.vehicleType
+        ? toVehicleTypeModel(row.reservation.vehicle.vehicleType)
+        : null,
+    }));
+  }
+
+  async findActiveChargingHubIds(): Promise<string[]> {
+    const rows = await prisma.chargingReservation.findMany({
+      where: {
+        session: { is: { status: ChargingSessionStatus.CHARGING } },
+      },
+      distinct: ['hubId'],
+      select: { hubId: true },
+    });
+    return rows.map((r) => r.hubId);
+  }
+
+  async applyPowerAllocationCheckpointsTx(
+    updates: PowerAllocationCheckpointUpdate[]
+  ): Promise<void> {
+    if (updates.length === 0) return;
+    await prisma.$transaction(async (tx) => {
+      for (const u of updates) {
+        await tx.chargingReservation.update({
+          where: { id: u.reservationId },
+          data: { allocatedPowerKw: u.allocatedPowerKw },
+        });
+        await tx.chargingSession.update({
+          where: { id: u.sessionId },
+          data: {
+            totalEnergyKwh: u.totalEnergyKwh,
+            ...(u.currentBattery !== null ? { currentBattery: u.currentBattery } : {}),
+            updatedAt: u.updatedAt,
+          },
+        });
+      }
+    });
+  }
+
   async countActiveChargingSessions(hubId?: string): Promise<number> {
     return prisma.chargingSession.count({
       where: {
@@ -910,44 +1023,28 @@ export class ChargingPrismaRepository implements IChargingRepository {
 
   async findVehicleDepartureDeadlines(
     vehicleIds: string[],
-    now: Date
+    _now?: Date
   ): Promise<Map<string, Date>> {
     const deadlines = new Map<string, Date>();
     if (vehicleIds.length === 0) return deadlines;
 
-    const recordEarliest = (vehicleId: string, candidate: Date) => {
-      if (!Number.isFinite(candidate.getTime())) return;
-      const existing = deadlines.get(vehicleId);
-      if (!existing || candidate.getTime() < existing.getTime()) {
-        deadlines.set(vehicleId, candidate);
-      }
-    };
-
-    const [dispatchItems, vehicleReservations] = await Promise.all([
-      prisma.dispatchOrderItem.findMany({
-        where: {
-          vehicleId: { in: vehicleIds },
-          dispatchOrder: { status: DispatchOrderStatus.PENDING },
-        },
-        include: {
-          dispatchOrder: { select: { scheduledDeparture: true } },
-        },
-      }),
-      prisma.vehicleReservation.findMany({
-        where: {
-          vehicleId: { in: vehicleIds },
-          status: { in: [ReservationStatus.PENDING, ReservationStatus.CONFIRMED] },
-          endTime: { gte: now },
-        },
-        select: { vehicleId: true, startTime: true },
-      }),
-    ]);
+    const dispatchItems = await prisma.dispatchOrderItem.findMany({
+      where: {
+        vehicleId: { in: vehicleIds },
+        dispatchOrder: { status: DispatchOrderStatus.PENDING },
+      },
+      include: {
+        dispatchOrder: { select: { scheduledDeparture: true } },
+      },
+    });
 
     for (const item of dispatchItems) {
-      recordEarliest(item.vehicleId, new Date(item.dispatchOrder.scheduledDeparture));
-    }
-    for (const res of vehicleReservations) {
-      recordEarliest(res.vehicleId, new Date(res.startTime));
+      const candidate = new Date(item.dispatchOrder.scheduledDeparture);
+      if (!Number.isFinite(candidate.getTime())) continue;
+      const existing = deadlines.get(item.vehicleId);
+      if (!existing || candidate.getTime() < existing.getTime()) {
+        deadlines.set(item.vehicleId, candidate);
+      }
     }
 
     return deadlines;
@@ -979,12 +1076,13 @@ export class ChargingPrismaRepository implements IChargingRepository {
     vehicleId: string;
     batterySoc: number;
     hubId: string;
+    nextVehicleStatus?: VehicleStatus | undefined;
   }): Promise<ChargingReservation> {
     return prisma.$transaction(async (tx) => {
       await tx.vehicle.update({
         where: { id: params.vehicleId },
         data: {
-          status: VehicleStatus.UNAVAILABLE,
+          status: params.nextVehicleStatus ?? VehicleStatus.UNAVAILABLE,
           currentBatterySoc: params.batterySoc,
           currentHubId: params.hubId,
         },
@@ -1006,7 +1104,7 @@ export class ChargingPrismaRepository implements IChargingRepository {
           port: r.port ?? null,
           batteryStart: r.batteryStart ?? null,
           targetBattery: r.targetBattery ?? null,
-          leaveBy: r.leaveBy ?? null,
+          isForced: Boolean(r.isForced),
           allocatedPowerKw: r.allocatedPowerKw,
           status: r.status,
           startTime: r.startTime,
@@ -1025,6 +1123,7 @@ export class ChargingPrismaRepository implements IChargingRepository {
     chargingPointId: string;
     parkingSpaceId?: string | null | undefined;
     vehicleId: string;
+    evictOccupantVehicleId?: string | null | undefined;
     newChargingSession: ChargingSession;
   }): Promise<ChargingSession> {
     return prisma.$transaction(async (tx) => {
@@ -1055,15 +1154,31 @@ export class ChargingPrismaRepository implements IChargingRepository {
             currentParkingSpaceId: params.parkingSpaceId,
             id: { not: params.vehicleId },
           },
-          select: { id: true, code: true },
+          select: { id: true, code: true, status: true },
         });
         if (occupant) {
-          throw new ConflictError(
-            `Parking space '${params.parkingSpaceId}' is still physically occupied by vehicle ${occupant.code}.`,
-            ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
-          );
+          const canAutoSwap =
+            params.evictOccupantVehicleId === occupant.id &&
+            occupant.status !== VehicleStatus.CHARGING &&
+            occupant.status !== VehicleStatus.IN_USE;
+          if (!canAutoSwap) {
+            throw new ConflictError(
+              `Parking space '${params.parkingSpaceId}' is still physically occupied by vehicle ${occupant.code}.`,
+              ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
+            );
+          }
+          await tx.vehicle.update({
+            where: { id: occupant.id },
+            data: { currentParkingSpaceId: null },
+          });
         }
       }
+
+      const currentVehicle = await tx.vehicle.findUnique({
+        where: { id: params.vehicleId },
+        select: { currentParkingSpaceId: true },
+      });
+      const previousSpaceId = currentVehicle?.currentParkingSpaceId ?? null;
 
       await tx.vehicle.update({
         where: { id: params.vehicleId },
@@ -1074,6 +1189,29 @@ export class ChargingPrismaRepository implements IChargingRepository {
             : {}),
         },
       });
+
+      if (previousSpaceId && previousSpaceId !== params.parkingSpaceId) {
+        const prevSpace = await tx.parkingSpace.findUnique({
+          where: { id: previousSpaceId },
+          include: { chargingPoint: true },
+        });
+        if (prevSpace && prevSpace.status === ParkingSpaceStatus.OCCUPIED) {
+          await tx.parkingSpace.update({
+            where: { id: prevSpace.id },
+            data: { status: ParkingSpaceStatus.AVAILABLE },
+          });
+        }
+        if (
+          prevSpace?.chargingPoint &&
+          prevSpace.chargingPoint.id !== params.chargingPointId &&
+          prevSpace.chargingPoint.status === ChargingPointStatus.OCCUPIED
+        ) {
+          await tx.chargingPoint.update({
+            where: { id: prevSpace.chargingPoint.id },
+            data: { status: ChargingPointStatus.AVAILABLE },
+          });
+        }
+      }
 
       if (params.parkingSpaceId) {
         await tx.parkingSpace.update({
@@ -1088,6 +1226,33 @@ export class ChargingPrismaRepository implements IChargingRepository {
       });
 
       return toChargingSessionModel(created);
+    });
+  }
+
+  async clearChargingBayTx(params: {
+    vehicleId?: string | null | undefined;
+    chargingPointId: string;
+    parkingSpaceId?: string | null | undefined;
+    nextParkingStatus: ParkingSpaceStatus;
+    nextChargerStatus: ChargingPointStatus;
+  }): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      if (params.vehicleId) {
+        await tx.vehicle.update({
+          where: { id: params.vehicleId },
+          data: { currentParkingSpaceId: null },
+        });
+      }
+      if (params.parkingSpaceId) {
+        await tx.parkingSpace.update({
+          where: { id: params.parkingSpaceId },
+          data: { status: params.nextParkingStatus },
+        });
+      }
+      await tx.chargingPoint.update({
+        where: { id: params.chargingPointId },
+        data: { status: params.nextChargerStatus },
+      });
     });
   }
 

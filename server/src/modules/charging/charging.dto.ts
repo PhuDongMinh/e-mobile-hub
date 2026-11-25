@@ -161,6 +161,7 @@ export interface ChargingSessionDetailDto {
     description: string;
   };
   totalEnergyKwh?: number | null | undefined;
+  allocatedPowerKw?: number | null | undefined;
 }
 
 export interface ChargingSessionListItemDto {
@@ -230,8 +231,31 @@ export interface CreateFleetChargingRequestDto {
   hubId: string;
   batterySoc?: number | undefined;
   targetBattery?: number | undefined;
-  leaveBy?: string | undefined;
   force?: boolean | undefined;
+}
+
+export interface BatchFleetChargingRequestDto {
+  hubId: string;
+  vehicleIds: string[];
+  targetBattery?: number | undefined;
+  force?: boolean | undefined;
+}
+
+export interface BatchFleetChargingResponseDto {
+  hubId: string;
+  enqueued: FleetQueueItemDto[];
+  skipped: Array<{ vehicleId: string; reason: string }>;
+}
+
+export interface BatchFleetPlugInRequestDto {
+  hubId: string;
+  sessionIds?: string[] | undefined;
+}
+
+export interface BatchFleetPlugInResponseDto {
+  hubId: string;
+  pluggedIn: ChargingSessionDetailDto[];
+  skipped: Array<{ sessionId: string; reason: string }>;
 }
 
 export interface FleetPlugInRequestDto {
@@ -249,11 +273,33 @@ export interface CancelFleetQueueResponseDto {
   cancelledAt: string;
 }
 
+export interface ClearBayResponseDto {
+  chargerId: string;
+  chargerCode: string;
+  slotId: string | null;
+  slotNumber: string | null;
+  clearedVehicleId: string | null;
+  clearedVehicleCode: string | null;
+  nextParkingStatus: string;
+  nextChargerStatus: string;
+}
+
+export interface BayAwaitingClearDto {
+  chargerId: string;
+  chargerCode: string;
+  slotId: string;
+  slotNumber: string;
+  vehicleId: string;
+  vehicleCode: string;
+  vehicleStatus: string;
+}
+
 export interface FleetQueueItemDto {
-  sessionId: string; // bookingCode e.g. FLT-XXXX or CHG-XXXX
+  sessionId: string; // bookingCode e.g. FLT-XXXXXX or CHG-XXXXXX
   reservationId: string;
   vehicleId: string;
   vehicleCode: string;
+  vehicleCategory?: string | null | undefined;
   hubId: string;
   hubName: string;
   chargerId: string;
@@ -264,7 +310,16 @@ export interface FleetQueueItemDto {
   batteryStart: number;
   currentBattery: number;
   targetBattery: number;
+  batteryCapacityKwh?: number | undefined;
+  totalEnergyKwh?: number | undefined;
+  batteryCheckpointAt?: string | null | undefined;
+  simulationSpeedMultiplier?: number | undefined;
   appliedPolicyId?: string | null | undefined;
+  isForced?: boolean | undefined;
+  allocatedPowerKw?: number | undefined;
+  hardwareCapKw?: number | undefined;
+  isThrottled?: boolean | undefined;
+  isPriorityHold?: boolean | undefined;
   priorityScore: number;
   priorityReason: string;
   rank?: number | undefined;
@@ -285,11 +340,16 @@ export interface FleetQueueResponseDto {
     priority: string;
     minimumVehicleBatteryPercent: number;
   };
+  maxHubPowerKw?: number | undefined;
+  totalRequestedPowerKw?: number | undefined;
+  totalAllocatedPowerKw?: number | undefined;
+  isPowerSharingActive?: boolean | undefined;
   activeChargingCount: number;
   usableFleetChargersCount: number;
   availableFleetChargersCount: number;
   canStartMoreSessions: boolean;
   readyToPlugInCount?: number | undefined;
   recommendedNextSessionId?: string | null | undefined;
+  baysAwaitingClear?: BayAwaitingClearDto[] | undefined;
   items: FleetQueueItemDto[];
 }
