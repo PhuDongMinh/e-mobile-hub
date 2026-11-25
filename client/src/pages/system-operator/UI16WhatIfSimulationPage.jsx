@@ -24,6 +24,13 @@ const TRAFFIC = [
   [1.5, 'Busy'],
 ];
 
+function sanitizeHub(hub) {
+  const parkingTotal = Math.max(1, hub.parkingTotal);
+  const parkingUsed = Math.min(parkingTotal, Math.max(0, hub.parkingUsed));
+  const vehiclesAvailable = Math.min(parkingUsed, Math.max(0, hub.vehiclesAvailable));
+  return { ...hub, parkingTotal, parkingUsed, vehiclesAvailable, fleet: Math.max(hub.fleet, vehiclesAvailable) };
+}
+
 const GUIDE = [
   { target: 'run', title: 'Run controls', body: ['Run starts the clock. Pause stops it and Resume continues. Reset goes back to the start and keeps your hub setup.', 'Speed changes how fast the clock moves. One step is 5 simulated minutes, so a 3 h window is 36 steps.', 'The bar and the text on the right show progress, for example "16:40 · 9/36 steps · running".'] },
   { target: 'setup', title: 'Hub setup (optional)', body: ['Before Run you can change one hub: parking spaces, how many are used, vehicles available, fleet size, or close it.', 'Pick the hub here or click it on the map. Hubs you do not touch keep the default scenario.', 'Once running the fields are grey and locked. Press Reset to edit again.'] },
@@ -84,7 +91,8 @@ export default function UI16WhatIfSimulationPage() {
   const sim = sims.current?.live;
   const idle = sims.current?.idle;
   const baseHubs = network?.hubs ?? [];
-  const hubs = useMemo(() => baseHubs.map((hub) => ({ ...hub, ...overrides[hub.id] })), [baseHubs, overrides]);
+  const rawHubs = useMemo(() => baseHubs.map((hub) => ({ ...hub, ...overrides[hub.id] })), [baseHubs, overrides]);
+  const hubs = useMemo(() => rawHubs.map(sanitizeHub), [rawHubs]);
   const frames = sim?.frames ?? [];
   const summary = useMemo(() => totals(frames), [version]);
   const idleSummary = useMemo(() => (idle ? totals(idle.frames) : null), [version]);
@@ -93,20 +101,14 @@ export default function UI16WhatIfSimulationPage() {
   if (!sim) return <p className="text-sm text-so-text-muted">Reading current network state…</p>;
 
   const editHub = (hubId, changes) => {
-    const base = hubs.find((hub) => hub.id === hubId);
-    const merged = { ...base, ...changes };
-    merged.parkingTotal = Math.max(1, merged.parkingTotal);
-    merged.parkingUsed = Math.min(merged.parkingTotal, Math.max(0, merged.parkingUsed));
-    merged.vehiclesAvailable = Math.min(merged.parkingUsed, Math.max(0, merged.vehiclesAvailable));
-    merged.fleet = Math.max(merged.fleet, merged.vehiclesAvailable);
-    const nextOverrides = { ...overrides, [hubId]: { parkingTotal: merged.parkingTotal, parkingUsed: merged.parkingUsed, vehiclesAvailable: merged.vehiclesAvailable, fleet: merged.fleet, status: merged.status } };
+    const nextOverrides = { ...overrides, [hubId]: { ...overrides[hubId], ...changes } };
     setOverrides(nextOverrides);
-    reset(baseHubs.map((hub) => ({ ...hub, ...nextOverrides[hub.id] })), config, handling);
+    reset(baseHubs.map((hub) => sanitizeHub({ ...hub, ...nextOverrides[hub.id] })), config, handling);
   };
   const restoreHub = (hubId) => {
     const { [hubId]: _removed, ...rest } = overrides;
     setOverrides(rest);
-    reset(baseHubs.map((hub) => ({ ...hub, ...rest[hub.id] })), config, handling);
+    reset(baseHubs.map((hub) => sanitizeHub({ ...hub, ...rest[hub.id] })), config, handling);
   };
   const changeWindow = (changes) => {
     const next = { ...config, ...changes };
@@ -215,7 +217,8 @@ export default function UI16WhatIfSimulationPage() {
           <h3 className="font-display text-[17px] font-semibold">Hub setup</h3>
           <p className="mt-1 text-xs text-so-text-muted">Optional. Pick a hub (here or on the map) and change its numbers before pressing Run. Hubs you do not touch keep the default scenario.</p>
           {(() => {
-            const hub = hubs.find((item) => item.id === burst.hubId);
+            const hub = rawHubs.find((item) => item.id === burst.hubId);
+            const used = hubs.find((item) => item.id === burst.hubId);
             const locked = sim.step > 0;
             const edited = Boolean(overrides[burst.hubId]);
             return hub ? (
@@ -233,9 +236,14 @@ export default function UI16WhatIfSimulationPage() {
                   <NumberField label="Vehicles available" value={hub.vehiclesAvailable} disabled={locked} onChange={(value) => editHub(hub.id, { vehiclesAvailable: value })} />
                   <NumberField label="Fleet size" value={hub.fleet} disabled={locked} onChange={(value) => editHub(hub.id, { fleet: value })} />
                 </div>
+                {(used.parkingTotal !== hub.parkingTotal || used.parkingUsed !== hub.parkingUsed || used.vehiclesAvailable !== hub.vehiclesAvailable || used.fleet !== hub.fleet) && (
+                  <p className="rounded-lg bg-so-warning-bg px-2 py-1.5 text-xs text-so-warning">
+                    Numbers do not fit together
+                  </p>
+                )}
                 <Toggle checked={hub.status === 'DEACTIVATED'} disabled={locked} onChange={(closed) => editHub(hub.id, { status: closed ? 'DEACTIVATED' : 'ACTIVE' })} label="Hub closed (receives nothing)" />
                 <div className="flex items-center justify-between text-xs text-so-text-muted">
-                  <span>{locked ? 'Press Reset to edit again.' : `${hub.parkingTotal - hub.parkingUsed} free spaces`}</span>
+                  <span>{locked ? 'Press Reset to edit again.' : `${used.parkingTotal - used.parkingUsed} free spaces`}</span>
                   {edited && !locked && <button type="button" className="font-medium text-so-primary" onClick={() => restoreHub(hub.id)}>Restore default</button>}
                 </div>
               </div>
@@ -408,7 +416,7 @@ function DigitsInput({ value, onChange, className, disabled = false }) {
       onChange={(e) => {
         const digits = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
         setDraft(digits);
-        if (digits !== '') onChange(Number(digits));
+        onChange(digits === '' ? 0 : Number(digits));
       }}
       onBlur={() => setDraft(null)}
       className={className}

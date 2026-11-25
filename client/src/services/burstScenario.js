@@ -41,6 +41,7 @@ function planTrips(sim, step, clockMin, carry) {
   const weight = hourWeight(hour);
   const trips = [];
   hubs.forEach((src, index) => {
+    if (!isOpen(src)) return;
     const targets = sim.near[src.id].filter((item) => isOpen(item.hub));
     const total = targets.reduce((t, item) => t + PULL[kind][roleOf(item.hub)], 0);
     const perStep = (src.fleet * DEMAND_RATE * weight * SOURCE[kind][roleOf(src)] * config.traffic * wobble(step, index) * STEP_MIN) / 60;
