@@ -86,6 +86,11 @@ export const API_V1_ROUTES = {
   MAINTENANCE: `${BASE_V1}/maintenance`,
   MAINTENANCE_TASKS: `${BASE_V1}/maintenance/tasks`,
   DASHBOARD: `${BASE_V1}/dashboard`,
+  TRACKING: {
+    TRIPS: `${BASE_V1}/tracking/trips`,
+    TRIP_ROUTE: (tripId) => `${BASE_V1}/tracking/trips/${encodeURIComponent(tripId)}/route`,
+    TRIP_STATUS: (tripId) => `${BASE_V1}/tracking/trips/${encodeURIComponent(tripId)}/status`,
+  },
 };
 
 export const API_ROUTES = {

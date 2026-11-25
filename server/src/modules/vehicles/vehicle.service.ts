@@ -17,6 +17,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../core/errors/app.error.js';
+import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import { eventBus } from '../../core/events/EventBus.js';
 import { buildPaginationMeta, PaginatedResultDto } from '../../core/utils/pagination.util.js';
 import { addMinutes } from '../../core/utils/time.util.js';
@@ -401,7 +402,9 @@ export class VehicleService {
       endTime: heldUntil,
     });
 
-    eventBus?.emit?.('reservation:created', created);
+    // CHANGED: Use canonical SOCKET_EVENTS contract and emit hub.resourcesUpdated after reserve tx
+    eventBus?.emit?.(SOCKET_EVENTS.RESERVATION_CREATED, { hubId: pickupHub.id, payload: created });
+    eventBus?.emit?.(SOCKET_EVENTS.HUB_RESOURCES_UPDATED, { hubId: pickupHub.id });
     return toReservationItemDto(created);
   }
 
@@ -522,7 +525,12 @@ export class VehicleService {
       now,
     });
 
-    eventBus?.emit?.('reservation:cancelled', reservation);
+    // CHANGED: Use canonical SOCKET_EVENTS contract and emit hub.resourcesUpdated after cancel tx
+    eventBus?.emit?.(SOCKET_EVENTS.RESERVATION_CANCELLED, {
+      hubId: reservation.pickupHubId,
+      payload: reservation,
+    });
+    eventBus?.emit?.(SOCKET_EVENTS.HUB_RESOURCES_UPDATED, { hubId: reservation.pickupHubId });
 
     return {
       reservationId: reservation.id,
@@ -704,8 +712,16 @@ export class VehicleService {
       now,
     });
 
-    eventBus?.emit?.('trip:started', { trip, vehicle, pickupHub });
-    eventBus?.emit?.('hub.resourcesUpdated', { hubId: pickupHub.id });
+    // CHANGED: Use canonical SOCKET_EVENTS contract on vehicle pickup / trip start
+    eventBus?.emit?.(SOCKET_EVENTS.TRIP_STARTED, {
+      hubId: pickupHub.id,
+      payload: { trip, vehicle, pickupHub },
+    });
+    eventBus?.emit?.(SOCKET_EVENTS.VEHICLE_STATUS_CHANGED, {
+      hubId: pickupHub.id,
+      payload: vehicle,
+    });
+    eventBus?.emit?.(SOCKET_EVENTS.HUB_RESOURCES_UPDATED, { hubId: pickupHub.id });
 
     const maxRangeKm = vehicle.vehicleType?.maxRangeKm ?? 50;
 

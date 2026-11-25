@@ -23,18 +23,24 @@ export function isHubOpen(hub) {
   return ['ACTIVE', 'OPEN'].includes(String(hub?.status ?? '').toUpperCase());
 }
 
-const getData = async (endpoint) => (await apiClient(endpoint)).data ?? [];
+// CHANGED: Forward optional fetch options (e.g. AbortController signal) to apiClient
+const getData = async (endpoint, options) => (await apiClient(endpoint, options)).data ?? [];
 
-export const fetchHubs = async () => {
-  const data = await getData(API_V1_ROUTES.HUBS);
+export const fetchHubs = async (options) => {
+  const data = await getData(API_V1_ROUTES.HUBS, options);
   return Array.isArray(data) ? data : data.hubs ?? [];
 };
-export const fetchVehicles = () => getData(API_V1_ROUTES.VEHICLES);
-export const fetchParking = () => getData(API_V1_ROUTES.PARKING);
-export const fetchCharging = () => getData(API_V1_ROUTES.CHARGING);
+export const fetchVehicles = (options) => getData(API_V1_ROUTES.VEHICLES, options);
+export const fetchParking = (options) => getData(API_V1_ROUTES.PARKING, options);
+export const fetchCharging = (options) => getData(API_V1_ROUTES.CHARGING, options);
 
-export async function fetchHubResources() {
-  const [hubs, vehicles, parking, charging] = await Promise.all([fetchHubs(), fetchVehicles(), fetchParking(), fetchCharging()]);
+export async function fetchHubResources(options) {
+  const [hubs, vehicles, parking, charging] = await Promise.all([
+    fetchHubs(options),
+    fetchVehicles(options),
+    fetchParking(options),
+    fetchCharging(options),
+  ]);
   return { hubs, vehicles, parking, charging };
 }
 

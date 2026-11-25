@@ -1,8 +1,11 @@
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
+import { APP_ROUTES } from '../app/routes.js';
 import apiClient from './apiClient.js';
 import { AUTH_SESSION_EVENT, getSession } from './authService.js';
 import { vehicleType } from './hubService.js';
 import { clearActiveHoldCache } from './reservationService.js';
+// ADDED: Push notification when student completes a trip
+import { pushNotification } from './studentStore.js';
 import { MINUTE } from '../utils/time.js';
 
 export const TRIP_SUMMARY_EVENT = 'emh:trip-summary';
@@ -158,6 +161,13 @@ export async function confirmReturn(tripId, { returnHubId, parkingSlot, parkingS
   });
   clearActiveTripCache();
   clearActiveHoldCache();
+  // ADDED: Notify student when trip return is confirmed
+  pushNotification({
+    title: 'Trip completed',
+    body: `Vehicle returned${parkingSlot ? ` at bay ${parkingSlot}` : ''}. Tap to view summary.`,
+    to: `${APP_ROUTES.ACTIVE_TRIP}/${tripId}/summary`,
+    dedupeKey: `trip:${tripId}:COMPLETED`,
+  });
   return res.data;
 }
 

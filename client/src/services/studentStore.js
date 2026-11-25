@@ -57,12 +57,14 @@ export function newCode(prefix, length = 3) {
 const NOTIFICATIONS = 'notifications';
 const MAX_NOTIFICATIONS = 40;
 
-// dedupeKey keeps repeated background checks from posting the same update twice.
-export function pushNotification({ title, body, to = null, dedupeKey = null }) {
+// CHANGED: Support optional createdAt/read and keep notifications sorted newest-first
+export function pushNotification({ title, body, to = null, dedupeKey = null, createdAt = Date.now(), read = false }) {
   const list = load(NOTIFICATIONS, []);
   if (dedupeKey && list.some((n) => n.dedupeKey === dedupeKey)) return;
-  const item = { id: newCode('N', 6), title, body, to, dedupeKey, createdAt: Date.now(), read: false };
-  save(NOTIFICATIONS, [item, ...list].slice(0, MAX_NOTIFICATIONS));
+  const ts = typeof createdAt === 'number' && Number.isFinite(createdAt) ? createdAt : Date.parse(createdAt) || Date.now();
+  const item = { id: newCode('N', 6), title, body, to, dedupeKey, createdAt: ts, read };
+  const next = [item, ...list].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, MAX_NOTIFICATIONS);
+  save(NOTIFICATIONS, next);
 }
 
 export const listNotifications = () => load(NOTIFICATIONS, []);

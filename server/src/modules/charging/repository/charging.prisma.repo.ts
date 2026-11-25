@@ -120,11 +120,31 @@ function buildFlowStatusWhere(flowStatus: string): Prisma.ChargingReservationWhe
 
 export class ChargingPrismaRepository implements IChargingRepository {
   async listAllChargers(hubId?: string): Promise<ChargingPoint[]> {
-    const rows = await prisma.chargingPoint.findMany({
-      ...(hubId ? { where: { hubId } } : {}),
-      orderBy: [{ hubId: 'asc' }, { code: 'asc' }],
-    });
-    return rows.map(toChargingPointModel);
+    // CHANGED: Derive live `busy` flag from active charging sessions or in-window confirmed/checked-in reservations
+    const now = new Date();
+    const [rows, activeReservations] = await Promise.all([
+      prisma.chargingPoint.findMany({
+        ...(hubId ? { where: { hubId } } : {}),
+        orderBy: [{ hubId: 'asc' }, { code: 'asc' }],
+      }),
+      prisma.chargingReservation.findMany({
+        where: {
+          ...(hubId ? { hubId } : {}),
+          cancelledAt: null,
+          OR: [
+            { status: 'CHECKED_IN' },
+            { session: { is: { status: 'CHARGING', endedAt: null } } },
+            { status: 'CONFIRMED', startTime: { lte: now }, endTime: { gte: now } },
+          ],
+        },
+        select: { chargingPointId: true },
+      }),
+    ]);
+    const busyPointIds = new Set(activeReservations.map((r) => r.chargingPointId));
+    return rows.map((row) => ({
+      ...toChargingPointModel(row),
+      busy: busyPointIds.has(row.id),
+    }));
   }
 
   async listChargersByHub(hubId: string): Promise<ChargingPoint[]> {

@@ -15,4 +15,6 @@ export interface IMaintenanceRepository extends IBaseRepository<MaintenanceTask>
   findVehicleTypeById(id: string): Promise<VehicleType | null>;
   findParkingSpaceById(id: string): Promise<ParkingSpace | null>;
   findChargingPointById(id: string): Promise<ChargingPoint | null>;
+  // ADDED: UI-18 Unlock repaired equipment & mark incident RESOLVED upon task completion
+  resolveIncidentAndUnlockEquipment?(incidentId: string, resolutionText: string): Promise<void>;
 }

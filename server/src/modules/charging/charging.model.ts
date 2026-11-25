@@ -14,6 +14,8 @@ export interface ChargingPoint {
   model?: string | null;
   maxPowerKw: number;
   status: ChargingPointStatus; // default: 'OPERATIONAL'
+  // ADDED: live busy flag derived from active charging sessions / reservations
+  busy?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }

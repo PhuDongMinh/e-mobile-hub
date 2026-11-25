@@ -37,9 +37,10 @@ export const demoHubs: Hub[] = [
 ];
 
 export const demoVehicleTypes: VehicleType[] = [
-  { id: 'type-1', name: 'Trekk E-Bike Gen2', category: VehicleCategory.E_BIKE, batteryCapacityKwh: 0.5, maxRangeKm: 50, compatibleConnectorType: 'AC_STANDARD_PLUG' as any, maxChargingPowerKw: 0.5, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'type-2', name: 'Dat Bike Weaver++', category: VehicleCategory.E_MOTORCYCLE, batteryCapacityKwh: 3.9, maxRangeKm: 120, compatibleConnectorType: 'TYPE_2' as any, maxChargingPowerKw: 3.5, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'type-3', name: 'VinFast Evo200 Lite (E-Moped)', category: VehicleCategory.E_MOPED, batteryCapacityKwh: 2.0, maxRangeKm: 80, compatibleConnectorType: 'AC_STANDARD_PLUG' as any, maxChargingPowerKw: 1.5, createdAt: new Date(), updatedAt: new Date() },
+  // CHANGED: Removed obsolete compatibleConnectorType property to match VehicleType model
+  { id: 'type-1', name: 'Trekk E-Bike Gen2', category: VehicleCategory.E_BIKE, batteryCapacityKwh: 0.5, maxRangeKm: 50, maxChargingPowerKw: 0.5, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'type-2', name: 'Dat Bike Weaver++', category: VehicleCategory.E_MOTORCYCLE, batteryCapacityKwh: 3.9, maxRangeKm: 120, maxChargingPowerKw: 3.5, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'type-3', name: 'VinFast Evo200 Lite (E-Moped)', category: VehicleCategory.E_MOPED, batteryCapacityKwh: 2.0, maxRangeKm: 80, maxChargingPowerKw: 1.5, createdAt: new Date(), updatedAt: new Date() },
 ];
 
 export const demoVehicles: Vehicle[] = [
@@ -150,7 +151,8 @@ export const demoChargingReservations: ChargingReservation[] = [
     id: 'CR-001',
     userId: 'user-student-1',
     hubId: 'hub-1',
-    connectorId: 'charging-1',
+    // CHANGED: Replaced connectorId with chargingPointId to match ChargingReservation model
+    chargingPointId: 'charging-1',
     allocatedPowerKw: 7,
     status: ReservationStatus.PENDING,
     startTime: new Date(Date.now() + 60 * 60000),
@@ -162,7 +164,8 @@ export const demoChargingReservations: ChargingReservation[] = [
     id: 'CR-002',
     userId: 'user-student-1',
     hubId: 'hub-2',
-    connectorId: 'charging-3',
+    // CHANGED: Replaced connectorId with chargingPointId to match ChargingReservation model
+    chargingPointId: 'charging-3',
     allocatedPowerKw: 22,
     status: ReservationStatus.CONFIRMED,
     startTime: new Date(Date.now() + 180 * 60000),

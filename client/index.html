@@ -3,12 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- ADDED: Prevent browser Auto Dark Mode from inverting light surfaces & modal/drawer backdrops -->
+    <meta name="color-scheme" content="light only" />
     <title>E-Mobile Hub</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Manrope:wght@600;700&display=swap" rel="stylesheet" />
   </head>
-  <body class="bg-slate-950 text-white">
+  <!-- CHANGED: Use light background/text matching globals.css -->
+  <body class="bg-so-base text-so-text">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

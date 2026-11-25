@@ -1,6 +1,7 @@
 import {
   ChargingSessionStatus,
   ParkingReservationOrigin,
+  ReservationStatus,
   VehicleCategory,
 } from '@e-mobile-hub/shared/domain/enum';
 
@@ -121,6 +122,12 @@ export interface ChargingSessionDetailDto {
   reservationId: string;
   parkingReservationId?: string | null | undefined;
   parkingBookingCode?: string | null | undefined;
+  linkedParking?: {
+    status: ReservationStatus;
+    vehicleCategory: VehicleCategory;
+    checkedIn: boolean;
+    checkedOut: boolean;
+  } | null;
   origin?: ParkingReservationOrigin | undefined;
   chargingSessionId?: string | null | undefined;
   status: ChargingFlowDisplayStatus;

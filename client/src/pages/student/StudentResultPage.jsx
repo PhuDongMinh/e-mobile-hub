@@ -23,8 +23,9 @@ export default function StudentResultPage() {
 
   return (
     <>
-      <StudentTopBar title={kind.title} />
-      <div className="flex min-h-0 flex-1 flex-col items-center gap-3 overflow-y-auto px-4 pt-[88px] pb-6 text-center">
+      {/* CHANGED: add onBack button and hub-scroll thin scrollbar */}
+      <StudentTopBar title={kind.title} onBack={() => navigate(-1)} />
+      <div className="hub-scroll flex min-h-0 flex-1 flex-col items-center gap-3 overflow-y-auto px-4 pt-[88px] pb-6 text-center">
         <div
           className={`flex size-[88px] items-center justify-center rounded-full font-display text-4xl font-semibold ${
             success ? 'bg-hub-map text-hub-available' : 'bg-hub-unavailable-bg text-hub-unavailable'

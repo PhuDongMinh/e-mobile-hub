@@ -319,6 +319,26 @@ export class HubPrismaRepository implements IHubRepository {
     return toChargingPointModel(updated);
   }
 
+  // ADDED: Create a new charging point at a hub in PostgreSQL (UI-12)
+  async createChargingPointAtHub(
+    hubId: string,
+    data: Partial<ChargingPoint>
+  ): Promise<ChargingPoint> {
+    const resolvedHubId = normalizeHubId(hubId);
+    const created = await prisma.chargingPoint.create({
+      data: {
+        ...(data.id !== undefined ? { id: data.id } : {}),
+        hubId: resolvedHubId,
+        parkingSpaceId: data.parkingSpaceId ?? null,
+        code: data.code!,
+        model: data.model ?? 'AC Wallbox 22kW',
+        maxPowerKw: data.maxPowerKw ?? 22.0,
+        status: data.status ?? 'OPERATIONAL',
+      },
+    });
+    return toChargingPointModel(created);
+  }
+
   async create(data: Partial<Hub>): Promise<Hub> {
     const created = await prisma.hub.create({
       data: {

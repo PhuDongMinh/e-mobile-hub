@@ -61,16 +61,17 @@
   --radius-hub-card: 20px;
 }
 
+/* CHANGED: use "only light" color-scheme so Windows scrollbars stay light AND browser Auto Dark Mode never force-inverts the app */
 :root {
-  color-scheme: dark;
+  color-scheme: only light;
   font-family: Inter, system-ui, sans-serif;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
-  background: #020817;
-  color: #f8fafc;
+  background: var(--color-so-base);
+  color: var(--color-so-text);
 }
 
 #root {

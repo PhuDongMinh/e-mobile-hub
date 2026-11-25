@@ -69,7 +69,8 @@ export default function UI04ReservationHoldPage() {
   if (loading && !hold) {
     return (
       <>
-        <StudentTopBar title="Reservation" />
+        {/* CHANGED: add onBack button to Reservation hold screens */}
+        <StudentTopBar title="Reservation" onBack={() => navigate('/student/reservations')} />
         <div className="flex flex-1 flex-col gap-3 p-4">
           <p className="text-sm text-hub-ink-muted">Loading active reservation…</p>
         </div>
@@ -80,7 +81,7 @@ export default function UI04ReservationHoldPage() {
   if (!hold) {
     return (
       <>
-        <StudentTopBar title="Reservation" />
+        <StudentTopBar title="Reservation" onBack={() => navigate('/student/reservations')} />
         <div className="flex flex-1 flex-col items-center gap-3 px-6 pt-10 text-center">
           <p className="font-display text-lg leading-[1.25] font-semibold text-hub-ink">No active reservation</p>
           <p className="text-sm text-hub-ink-muted">Find an available vehicle to start a reservation.</p>
@@ -112,8 +113,9 @@ export default function UI04ReservationHoldPage() {
 
   return (
     <>
-      <StudentTopBar title="Reservation" />
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-4">
+      {/* CHANGED: add onBack button and hub-scroll thin scrollbar */}
+      <StudentTopBar title="Reservation" onBack={() => navigate('/student/reservations')} />
+      <div className="hub-scroll flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-4">
         {cancelFailed && <Toast>Couldn’t cancel reservation — try again</Toast>}
 
         <section

@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { AttributionControl, CircleMarker, MapContainer, Marker, Polyline, TileLayer, useMap } from 'react-leaflet';
+import { AttributionControl, CircleMarker, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
@@ -80,11 +80,81 @@ function FitBounds({ hubs }) {
   return null;
 }
 
+/** Màu tách biệt rõ trên nền OSM; mỗi chuyến lấy 1 màu cố định theo tripId. */
+const TRACK_COLORS = ['#2563eb', '#dc2626', '#9333ea', '#ea580c', '#0891b2', '#db2777', '#65a30d', '#4f46e5', '#b45309', '#0d9488'];
+
+function trackColor(tripId) {
+  let hash = 0;
+  for (const ch of String(tripId)) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
+  return TRACK_COLORS[Math.abs(hash) % TRACK_COLORS.length];
+}
+
+const RAD = Math.PI / 180;
+
+/** Hướng (độ, 0 = Bắc, theo chiều kim đồng hồ) từ a tới b, dạng [lat, lng]. Đủ chính xác ở phạm vi một thành phố. */
+function bearing(a, b) {
+  const dx = (b[1] - a[1]) * Math.cos(((a[0] + b[0]) / 2) * RAD);
+  const dy = b[0] - a[0];
+  return (Math.atan2(dx, dy) / RAD + 360) % 360;
+}
+
+/** Khoảng cách xấp xỉ (mét) giữa 2 điểm [lat, lng]. */
+function distanceM(a, b) {
+  const dx = (b[1] - a[1]) * Math.cos(((a[0] + b[0]) / 2) * RAD);
+  return Math.hypot(b[0] - a[0], dx) * 111_320;
+}
+
+/** Ký hiệu xe: tam giác nhỏ màu của chuyến, viền trắng, mũi chỉ hướng đang chạy. Nhỏ gọn để vài trăm xe vẫn dễ nhìn. */
+function vehicleIcon(color, deg) {
+  return L.divIcon({
+    className: '',
+    html: `<svg width="18" height="18" viewBox="0 0 18 18" style="display:block;overflow:visible;transform:rotate(${deg}deg);filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.45))">
+      <path d="M9 1.5 L15.5 16 L9 12.5 L2.5 16 Z" fill="${color}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/>
+    </svg>`,
+    iconSize: [18, 18],
+    iconAnchor: [9, 9],
+  });
+}
+
+/** Hướng hiện tại của xe: từ vị trí xe tới điểm kế tiếp trên tuyến (cuối tuyến thì lấy đoạn cuối). */
+function headingOf(path, split, position) {
+  const here = [position.lat, position.lng];
+  const nextPoint = path.slice(split).find((p) => distanceM(here, p) > 1);
+  if (nextPoint) return bearing(here, nextPoint);
+  return path.length > 1 ? bearing(path[path.length - 2], path[path.length - 1]) : 0;
+}
+
+/** Một xe đang chạy: chỉ vẽ tam giác chỉ hướng ở vị trí hiện tại (không vẽ đường đi để bản đồ gọn khi có nhiều xe). */
+function TrackedVehicle({ track, from, to }) {
+  const { path = [], position, progress = 0 } = track;
+  const color = trackColor(track.tripId);
+  const deg = Math.round(headingOf(path, Math.max(1, track.splitIndex ?? 1), position) / 5) * 5;
+  const icon = useMemo(() => vehicleIcon(color, deg), [color, deg]);
+
+  return (
+    // zIndexOffset: vẽ đè lên marker hub, kể cả lúc xe vừa rời hub.
+    <Marker position={[position.lat, position.lng]} icon={icon} zIndexOffset={1000} keyboard={false}>
+      <Tooltip direction="top" offset={[0, -10]}>
+        <div className="text-xs">
+          <p className="font-semibold" style={{ color }}>{track.vehicleId}</p>
+          <p>
+            {from?.name ?? track.startHubId} → {to?.name ?? track.endHubId}
+          </p>
+          <p>
+            {Math.round(progress * 100)}% · {track.speedKmh} km/h · pin {Math.round(track.batterySoc)}%
+          </p>
+        </div>
+      </Tooltip>
+    </Marker>
+  );
+}
+
 /**
  * Shared map for UI-11 (live) and UI-16 (simulated). `flows` are hub-to-hub lines
- * ({ from, to, kind }); `movers` are vehicles in transit ({ id, from, to, progress }).
+ * ({ from, to, kind }); `movers` are vehicles in transit ({ id, from, to, progress });
+ * `tracks` are vehicles on a real road route from the tracking API ({ tripId, position, path, progress, ... }).
  */
-export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, onSelect, children }) {
+export default function NetworkMap({ hubs, flows = [], movers = [], tracks = [], selectedId, onSelect, children }) {
   const byId = useMemo(() => Object.fromEntries(hubs.map((h) => [h.id, h])), [hubs]);
   const at = (a, b, p) => [a.lat + (b.lat - a.lat) * p, a.lng + (b.lng - a.lng) * p];
 
@@ -92,9 +162,10 @@ export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, 
     // isolate: keeps Leaflet's internal z-indexes below the cards overlaid on the map.
     <MapContainer center={[10.85, 106.77]} zoom={12} zoomControl={false} attributionControl={false} className="isolate size-full bg-hub-map">
       <AttributionControl position="bottomright" prefix={false} />
+      {/* CHANGED: Switch from CARTO (which shows API KEY REQUIRED watermark) to OpenStreetMap tiles like HubMap.jsx */}
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url={TILE_URL}
+        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         maxZoom={19}
       />
       <FitBounds hubs={hubs} />
@@ -118,6 +189,9 @@ export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, 
           />
         );
       })}
+      {tracks.map((track) => (
+        <TrackedVehicle key={track.tripId} track={track} from={byId[track.startHubId]} to={byId[track.endHubId]} />
+      ))}
       {hubs.map((hub) => (
         <HubMarker key={hub.id} hub={hub} selected={hub.id === selectedId} onSelect={onSelect} />
       ))}

@@ -87,5 +87,36 @@ export function createIncidentRoutes(controller: IncidentController): Router {
     controller.listIncidents
   );
 
+  // ADDED: UI-14 Incident Management detail, triage, dispatch to maintenance, and dismiss endpoints
+  incidentRoutes.get(
+    '/:id',
+    requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
+    controller.getIncidentById
+  );
+
+  incidentRoutes.patch(
+    '/:id',
+    requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
+    controller.updateIncident
+  );
+
+  incidentRoutes.patch(
+    '/:id/triage',
+    requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
+    controller.updateIncident
+  );
+
+  incidentRoutes.post(
+    '/:id/dispatch',
+    requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
+    controller.dispatchIncident
+  );
+
+  incidentRoutes.post(
+    '/:id/dismiss',
+    requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]),
+    controller.dismissIncident
+  );
+
   return incidentRoutes;
 }
