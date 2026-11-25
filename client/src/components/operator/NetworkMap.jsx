@@ -1,10 +1,5 @@
-<<<<<<< HEAD
-import { useEffect, useMemo } from 'react';
-import { AttributionControl, CircleMarker, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap } from 'react-leaflet';
-=======
 import { useEffect, useMemo, useState } from 'react';
 import { AttributionControl, CircleMarker, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet';
->>>>>>> origin/what-if-student-update
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
@@ -343,7 +338,6 @@ function FitBounds({ hubs, onFitted }) {
   return null;
 }
 
-<<<<<<< HEAD
 /** Màu tách biệt rõ trên nền OSM; mỗi chuyến lấy 1 màu cố định theo tripId. */
 const TRACK_COLORS = ['#2563eb', '#dc2626', '#9333ea', '#ea580c', '#0891b2', '#db2777', '#65a30d', '#4f46e5', '#b45309', '#0d9488'];
 
@@ -413,16 +407,7 @@ function TrackedVehicle({ track, from, to }) {
   );
 }
 
-/**
- * Shared map for UI-11 (live) and UI-16 (simulated). `flows` are hub-to-hub lines
- * ({ from, to, kind }); `movers` are vehicles in transit ({ id, from, to, progress });
- * `tracks` are vehicles on a real road route from the tracking API ({ tripId, position, path, progress, ... }).
- */
-export default function NetworkMap({ hubs, flows = [], movers = [], tracks = [], selectedId, onSelect, children }) {
-  const byId = useMemo(() => Object.fromEntries(hubs.map((h) => [h.id, h])), [hubs]);
-  const at = (a, b, p) => [a.lat + (b.lat - a.lat) * p, a.lng + (b.lng - a.lng) * p];
-=======
-function MapScene({ hubs, flows, movers, flowOffsets, byId, selectedId, onSelect }) {
+function MapScene({ hubs, flows, movers, tracks, flowOffsets, byId, selectedId, onSelect }) {
   const map = useMap();
   const [layoutTick, setLayoutTick] = useState(0);
 
@@ -437,7 +422,6 @@ function MapScene({ hubs, flows, movers, flowOffsets, byId, selectedId, onSelect
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [map, hubs, flows, byId, flowOffsets, layoutTick],
   );
->>>>>>> origin/what-if-student-update
 
   return (
     <>
@@ -491,9 +475,10 @@ function MapScene({ hubs, flows, movers, flowOffsets, byId, selectedId, onSelect
 
 /**
  * Shared map for UI-11 (live) and UI-16 (simulated). `flows` are hub-to-hub lines
- * ({ from, to, kind, label? }); `movers` are vehicles in transit ({ id, from, to, progress, kind?, color? }).
+ * ({ from, to, kind, label? }); `movers` are vehicles in transit ({ id, from, to, progress, kind?, color? });
+ * `tracks` are vehicles on a real road route from the tracking API ({ tripId, position, path, progress, ... }).
  */
-export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, onSelect, maxBounds, minZoom, children }) {
+export default function NetworkMap({ hubs, flows = [], movers = [], tracks = [], selectedId, onSelect, maxBounds, minZoom, children }) {
   const byId = useMemo(() => Object.fromEntries(hubs.map((h) => [h.id, h])), [hubs]);
 
   // Offset parallel flows between the same pair of hubs so green rebalance and blue redirect arrows stay distinct.
@@ -532,7 +517,7 @@ export default function NetworkMap({ hubs, flows = [], movers = [], selectedId, 
         url={TILE_URL}
         maxZoom={19}
       />
-      <MapScene hubs={hubs} flows={flows} movers={movers} flowOffsets={flowOffsets} byId={byId} selectedId={selectedId} onSelect={onSelect} />
+      <MapScene hubs={hubs} flows={flows} movers={movers} tracks={tracks} flowOffsets={flowOffsets} byId={byId} selectedId={selectedId} onSelect={onSelect} />
       {children}
     </MapContainer>
   );
