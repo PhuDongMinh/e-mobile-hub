@@ -77,14 +77,12 @@ export default function SO08HubDemandAnalyticsPage() {
   const [service, setService] = useState('ALL');
   const [category, setCategory] = useState('ALL');
   const [hubId, setHubId] = useState(initialHubId);
-  const [source, setSource] = useState('ALL');
   const [comparePrev, setComparePrev] = useState(true);
   const [rankBy, setRankBy] = useState('totalRequests');
   const [detailServiceTab, setDetailServiceTab] = useState('SHARED_VEHICLE');
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [simulating, setSimulating] = useState(false);
   const [toast, setToast] = useState(null);
 
   const showToast = (msg) => {
@@ -126,7 +124,6 @@ export default function SO08HubDemandAnalyticsPage() {
         service,
         category,
         hubId,
-        source,
       });
       const res = await apiClient(`/api/v1/analytics/hub-demand?${qs.toString()}`);
       setData(res?.data ?? null);
@@ -135,40 +132,11 @@ export default function SO08HubDemandAnalyticsPage() {
     } finally {
       setLoading(false);
     }
-  }, [range, bucket, service, category, hubId, source]);
+  }, [range, bucket, service, category, hubId]);
 
   useEffect(() => {
     loadAnalytics();
   }, [loadAnalytics]);
-
-  const handleSimulateBurst = async () => {
-    setSimulating(true);
-    try {
-      const targetHub = hubId !== 'ALL' ? hubId : 'hub-3';
-      const targetService = service !== 'ALL' ? service : 'SHARED_VEHICLE';
-      const targetCategory = category !== 'ALL' ? category : 'E_BIKE';
-      const res = await apiClient('/api/v1/analytics/simulate-burst', {
-        method: 'POST',
-        body: JSON.stringify({
-          hubId: targetHub,
-          serviceType: targetService,
-          vehicleCategory: targetCategory,
-          acceptedCount: 15,
-          rejectedCount: 9,
-          technicalErrorCount: 2,
-        }),
-      });
-      const info = res?.data;
-      showToast(
-        `Injected live burst at ${info?.hubId}: +${info?.accepted} accepted, +${info?.rejected} rejected (shortage), +${info?.techErrors} tech errors`,
-      );
-      await loadAnalytics();
-    } catch (err) {
-      showToast(err?.message || 'Failed to simulate burst');
-    } finally {
-      setSimulating(false);
-    }
-  };
 
   const selectedHubObj = useMemo(
     () => (data?.hubs ?? []).find((h) => h.id === hubId) ?? null,
@@ -207,7 +175,7 @@ export default function SO08HubDemandAnalyticsPage() {
   );
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex w-full min-w-0 flex-col gap-4">
       <PageHeader
         title={selectedHubObj ? `${selectedHubObj.name} (${selectedHubObj.code})` : 'Hub demand analytics'}
         back={
@@ -221,19 +189,9 @@ export default function SO08HubDemandAnalyticsPage() {
             : 'System-wide student demand trends, resource shortage rejections, peak heatmap, and hub comparison'
         }
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented
-              value={source}
-              onChange={setSource}
-              options={[
-                { id: 'ALL', label: 'All data (History + Live)' },
-                { id: 'LIVE_ONLY', label: 'Live traffic only (k6 / Web)' },
-              ]}
-            />
-            <Button variant="secondary" disabled={simulating} onClick={handleSimulateBurst}>
-              {simulating ? 'Injecting…' : '+ Simulate live burst'}
-            </Button>
-          </div>
+          <Button variant="secondary" disabled={loading} onClick={loadAnalytics}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </Button>
         }
       >
         <Tag tone={selectedHubObj ? 'info' : 'available'}>
@@ -242,8 +200,8 @@ export default function SO08HubDemandAnalyticsPage() {
       </PageHeader>
 
       {/* Persistent Filter Bar shared across Network Overview and Hub Detail */}
-      <Card className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-3">
+      <Card className="flex min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium text-so-text-secondary">Scope</span>
             <select
@@ -260,19 +218,25 @@ export default function SO08HubDemandAnalyticsPage() {
             </select>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex max-w-full flex-wrap items-center gap-1.5">
             <span className="text-xs font-medium text-so-text-secondary">Window</span>
-            <Segmented value={range} onChange={handleRangeChange} options={RANGE_OPTIONS} />
+            <div className="max-w-full overflow-x-auto">
+              <Segmented value={range} onChange={handleRangeChange} options={RANGE_OPTIONS} />
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex max-w-full flex-wrap items-center gap-1.5">
             <span className="text-xs font-medium text-so-text-secondary">Service</span>
-            <Segmented value={service} onChange={handleServiceChange} options={SERVICE_OPTIONS} />
+            <div className="max-w-full overflow-x-auto">
+              <Segmented value={service} onChange={handleServiceChange} options={SERVICE_OPTIONS} />
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex max-w-full flex-wrap items-center gap-1.5">
             <span className="text-xs font-medium text-so-text-secondary">Vehicle</span>
-            <Segmented value={category} onChange={setCategory} options={CATEGORY_OPTIONS} />
+            <div className="max-w-full overflow-x-auto">
+              <Segmented value={category} onChange={setCategory} options={CATEGORY_OPTIONS} />
+            </div>
           </div>
         </div>
 
@@ -326,7 +290,7 @@ export default function SO08HubDemandAnalyticsPage() {
       />
 
       {/* Quick Hub Selector Pills for instant jump between System Overview & any of the 8 Hubs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <button
           type="button"
           onClick={() => selectHub('ALL')}
@@ -357,11 +321,11 @@ export default function SO08HubDemandAnalyticsPage() {
       {/* =================================================================== */}
       {/* CHART 1 & CHART 3: Trend Over Time + Hub Demand Comparison          */}
       {/* =================================================================== */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.25fr_1fr]">
+      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         {/* 1. Service Demand Trend Over Time (Stacked Bar Chart) */}
-        <Card className="flex flex-col gap-4 p-5">
+        <Card className="flex min-w-0 flex-col gap-4 overflow-hidden p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <h3 className="font-display text-base font-semibold">1. Service demand trend over time</h3>
               <p className="text-xs text-so-text-secondary">
                 Stacked columns show accepted requests vs requests rejected due to resource shortages
@@ -371,7 +335,7 @@ export default function SO08HubDemandAnalyticsPage() {
           </div>
 
           {/* Per-service mini summary pills */}
-          <div className="grid grid-cols-3 gap-2.5 text-xs">
+          <div className="grid min-w-0 grid-cols-1 gap-2.5 text-xs sm:grid-cols-3">
             {[
               { id: 'SHARED_VEHICLE', label: 'Shared ride', s: kpis.byService.SHARED_VEHICLE },
               { id: 'PRIVATE_PARKING', label: 'Parking bays', s: kpis.byService.PRIVATE_PARKING },
@@ -381,17 +345,17 @@ export default function SO08HubDemandAnalyticsPage() {
                 key={item.id}
                 type="button"
                 onClick={() => handleServiceChange(service === item.id ? 'ALL' : item.id)}
-                className={`flex flex-col gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors ${
+                className={`flex min-w-0 flex-col gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors ${
                   service === item.id
                     ? 'border-so-primary bg-so-available-bg/50'
                     : 'border-so-border bg-so-base/50 hover:bg-so-base'
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-so-text">{item.label}</span>
-                  <span className="text-[11px] font-semibold text-so-danger">{item.s.rejectionRatePct}% rej</span>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate font-medium text-so-text">{item.label}</span>
+                  <span className="shrink-0 text-[11px] font-semibold text-so-danger">{item.s.rejectionRatePct}% rej</span>
                 </div>
-                <span className="font-display text-sm font-bold tabular-nums">
+                <span className="truncate font-display text-sm font-bold tabular-nums">
                   {item.s.totalDemand.toLocaleString()} reqs{' '}
                   <span className="font-body text-[11px] font-normal text-so-text-muted">
                     ({item.s.accepted} ok · {item.s.rejectedResource} short)
@@ -402,52 +366,69 @@ export default function SO08HubDemandAnalyticsPage() {
           </div>
 
           {/* Stacked Column Chart */}
-          <div className="flex h-[250px] items-end gap-1.5 border-b border-so-border px-1 pt-6 pb-2">
-            {trendSeries.map((b) => {
-              const acceptedH = Math.round((b.accepted / maxTrendVal) * 185);
-              const rejectedH = Math.round((b.rejected / maxTrendVal) * 185);
-              const prevH = Math.round((b.prevTotal / maxTrendVal) * 185);
-              return (
-                <div key={b.index} className="group relative flex min-w-0 flex-1 flex-col items-center">
-                  {/* Hover Tooltip */}
-                  <div className="pointer-events-none absolute -top-2 left-1/2 z-20 hidden w-48 -translate-x-1/2 -translate-y-full rounded-lg border border-so-border bg-so-inverse p-2.5 text-[11px] text-white shadow-lg group-hover:block">
-                    <p className="font-semibold">{b.label}</p>
-                    <p className="mt-1 text-emerald-300">Accepted: {b.accepted}</p>
-                    <p className="text-rose-300">
-                      Rejected (shortage): {b.rejected} ({b.rejectionRatePct}%)
-                    </p>
-                    {b.technicalErrors > 0 && <p className="text-amber-300">Technical errors: {b.technicalErrors}</p>}
-                    {comparePrev && <p className="mt-1 border-t border-white/15 pt-1 text-white/75">Prev period total: {b.prevTotal}</p>}
-                  </div>
+          {(() => {
+            const dense = trendSeries.length > 16;
+            const labelStep = trendSeries.length > 21 ? 4 : trendSeries.length > 14 ? 2 : 1;
+            return (
+              <div className={`flex h-[250px] w-full min-w-0 items-end border-b border-so-border px-1 pt-6 pb-2 ${dense ? 'gap-0.5' : 'gap-1.5'}`}>
+                {trendSeries.map((b) => {
+                  const acceptedH = Math.round((b.accepted / maxTrendVal) * 185);
+                  const rejectedH = Math.round((b.rejected / maxTrendVal) * 185);
+                  const prevH = Math.round((b.prevTotal / maxTrendVal) * 185);
+                  const showLabel = b.index % labelStep === 0 || b.index === trendSeries.length - 1;
+                  const shortLabel = dense ? b.label.replace(/^[A-Za-z]+\s+/, '') : b.label;
+                  const tooltipAlign =
+                    b.index <= 2
+                      ? 'left-0 translate-x-0'
+                      : b.index >= trendSeries.length - 3
+                        ? 'right-0 left-auto translate-x-0'
+                        : 'left-1/2 -translate-x-1/2';
 
-                  <div className="flex w-full items-end justify-center gap-0.5">
-                    {comparePrev && (
+                  return (
+                    <div key={b.index} className="group relative flex min-w-0 flex-1 flex-col items-center">
+                      {/* Hover Tooltip */}
                       <div
-                        style={{ height: `${Math.max(2, prevH)}px` }}
-                        className="w-1.5 rounded-t-sm bg-so-border-strong/65"
-                        title={`Previous period: ${b.prevTotal}`}
-                      />
-                    )}
-                    <div className="flex w-full max-w-[26px] flex-col justify-end overflow-hidden rounded-t-sm">
-                      {b.rejected > 0 && (
-                        <div
-                          style={{ height: `${Math.max(3, rejectedH)}px` }}
-                          className="w-full bg-so-danger transition-all"
-                        />
-                      )}
-                      <div
-                        style={{ height: `${Math.max(3, acceptedH)}px` }}
-                        className="w-full bg-so-primary transition-all"
-                      />
+                        className={`pointer-events-none absolute -top-2 z-20 hidden w-48 -translate-y-full rounded-lg border border-so-border bg-so-inverse p-2.5 text-[11px] text-white shadow-lg group-hover:block ${tooltipAlign}`}
+                      >
+                        <p className="font-semibold">{b.label}</p>
+                        <p className="mt-1 text-emerald-300">Accepted: {b.accepted}</p>
+                        <p className="text-rose-300">
+                          Rejected (shortage): {b.rejected} ({b.rejectionRatePct}%)
+                        </p>
+                        {b.technicalErrors > 0 && <p className="text-amber-300">Technical errors: {b.technicalErrors}</p>}
+                        {comparePrev && <p className="mt-1 border-t border-white/15 pt-1 text-white/75">Prev period total: {b.prevTotal}</p>}
+                      </div>
+
+                      <div className="flex w-full min-w-0 items-end justify-center gap-0.5">
+                        {comparePrev && (
+                          <div
+                            style={{ height: `${Math.max(2, prevH)}px` }}
+                            className={`${dense ? 'w-1' : 'w-1.5'} shrink-0 rounded-t-sm bg-so-border-strong/65`}
+                            title={`Previous period: ${b.prevTotal}`}
+                          />
+                        )}
+                        <div className={`flex w-full ${dense ? 'max-w-[16px]' : 'max-w-[26px]'} flex-col justify-end overflow-hidden rounded-t-sm`}>
+                          {b.rejected > 0 && (
+                            <div
+                              style={{ height: `${Math.max(3, rejectedH)}px` }}
+                              className="w-full bg-so-danger transition-all"
+                            />
+                          )}
+                          <div
+                            style={{ height: `${Math.max(3, acceptedH)}px` }}
+                            className="w-full bg-so-primary transition-all"
+                          />
+                        </div>
+                      </div>
+                      <span className="mt-1.5 h-3.5 text-center text-[10px] whitespace-nowrap text-so-text-muted tabular-nums">
+                        {showLabel ? shortLabel : ''}
+                      </span>
                     </div>
-                  </div>
-                  <span className="mt-1.5 w-full truncate text-center text-[10px] text-so-text-muted tabular-nums">
-                    {b.label}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-so-text-secondary">
             <div className="flex flex-wrap items-center gap-4">
@@ -468,18 +449,20 @@ export default function SO08HubDemandAnalyticsPage() {
         </Card>
 
         {/* 3. Hub Demand Comparison (Horizontal Bar Chart Ranking) */}
-        <Card className="flex flex-col gap-3.5 p-5">
+        <Card className="flex min-w-0 flex-col gap-3.5 overflow-hidden p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <h3 className="font-display text-base font-semibold">3. Hub demand comparison</h3>
               <p className="text-xs text-so-text-secondary">
                 Click any hub to inspect its peak heatmap &amp; service breakdown
               </p>
             </div>
-            <Segmented value={rankBy} onChange={setRankBy} options={RANK_METRICS} />
+            <div className="max-w-full overflow-x-auto">
+              <Segmented value={rankBy} onChange={setRankBy} options={RANK_METRICS} />
+            </div>
           </div>
 
-          <div className="flex flex-col gap-2">
+          <div className="flex min-w-0 flex-col gap-2">
             {sortedHubs.map((h) => {
               const isSelected = hubId === h.hubId;
               const barPct = Math.max(4, Math.round(((h[rankBy] || 0) / maxRankVal) * 100));
@@ -490,26 +473,29 @@ export default function SO08HubDemandAnalyticsPage() {
                   key={h.hubId}
                   type="button"
                   onClick={() => selectHub(isSelected ? 'ALL' : h.hubId)}
-                  className={`group flex flex-col gap-1.5 rounded-lg border px-3 py-2 text-left transition-all ${
+                  className={`group flex min-w-0 flex-col gap-1.5 rounded-lg border px-3 py-2 text-left transition-all ${
                     isSelected
                       ? 'border-so-primary bg-so-available-bg/40 ring-1 ring-so-primary'
                       : 'border-so-border bg-white hover:bg-so-base'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="rounded bg-so-subtle px-1.5 py-0.5 text-[11px] font-semibold text-so-text">
+                  <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <span className="shrink-0 rounded bg-so-subtle px-1.5 py-0.5 text-[11px] font-semibold text-so-text">
                         {h.hubCode}
                       </span>
                       <span className="truncate font-medium text-so-text">{h.hubName}</span>
-                      <span className="hidden text-[11px] text-so-text-muted sm:inline">· Peak {h.peakHourLabel}</span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                    <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums">
                       <span className="font-semibold text-so-text">{h.totalRequests.toLocaleString()} req</span>
                       <span className="text-so-danger">
                         {h.rejectedRequests} short ({h.rejectionRatePct}%)
                       </span>
                     </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-so-text-muted">
+                    <span className="truncate">{h.primaryBottleneck}</span>
+                    <span className="shrink-0 whitespace-nowrap tabular-nums">Peak {h.peakHourLabel}</span>
                   </div>
 
                   {/* Stacked horizontal bar showing both volume and rejection ratio */}
@@ -536,7 +522,7 @@ export default function SO08HubDemandAnalyticsPage() {
       {/* =================================================================== */}
       {/* CHART 2: Peak Hours Heatmap (Weekday x Hour of Day)                 */}
       {/* =================================================================== */}
-      <Card className="flex flex-col gap-4 p-5">
+      <Card className="flex min-w-0 flex-col gap-4 p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="font-display text-base font-semibold">
@@ -606,7 +592,7 @@ export default function SO08HubDemandAnalyticsPage() {
       {/* =================================================================== */}
       {/* CHART 4: New Demand Bookings vs Actual Concurrent Occupancy         */}
       {/* =================================================================== */}
-      <Card className="flex flex-col gap-4 p-5">
+      <Card className="flex min-w-0 flex-col gap-4 p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="font-display text-base font-semibold">
@@ -707,7 +693,7 @@ export default function SO08HubDemandAnalyticsPage() {
       {/* =================================================================== */}
       {/* SECTION 5: Service-Specific Deep Analytics (Ride / Parking / Charge)*/}
       {/* =================================================================== */}
-      <Card className="overflow-hidden">
+      <Card className="min-w-0 overflow-hidden">
         <Tabs
           value={detailServiceTab}
           onChange={setDetailServiceTab}

@@ -234,18 +234,29 @@ export class AnalyticsService {
     }
 
     const run = async () => {
+      const now = systemClock.now();
       if (forceReset) {
         await prisma.demandAttemptLog.deleteMany({ where: { isSynthetic: true } });
       } else {
-        const count = await prisma.demandAttemptLog.count({ where: { isSynthetic: true } });
-        if (count >= 500) return;
+        const [count, latest] = await Promise.all([
+          prisma.demandAttemptLog.count({ where: { isSynthetic: true } }),
+          prisma.demandAttemptLog.findFirst({
+            where: { isSynthetic: true },
+            orderBy: { timestamp: 'desc' },
+            select: { timestamp: true },
+          }),
+        ]);
+        const ageMs = latest ? now.getTime() - latest.timestamp.getTime() : Infinity;
+        if (count >= 500 && ageMs >= 0 && ageMs <= 6 * 3600 * 1000) return;
+        if (count > 0) {
+          await prisma.demandAttemptLog.deleteMany({ where: { isSynthetic: true } });
+        }
       }
 
       const hubs = await prisma.hub.findMany({ orderBy: { id: 'asc' }, select: { id: true, name: true } });
       if (!hubs.length) return;
 
       const rand = deterministicRand(2612026);
-      const now = systemClock.now();
       const rows: Array<Record<string, unknown>> = [];
 
       // Hub personality profiles matching ĐHQG-HCM campus layout:
