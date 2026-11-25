@@ -1,4 +1,5 @@
 import {
+  ChargingPointStatus,
   HubStatus,
   ParkingSpaceStatus,
   ReservationStatus,
@@ -147,21 +148,108 @@ export class TripPrismaRepository implements ITripRepository {
     return rows.map(toHubModel);
   }
 
-  async findAvailableReturnSpaces(hubId: string, category?: VehicleCategory): Promise<ParkingSpace[]> {
-    const resolvedHubId = normalizeHubId(hubId);
-    const rows = await prisma.parkingSpace.findMany({
-      where: {
-        hubId: resolvedHubId,
-        ...(category ? { allowedVehicleType: category } : {}),
-        status: ParkingSpaceStatus.AVAILABLE,
-        allocationType: {
-          in: [SpaceAllocationType.SHARED_ONLY, SpaceAllocationType.FLEXIBLE],
+  private static isFreeReturnChargerBay(row: {
+    allocationType: string;
+    chargingPoint: { status: string; chargingReservations?: Array<{ id: string }> } | null;
+  }): boolean {
+    return (
+      row.allocationType === SpaceAllocationType.FLEXIBLE &&
+      row.chargingPoint?.status === ChargingPointStatus.AVAILABLE &&
+      (row.chargingPoint.chargingReservations?.length ?? 0) === 0
+    );
+  }
+
+  private async resolveReturnParkingCandidates(
+    db: Prisma.TransactionClient | typeof prisma,
+    hubId: string,
+    referenceTime: Date,
+    preferCharger: boolean,
+    category?: string | undefined
+  ) {
+    const soon = new Date(referenceTime.getTime() + 60 * 60_000);
+    const [rows, pendingCompatibleCount] = await Promise.all([
+      db.parkingSpace.findMany({
+        where: {
+          hubId,
+          ...(category ? { allowedVehicleType: category as never } : {}),
+          status: ParkingSpaceStatus.AVAILABLE,
+          allocationType: {
+            in: [SpaceAllocationType.SHARED_ONLY, SpaceAllocationType.FLEXIBLE],
+          },
+          parkedVehicle: { is: null },
         },
-        parkedVehicle: { is: null },
-      },
-      orderBy: [{ allocationType: 'asc' }, { slotNumber: 'asc' }],
+        include: {
+          chargingPoint: {
+            select: {
+              id: true,
+              status: true,
+              chargingReservations: {
+                where: {
+                  source: 'MY_EV',
+                  status: { in: [ReservationStatus.CONFIRMED, ReservationStatus.CHECKED_IN] },
+                  startTime: { lt: soon },
+                  endTime: { gt: referenceTime },
+                },
+                select: { id: true },
+                take: 1,
+              },
+            },
+          },
+        },
+        orderBy: [{ allocationType: 'asc' }, { slotNumber: 'asc' }],
+      }),
+      preferCharger
+        ? db.chargingReservation.count({
+            where: {
+              hubId,
+              source: 'HUB_VEHICLE',
+              status: ReservationStatus.PENDING,
+              ...(category ? { vehicle: { vehicleType: { category: category as never } } } : {}),
+            },
+          })
+        : Promise.resolve(0),
+    ]);
+
+    const freeChargerBaysCount = rows.filter((row) =>
+      TripPrismaRepository.isFreeReturnChargerBay(row)
+    ).length;
+    const shouldUseChargerBay = preferCharger && freeChargerBaysCount > pendingCompatibleCount;
+
+    const sorted = [...rows].sort((a, b) => {
+      const aFreeChg = TripPrismaRepository.isFreeReturnChargerBay(a);
+      const bFreeChg = TripPrismaRepository.isFreeReturnChargerBay(b);
+      const rank = (row: typeof a, hasFreeCharger: boolean) => {
+        if (shouldUseChargerBay) {
+          if (hasFreeCharger) return 0;
+          if (!row.chargingPoint && row.allocationType === SpaceAllocationType.SHARED_ONLY) return 1;
+          if (!row.chargingPoint) return 2;
+          return 3;
+        }
+        if (!row.chargingPoint && row.allocationType === SpaceAllocationType.SHARED_ONLY) return 0;
+        if (!row.chargingPoint) return 1;
+        return 2;
+      };
+      const diff = rank(a, aFreeChg) - rank(b, bFreeChg);
+      return diff !== 0 ? diff : a.slotNumber.localeCompare(b.slotNumber);
     });
-    return rows.map(toParkingSpaceModel);
+
+    return { sorted, shouldUseChargerBay };
+  }
+
+  async findAvailableReturnSpaces(
+    hubId: string,
+    category?: VehicleCategory,
+    options?: { preferCharger?: boolean | undefined }
+  ): Promise<ParkingSpace[]> {
+    const resolvedHubId = normalizeHubId(hubId);
+    const { sorted } = await this.resolveReturnParkingCandidates(
+      prisma,
+      resolvedHubId,
+      systemClock.now(),
+      Boolean(options?.preferCharger),
+      category
+    );
+    return sorted.map(toParkingSpaceModel);
   }
 
   async confirmReturnTx(params: ConfirmReturnTxParams): Promise<{
@@ -171,28 +259,36 @@ export class TripPrismaRepository implements ITripRepository {
     return prisma.$transaction(async (tx) => {
       const returnHubId = normalizeHubId(params.returnHubId);
       const vehicle = await tx.vehicle.findUnique({
-        where: { id: params.vehicleId }, include: { vehicleType: true },
+        where: { id: params.vehicleId },
+        include: { vehicleType: true },
       });
       if (!vehicle) throw new BadRequestError('Vehicle not found.', ReservationErrorCode.VEHICLE_NOT_AVAILABLE);
-      const candidates = await tx.parkingSpace.findMany({
-        where: {
-          hubId: returnHubId,
-          allowedVehicleType: vehicle.vehicleType.category,
-          status: ParkingSpaceStatus.AVAILABLE,
-          allocationType: {
-            in: [SpaceAllocationType.SHARED_ONLY, SpaceAllocationType.FLEXIBLE],
-          },
-          parkedVehicle: { is: null },
-        },
-        orderBy: [{ allocationType: 'asc' }, { slotNumber: 'asc' }],
-      });
+
+      const { sorted: sortedCandidates, shouldUseChargerBay } =
+        await this.resolveReturnParkingCandidates(
+          tx,
+          returnHubId,
+          params.endTime,
+          Boolean(params.preferCharger),
+          vehicle.vehicleType.category
+        );
+
+      const hasNonChargerCandidate = sortedCandidates.some((c) => !c.chargingPoint);
+      const matchesRoutingMode = (candidate: (typeof sortedCandidates)[number]) => {
+        if (shouldUseChargerBay) {
+          return TripPrismaRepository.isFreeReturnChargerBay(candidate);
+        }
+        return hasNonChargerCandidate ? !candidate.chargingPoint : true;
+      };
 
       const preferred = params.preferredSpaceId
-        ? candidates.find(
-            (p) => p.id === params.preferredSpaceId || p.slotNumber === params.preferredSpaceId
+        ? sortedCandidates.find(
+            (p) =>
+              (p.id === params.preferredSpaceId || p.slotNumber === params.preferredSpaceId) &&
+              matchesRoutingMode(p)
           )
         : undefined;
-      const chosenSpace = preferred ?? candidates[0];
+      const chosenSpace = preferred ?? sortedCandidates[0];
 
       if (!chosenSpace) {
         throw new BadRequestError(
@@ -213,6 +309,16 @@ export class TripPrismaRepository implements ITripRepository {
           'Selected parking bay was taken just before return completed. Please try again.',
           TripErrorCode.NO_PARKING_AVAILABLE
         );
+      }
+
+      if (chosenSpace.chargingPoint?.id) {
+        await tx.chargingPoint.updateMany({
+          where: {
+            id: chosenSpace.chargingPoint.id,
+            status: 'AVAILABLE',
+          },
+          data: { status: 'OCCUPIED' },
+        });
       }
 
       const claimedTrip = await tx.trip.updateMany({

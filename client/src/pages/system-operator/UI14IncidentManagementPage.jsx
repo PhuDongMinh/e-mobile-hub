@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { isChargerOnline } from '@e-mobile-hub/shared/charging/policy';
 import { Button, Card, Confirm, Drawer, Field, PageHeader, Segmented, Tabs, Tag, Toast, inputClass } from '../../components/operator/NetworkParts.jsx';
 // CHANGED: Import refreshNetwork & real Incident API helpers
 import { refreshNetwork, useNetwork } from '../../services/networkService.js';
@@ -36,7 +37,7 @@ const resolvedToday = (inc) => ['RESOLVED', 'REJECTED', 'CLOSED'].includes(inc.s
 /** Resources an incident touches: the target itself, or every faulted port when the whole hub is down. */
 function affectedOf(inc, network) {
   if (inc.targetType === 'CHARGING_POINT' && /all/i.test(inc.title)) {
-    return network.charging.filter((c) => c.hubId === inc.hubId && c.status !== 'OPERATIONAL').map((c) => c.code);
+    return network.charging.filter((c) => c.hubId === inc.hubId && !isChargerOnline(c.status)).map((c) => c.code);
   }
   return inc.targetCode ? [inc.targetCode] : [];
 }
@@ -192,7 +193,7 @@ function IncidentDetail({ inc, network, onToast }) {
         network.charging
           .filter((c) => affected.includes(c.code))
           .forEach((c) => {
-            s.chargingEdits[c.id] = { ...s.chargingEdits[c.id], status: 'OPERATIONAL', lockedBy: undefined };
+            s.chargingEdits[c.id] = { ...s.chargingEdits[c.id], status: 'AVAILABLE', lockedBy: undefined };
           });
       }
     });

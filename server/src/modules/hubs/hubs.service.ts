@@ -1,3 +1,4 @@
+import { isChargerOnline } from '@e-mobile-hub/shared/charging/policy';
 import {
   ChargingPointStatus,
   HubServiceMode,
@@ -10,6 +11,7 @@ import {
 } from '@e-mobile-hub/shared/domain/enum';
 import { HubErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { AuthUserPayload } from '../../core/auth/auth.middleware.js';
+import { parkingPolicy } from '../../core/configs/config.js';
 import {
   BadRequestError,
   ForbiddenError,
@@ -24,6 +26,8 @@ import {
   parseIsoInstantStrict,
 } from '../../core/utils/time.util.js';
 import { ChargingPoint } from '../charging/charging.model.js';
+import { resolveActivePolicyFromList } from '../charging/charging-policy.service.js';
+import type { IChargingPolicyRepository } from '../charging/repository/charging-policy.repo.js';
 import { ParkingSpace } from '../parking/parking.model.js';
 import { Vehicle, VehicleType } from '../vehicles/vehicle.model.js';
 import {
@@ -70,11 +74,7 @@ function isWithinUniversityVillage(lat: number, lng: number): boolean {
 }
 
 function isUsableCharger(charger: ChargingPoint): boolean {
-  return (
-    charger.status !== ChargingPointStatus.FAULTED &&
-    charger.status !== ChargingPointStatus.MAINTENANCE &&
-    charger.status !== ChargingPointStatus.OFFLINE
-  );
+  return isChargerOnline(charger.status);
 }
 
 function latestIsoTimestamp(baseDate: Date, ...lists: Array<Array<{ updatedAt: Date }>>): string {
@@ -116,14 +116,15 @@ function mapCategory(
 
 function computeVehicleBreakdown(
   vehicles: Vehicle[],
-  vehicleTypesById: Map<string, VehicleType>
+  vehicleTypesById: Map<string, VehicleType>,
+  minBatteryPercent: number = 0
 ): HubVehicleBreakdownDto {
   let eBike = 0;
   let eMotorcycle = 0;
   let eMoped = 0;
 
   for (const v of vehicles) {
-    if (v.status !== VehicleStatus.AVAILABLE) continue;
+    if (v.status !== VehicleStatus.AVAILABLE || v.currentBatterySoc < minBatteryPercent) continue;
     const cat = mapCategory(v.vehicleTypeId, vehicleTypesById);
     if (cat === 'E_BIKE') eBike += 1;
     else if (cat === 'E_MOTORCYCLE') eMotorcycle += 1;
@@ -139,7 +140,17 @@ function computeVehicleBreakdown(
 }
 
 export class HubsService {
-  constructor(private readonly hubRepo: IHubRepository) {}
+  constructor(
+    private readonly hubRepo: IHubRepository,
+    private readonly policyRepo?: IChargingPolicyRepository
+  ) {}
+
+  private async getHubMinBatteryPercent(hubId: string, now: Date = new Date()): Promise<number> {
+    if (!this.policyRepo) return 0;
+    const allPolicies = await this.policyRepo.findAllPolicies();
+    if (allPolicies.length === 0) return 0;
+    return resolveActivePolicyFromList(allPolicies, hubId, now).minimumVehicleBatteryPercent;
+  }
 
   private assertHubScopeAccess(targetHubId: string, actor?: AuthUserPayload): void {
     if (!actor) return;
@@ -217,7 +228,7 @@ export class HubsService {
     occupiedSpacesCount: number;
   } {
     const overlapsNow =
-      startTime.getTime() <= now.getTime() + 5 * 60_000 &&
+      startTime.getTime() <= now.getTime() + parkingPolicy.arriveGraceMinutes * 60_000 &&
       endTime.getTime() >= now.getTime();
 
     const spaceById = new Map(spaces.map((s) => [s.id, s]));
@@ -393,11 +404,13 @@ export class HubsService {
     );
     const hubIds = activeHubs.map((h) => h.id);
 
-    const [allVehicles, vehicleTypes] = await Promise.all([
+    const [allVehicles, vehicleTypes, allPolicies] = await Promise.all([
       this.hubRepo.getVehiclesForHubs(hubIds),
       this.hubRepo.getVehicleTypes(),
+      this.policyRepo ? this.policyRepo.findAllPolicies() : Promise.resolve([]),
     ]);
 
+    const now = new Date();
     const vehicleTypesById = new Map(vehicleTypes.map((t) => [t.id, t]));
     const vehiclesByHub = new Map<string, Vehicle[]>();
     for (const v of allVehicles) {
@@ -409,9 +422,13 @@ export class HubsService {
 
     const hubs: HubVehicleSearchItemDto[] = activeHubs.map((hub) => {
       const hubVehicles = vehiclesByHub.get(hub.id) ?? [];
+      const minBatteryPercent =
+        allPolicies.length > 0
+          ? resolveActivePolicyFromList(allPolicies, hub.id, now).minimumVehicleBatteryPercent
+          : 0;
       return {
         ...toHubSummaryDto(hub, latestIsoTimestamp(hub.updatedAt, hubVehicles)),
-        vehicles: computeVehicleBreakdown(hubVehicles, vehicleTypesById),
+        vehicles: computeVehicleBreakdown(hubVehicles, vehicleTypesById, minBatteryPercent),
       };
     });
 
@@ -539,14 +556,15 @@ export class HubsService {
       throw new NotFoundError(`Hub '${hubId}' not found`, HubErrorCode.HUB_NOT_FOUND);
     }
 
-    const [vehicles, vehicleTypes] = await Promise.all([
+    const [vehicles, vehicleTypes, minBatteryPercent] = await Promise.all([
       this.hubRepo.getVehiclesByHubId(hub.id),
       this.hubRepo.getVehicleTypes(),
+      this.getHubMinBatteryPercent(hub.id),
     ]);
     const vehicleTypesById = new Map(vehicleTypes.map((t) => [t.id, t]));
 
     const availableVehicles = vehicles
-      .filter((v) => v.status === VehicleStatus.AVAILABLE)
+      .filter((v) => v.status === VehicleStatus.AVAILABLE && v.currentBatterySoc >= minBatteryPercent)
       .sort((a, b) => b.currentBatterySoc - a.currentBatterySoc);
 
     const sliced =
@@ -741,12 +759,7 @@ export class HubsService {
     const parkingUsed = parkingSpaces.filter(
       (p) => p.status === ParkingSpaceStatus.OCCUPIED || p.status === ParkingSpaceStatus.RESERVED
     ).length;
-    const chargingOperational = chargingPoints.filter(
-      (c) =>
-        c.status === ChargingPointStatus.OPERATIONAL ||
-        c.status === ChargingPointStatus.AVAILABLE ||
-        c.status === ChargingPointStatus.CHARGING
-    ).length;
+    const chargingOperational = chargingPoints.filter((c) => isChargerOnline(c.status)).length;
 
     return {
       success: true,
@@ -1123,11 +1136,14 @@ export class HubsService {
     const model =
       (payload.model ?? payload.connector ?? 'AC Wallbox 22kW').trim();
     const rawStatus = String(
-      payload.status ?? ChargingPointStatus.OPERATIONAL
+      payload.status ?? ChargingPointStatus.AVAILABLE
     ).toUpperCase() as ChargingPointStatus;
-    const status = Object.values(ChargingPointStatus).includes(rawStatus)
-      ? rawStatus
-      : ChargingPointStatus.OPERATIONAL;
+    const status =
+      rawStatus === ChargingPointStatus.OPERATIONAL
+        ? ChargingPointStatus.AVAILABLE
+        : Object.values(ChargingPointStatus).includes(rawStatus)
+          ? rawStatus
+          : ChargingPointStatus.AVAILABLE;
 
     if (!this.hubRepo.createChargingPointAtHub) {
       throw new BadRequestError(

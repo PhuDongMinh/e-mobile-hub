@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { isChargerOnline } from '@e-mobile-hub/shared/charging/policy';
 import { APP_ROUTES } from '../../app/routes.js';
 import SoIcon from '../../components/operator/SoIcon.jsx';
 import {
@@ -18,9 +19,9 @@ import {
   Toast,
   inputClass,
 } from '../../components/operator/NetworkParts.jsx';
-// CHANGED: Import refreshNetwork & real Hub/Charging API helpers
+import { fetchFleetChargingQueue } from '../../services/chargingService.js';
 import { DEFAULT_SETTINGS, isChargingLow, isParkingTight, isShort, refreshNetwork, useNetwork } from '../../services/networkService.js';
-import { act, createChargingPointApi, createHubApi, updateChargingPointApi, updateHubApi, useSoStore } from '../../services/soStore.js';
+import { act, createChargingPointApi, createHubApi, updateChargingPointApi, updateHubApi } from '../../services/soStore.js';
 
 const hubPath = (id) => APP_ROUTES.HUB_DETAIL.replace(':id', encodeURIComponent(id));
 const HEALTH = {
@@ -255,7 +256,7 @@ function AddChargingDrawer({ hub, existing, onClose, onSaved }) {
   const nextCode = `CP-${hub.code.replace('HUB-', '')}-${String(existing + 1).padStart(2, '0')}`;
   const [power, setPower] = useState('22');
   const [connector, setConnector] = useState('Type 2');
-  const [state, setState] = useState('OPERATIONAL');
+  const [state, setState] = useState('AVAILABLE');
 
   // CHANGED: Wire AddChargingDrawer to POST /api/v1/hubs/:hubId/resources/charging-points
   const save = async () => {
@@ -317,7 +318,7 @@ function AddChargingDrawer({ hub, existing, onClose, onSaved }) {
           value={state}
           onChange={setState}
           options={[
-            { id: 'OPERATIONAL', label: 'Available' },
+            { id: 'AVAILABLE', label: 'Available' },
             { id: 'MAINTENANCE', label: 'Unavailable' },
           ]}
         />
@@ -353,7 +354,7 @@ function ChargingDrawer({ point, hub, incident, onClose, onSaved, onOpenIncident
       onClose={onClose}
       footer={
         deactivated ? (
-          <Button variant="primary" onClick={() => setStatus('OPERATIONAL', 'Reactivated charging point')}>
+          <Button variant="primary" onClick={() => setStatus('AVAILABLE', 'Reactivated charging point')}>
             Reactivate
           </Button>
         ) : (
@@ -381,7 +382,7 @@ function ChargingDrawer({ point, hub, incident, onClose, onSaved, onOpenIncident
           ['Power', point.power ? `${point.power} kW` : '—'],
           ['Connector', point.connector || '—'],
           ['Hub', `${hub.code} · ${hub.name}`],
-          ['Scheduler', point.status === 'OPERATIONAL' ? 'Receiving sessions' : 'Excluded until available'],
+          ['Scheduler', isChargerOnline(point.status) ? 'Receiving sessions' : 'Excluded until available'],
         ].map(([k, v], i) => (
           <div key={k} className={`flex items-center px-3 py-2 ${i ? 'border-t border-so-border' : ''}`}>
             <span className="flex-1 text-xs text-so-text-secondary">{k}</span>
@@ -450,10 +451,18 @@ function HubDetail({ network, hub, onBack }) {
     setPage(1);
   };
   const incidents = network.incidents.filter((i) => i.hubId === hub.id && ['REPORTED', 'ASSIGNED', 'IN_PROGRESS'].includes(i.status));
-  const policy = useSoStore((s) => {
-    const active = s.policies.filter((p) => p.status === 'active');
-    return active.find((p) => !p.isDefault && p.hubs.includes(hub.code)) ?? active.find((p) => p.isDefault);
-  });
+  const [effectivePolicy, setEffectivePolicy] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    fetchFleetChargingQueue(hub.id)
+      .then((res) => {
+        if (alive && res?.appliedPolicy) setEffectivePolicy(res.appliedPolicy);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [hub.id]);
   const deactivated = hub.status === 'DEACTIVATED';
 
   const flash = (msg) => {
@@ -478,7 +487,7 @@ function HubDetail({ network, hub, onBack }) {
   };
 
   const parkPct = hub.parkingTotal ? Math.round((hub.parkingUsed / hub.parkingTotal) * 100) : 0;
-  const unavailablePorts = charging.filter((c) => c.status !== 'OPERATIONAL').length;
+  const unavailablePorts = charging.filter((c) => !isChargerOnline(c.status)).length;
   const tabs = [
     { id: 'vehicles', label: 'Vehicles', count: vehicles.length },
     { id: 'parking', label: 'Parking spaces', count: parking.length },
@@ -696,7 +705,7 @@ function HubDetail({ network, hub, onBack }) {
               ['Capacity alert', `at ${hub.settings.capacityAlert}% parking`],
               ['Redirect demand', `at ${hub.settings.redirectAt}% parking`],
               ['Shortage alert', `below ${hub.settings.shortageBelow}% vehicles`],
-              ['Charging policy', policy ? `${policy.name} v${policy.version}${policy.isDefault ? '' : ` · ${policy.start}–${policy.end}`}` : '—'],
+              ['Charging policy', effectivePolicy ? `${effectivePolicy.name} (${effectivePolicy.priority} · <${effectivePolicy.minimumVehicleBatteryPercent}%)` : 'Default policy (fifo · <30%)'],
               ['Hub operator', hub.operator ?? '—'],
               ['Created', hub.createdAt ? new Date(hub.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'],
             ].map(([k, v], i) => (

@@ -72,6 +72,12 @@ export const API_V1_ROUTES = {
     POLICY_DEACTIVATE: (id) => `${BASE_V1}/charging/policies/${encodeURIComponent(id)}/deactivate`,
     FLEET_QUEUE: `${BASE_V1}/charging/fleet-queue`,
     FLEET_REQUESTS: `${BASE_V1}/charging/fleet-requests`,
+    FLEET_REQUESTS_BATCH: `${BASE_V1}/charging/fleet-requests/batch`,
+    FLEET_PLUG_IN: (id) => `${BASE_V1}/charging/fleet-queue/${encodeURIComponent(id)}/plug-in`,
+    FLEET_PLUG_IN_BATCH: `${BASE_V1}/charging/fleet-queue/plug-in/batch`,
+    FLEET_STOP: (id) => `${BASE_V1}/charging/fleet-queue/${encodeURIComponent(id)}/stop`,
+    FLEET_CANCEL: (id) => `${BASE_V1}/charging/fleet-queue/${encodeURIComponent(id)}/cancel`,
+    CLEAR_BAY: (chargerId) => `${BASE_V1}/charging/points/${encodeURIComponent(chargerId)}/clear-bay`,
   },
   INCIDENTS: `${BASE_V1}/incidents`,
   INCIDENTS_API: {

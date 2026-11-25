@@ -44,6 +44,7 @@ import { createDispatchRoutes } from './modules/dispatch/dispatch.routes.js';
 import { DispatchService } from './modules/dispatch/dispatch.service.js';
 import { DispatchPrismaRepository } from './modules/dispatch/repository/dispatch.prisma.repo.js';
 // ADDED: Import MaintenancePrismaRepository, MaintenanceService, MaintenanceController, and createMaintenanceRoutes
+import { eventBus } from './core/events/EventBus.js';
 import { MaintenanceController } from './modules/maintenance/maintenance.controller.js';
 import { createMaintenanceRoutes } from './modules/maintenance/maintenance.routes.js';
 import { MaintenanceService } from './modules/maintenance/maintenance.service.js';
@@ -72,15 +73,26 @@ const maintenanceRepository = new MaintenancePrismaRepository();
 // 2. Domain Services
 export const authService = new AuthService(userRepository);
 export const userService = new UserService(userRepository);
-export const hubsService = new HubsService(hubRepository);
+export const hubsService = new HubsService(hubRepository, chargingPolicyRepository);
 export const incidentService = new IncidentService(incidentRepository);
-export const parkingService = new ParkingService(parkingRepository, chargingRepository);
+export const parkingService = new ParkingService(
+  parkingRepository,
+  chargingRepository,
+  chargingPolicyRepository
+);
 export const chargingService = new ChargingService(
   chargingRepository,
   parkingRepository,
   chargingPolicyRepository
 );
 export const chargingPolicyService = new ChargingPolicyService(chargingPolicyRepository);
+
+// Live power rebalance whenever SmartChargingPolicy ranks, schedules or active states change (EC-01)
+eventBus.on('charging.policyChanged', (payload: { hubId?: string | null } | undefined) => {
+  chargingService.rebalanceActiveHubsOnPolicyChange(payload?.hubId ?? null).catch((err) => {
+    console.error('[ChargingService] Failed to rebalance active hubs on policy change:', err);
+  });
+});
 export const vehicleService = new VehicleService(vehicleRepository, chargingService);
 export const tripsService = new TripsService(tripRepository, chargingService);
 // ADDED: Instantiate dashboardService, dispatchService & maintenanceService with Prisma repositories

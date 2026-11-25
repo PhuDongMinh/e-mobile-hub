@@ -60,8 +60,8 @@ async function runParkingServiceTests() {
     // 0. listSlots excludes EV charger-mounted bays by default
     {
       const plainSlots = await parkingService.listSlots('hub-1');
-      assert.equal(plainSlots.some((s) => s.id === 'parking-cp-1'), false);
-      assert.equal(plainSlots.some((s) => s.id === 'parking-1'), true);
+      assert.equal(plainSlots.some((s) => s.id === 'parking-H01-private-002'), false);
+      assert.equal(plainSlots.some((s) => s.id === 'parking-H01-private-043'), true);
       console.log('✅ Step 0: GET /parking/slots excluded charger bays from plain dropdown');
     }
 
@@ -79,17 +79,17 @@ async function runParkingServiceTests() {
       console.log('✅ Step 1: General hub availability passed', { availableSpaces: res.availableSpaces });
     }
 
-    // 2. Specific slot availability (parking-1)
+    // 2. Specific slot availability (parking-H01-private-043)
     {
       const res = await parkingService.checkAvailability({
         hubId: 'hub-1',
-        slotId: 'parking-1',
+        slotId: 'parking-H01-private-043',
         startTime: startIso,
         endTime: endIso,
       });
       assert.equal(res.isAvailable, true);
-      assert.equal((res as any).slot?.id, 'parking-1');
-      console.log('✅ Step 2: Specific slot availability (P-01) passed');
+      assert.equal((res as any).slot?.id, 'parking-H01-private-043');
+      console.log('✅ Step 2: Specific slot availability (P-H01-043) passed');
     }
 
     // 3. Reject EV charging bay (chargingPoint mounted) from plain private parking
@@ -97,11 +97,11 @@ async function runParkingServiceTests() {
       try {
         await parkingService.checkAvailability({
           hubId: 'hub-1',
-          slotId: 'parking-cp-1',
+          slotId: 'parking-H01-private-002',
           startTime: startIso,
           endTime: endIso,
         });
-        assert.fail('Should reject EV bay parking-cp-1 for standard parking booking');
+        assert.fail('Should reject EV bay parking-H01-private-002 for standard parking booking');
       } catch (err: any) {
         assert.ok(err instanceof AppError);
         assert.equal(err.errorCode, ParkingErrorCode.PARKING_SLOT_UNAVAILABLE);
@@ -114,7 +114,7 @@ async function runParkingServiceTests() {
       try {
         await parkingService.checkAvailability({
           hubId: 'hub-1',
-          slotId: 'parking-1',
+          slotId: 'parking-H01-private-043',
           startTime: startIso,
           endTime: new Date(startDate.getTime() + 15 * 60 * 1000).toISOString(),
         });
@@ -126,7 +126,7 @@ async function runParkingServiceTests() {
       try {
         await parkingService.checkAvailability({
           hubId: 'hub-1',
-          slotId: 'parking-1',
+          slotId: 'parking-H01-private-043',
           startTime: new Date(now - 10 * 60 * 1000).toISOString(),
           endTime: endIso,
         });
@@ -137,12 +137,12 @@ async function runParkingServiceTests() {
       console.log('✅ Step 4: Rejected invalid duration (<30m) and past startTime');
     }
 
-    // 5. Create reservation on parking-1
+    // 5. Create reservation on parking-H01-private-043
     let bookingCode1 = '';
     let reservationId1 = '';
     {
       const reservation = await parkingService.createReservation(
-        { hubId: 'hub-1', slotId: 'parking-1', startTime: startIso, endTime: endIso },
+        { hubId: 'hub-1', slotId: 'parking-H01-private-043', startTime: startIso, endTime: endIso },
         student1.id
       );
       createdParkingIds.push(reservation.id);
@@ -171,22 +171,23 @@ async function runParkingServiceTests() {
     {
       const res = await parkingService.checkAvailability({
         hubId: 'hub-1',
-        slotId: 'parking-1',
+        slotId: 'parking-H01-private-043',
         startTime: startIso,
         endTime: endIso,
       });
       assert.equal(res.isAvailable, false);
       const alt = res as ParkingUnavailableAlternativeDto;
-      assert.equal(alt.conflictedSlot.slotNumber, 'P-01');
+      assert.equal(alt.conflictedSlot.slotNumber, 'P-H01-043');
       assert.ok(alt.alternatives.otherSlot);
       console.log('✅ Step 7: Returned alternative slot:', alt.alternatives.otherSlot?.slotNumber);
     }
 
+    const temporarilyBlockedPlainIds: string[] = [];
     // 8. Double-booking conflict + 50% Advance Quota enforcement
     {
       try {
         await parkingService.createReservation(
-          { hubId: 'hub-1', slotId: 'parking-1', startTime: startIso, endTime: endIso },
+          { hubId: 'hub-1', slotId: 'parking-H01-private-043', startTime: startIso, endTime: endIso },
           student2.id
         );
         assert.fail('Should throw 409 double booking');
@@ -195,12 +196,31 @@ async function runParkingServiceTests() {
         assert.equal(err.errorCode, ParkingErrorCode.PARKING_SCHEDULE_CONFLICT);
       }
 
+      // Temporarily limit plain hub-1 bays to 3 bays (P-H01-041, 043, 045) so 50% advance quota triggers cleanly at 2 bookings
+      const extraPlain = await prisma.parkingSpace.findMany({
+        where: {
+          hubId: 'hub-1',
+          status: ParkingSpaceStatus.AVAILABLE,
+          allocationType: { not: 'SHARED_ONLY' },
+          chargingPoint: null,
+          id: { notIn: ['parking-H01-private-041', 'parking-H01-private-043', 'parking-H01-private-045'] },
+        },
+        select: { id: true },
+      });
+      temporarilyBlockedPlainIds.push(...extraPlain.map((s) => s.id));
+      if (temporarilyBlockedPlainIds.length > 0) {
+        await prisma.parkingSpace.updateMany({
+          where: { id: { in: temporarilyBlockedPlainIds } },
+          data: { status: ParkingSpaceStatus.MAINTENANCE },
+        });
+      }
+
       const second = await parkingService.createReservation(
         { hubId: 'hub-1', startTime: startIso, endTime: endIso },
         student2.id
       );
       createdParkingIds.push(second.id);
-      assert.notEqual(second.slotId, 'parking-1');
+      assert.notEqual(second.slotId, 'parking-H01-private-043');
 
       try {
         await parkingService.createReservation(
@@ -211,6 +231,13 @@ async function runParkingServiceTests() {
       } catch (err: any) {
         assert.equal(err.statusCode, 409);
         assert.equal(err.errorCode, ParkingErrorCode.PARKING_ADVANCE_QUOTA_EXCEEDED);
+      } finally {
+        if (temporarilyBlockedPlainIds.length > 0) {
+          await prisma.parkingSpace.updateMany({
+            where: { id: { in: temporarilyBlockedPlainIds } },
+            data: { status: ParkingSpaceStatus.AVAILABLE },
+          });
+        }
       }
       console.log('✅ Step 8: Enforced double-booking conflict & 50% advance quota');
     }
@@ -232,7 +259,7 @@ async function runParkingServiceTests() {
       assert.ok(dbSession, 'ParkingSession must be persisted on checkIn');
       assert.equal(dbSession.status, ParkingSessionStatus.PARKED);
 
-      const spaceDuring = await prisma.parkingSpace.findUnique({ where: { id: 'parking-1' } });
+      const spaceDuring = await prisma.parkingSpace.findUnique({ where: { id: 'parking-H01-private-043' } });
       assert.equal(spaceDuring?.status, ParkingSpaceStatus.OCCUPIED);
 
       const earlyExitTime = new Date(startDate.getTime() + 20 * 60 * 1000);
@@ -245,7 +272,7 @@ async function runParkingServiceTests() {
       const dbResAfter = await prisma.parkingReservation.findUnique({
         where: { id: reservationId1 },
       });
-      const spaceAfter = await prisma.parkingSpace.findUnique({ where: { id: 'parking-1' } });
+      const spaceAfter = await prisma.parkingSpace.findUnique({ where: { id: 'parking-H01-private-043' } });
 
       assert.equal(dbSessionAfter?.status, ParkingSessionStatus.COMPLETED);
       assert.equal(dbResAfter?.status, ReservationStatus.COMPLETED);
@@ -253,7 +280,7 @@ async function runParkingServiceTests() {
 
       const recheck = await parkingService.checkAvailability({
         hubId: 'hub-1',
-        slotId: 'parking-1',
+        slotId: 'parking-H01-private-043',
         startTime: startIso,
         endTime: endIso,
       });
@@ -270,7 +297,7 @@ async function runParkingServiceTests() {
       const plainPark = await parkingService.createReservation(
         {
           hubId: 'hub-2',
-          slotId: 'parking-6',
+          slotId: 'parking-H02-private-043',
           startTime: slot3Start.toISOString(),
           endTime: slot3End.toISOString(),
         },
@@ -294,11 +321,11 @@ async function runParkingServiceTests() {
         assert.equal(err.errorCode, ChargingErrorCode.PARKING_SPACE_HAS_NO_CHARGER);
       }
 
-      // 10b. prepareCharging auto-reassigns P-B01 -> P-BE01 (charging-3)
+      // 10b. prepareCharging auto-reassigns P-H02-043 -> nearest free charger bay
       const prep = await parkingService.prepareChargingBooking(
         {
           hubId: 'hub-2',
-          slotId: 'parking-6',
+          slotId: 'parking-H02-private-043',
           startTime: slot3Start.toISOString(),
           endTime: slot3End.toISOString(),
         },
@@ -307,8 +334,8 @@ async function runParkingServiceTests() {
       assert.equal(prep.isAvailable, true);
       const prepOk = prep as PrepareChargingAvailableDto;
       assert.equal(prepOk.slotReassigned, true);
-      assert.equal(prepOk.resolvedSlot.id, 'parking-cp-3');
-      assert.equal(prepOk.resolvedCharger.id, 'charging-3');
+      assert.ok(prepOk.resolvedSlot.id.startsWith('parking-H02-private-'));
+      assert.ok(prepOk.resolvedCharger.id.startsWith('charging-H02-'));
       assert.ok(Array.isArray(prepOk.availableCandidates) && prepOk.availableCandidates.length >= 1);
       assert.equal(prepOk.availableCandidates[0]?.slot.id, prepOk.resolvedSlot.id);
       assert.equal(prepOk.availableCandidates[0]?.charger.id, prepOk.resolvedCharger.id);
@@ -337,8 +364,8 @@ async function runParkingServiceTests() {
         student1,
         new Date(slot3Start.getTime() + 1 * 60 * 1000)
       );
-      const spaceCheckIn = await prisma.parkingSpace.findUnique({ where: { id: 'parking-cp-3' } });
-      const chargerCheckIn = await prisma.chargingPoint.findUnique({ where: { id: 'charging-3' } });
+      const spaceCheckIn = await prisma.parkingSpace.findUnique({ where: { id: prepOk.resolvedSlot.id } });
+      const chargerCheckIn = await prisma.chargingPoint.findUnique({ where: { id: prepOk.resolvedCharger.id } });
       assert.equal(spaceCheckIn?.status, ParkingSpaceStatus.OCCUPIED);
       assert.equal(chargerCheckIn?.status, ChargingPointStatus.OCCUPIED);
 
@@ -362,17 +389,17 @@ async function runParkingServiceTests() {
         student1,
         new Date(slot3Start.getTime() + 45 * 60 * 1000)
       );
-      const chargerAfterStop = await prisma.chargingPoint.findUnique({ where: { id: 'charging-3' } });
+      const chargerAfterStop = await prisma.chargingPoint.findUnique({ where: { id: prepOk.resolvedCharger.id } });
       assert.equal(chargerAfterStop?.status, ChargingPointStatus.OCCUPIED);
 
-      // Now exit parking -> frees BOTH parking-cp-3 and charging-3 back to AVAILABLE!
+      // Now exit parking -> frees BOTH space and charger back to AVAILABLE!
       await parkingService.endParking(
         chgReq.parkingBookingCode,
         student1,
         new Date(slot3Start.getTime() + 50 * 60 * 1000)
       );
-      const spaceAfterEnd = await prisma.parkingSpace.findUnique({ where: { id: 'parking-cp-3' } });
-      const chargerAfterEnd = await prisma.chargingPoint.findUnique({ where: { id: 'charging-3' } });
+      const spaceAfterEnd = await prisma.parkingSpace.findUnique({ where: { id: prepOk.resolvedSlot.id } });
+      const chargerAfterEnd = await prisma.chargingPoint.findUnique({ where: { id: prepOk.resolvedCharger.id } });
       assert.equal(spaceAfterEnd?.status, ParkingSpaceStatus.AVAILABLE);
       assert.equal(chargerAfterEnd?.status, ChargingPointStatus.AVAILABLE);
 
@@ -383,8 +410,8 @@ async function runParkingServiceTests() {
         {
           hubId: 'hub-2',
           fromParkingFlow: true,
-          slotId: 'parking-cp-3',
-          chargerId: 'charging-3',
+          slotId: prepOk.resolvedSlot.id,
+          chargerId: prepOk.resolvedCharger.id,
           startTime: holdStart.toISOString(),
           endTime: holdEnd.toISOString(),
         },
@@ -418,7 +445,7 @@ async function runParkingServiceTests() {
       const faultRes = await parkingService.createReservation(
         {
           hubId: 'hub-3',
-          slotId: 'parking-9',
+          slotId: 'parking-H03-private-043',
           startTime: faultStart.toISOString(),
           endTime: faultEnd.toISOString(),
         },
@@ -426,16 +453,19 @@ async function runParkingServiceTests() {
       );
       createdParkingIds.push(faultRes.id);
 
-      const resolution = await parkingService.handleBayFault('parking-9', {
+      const resolution = await parkingService.handleBayFault('parking-H03-private-043', {
         reason: 'Sensor failure',
       });
       assert.equal(resolution.status, ParkingSpaceStatus.MAINTENANCE);
       assert.equal(resolution.affectedReservationsCount, 1);
       assert.equal(resolution.resolutions[0]?.reallocated, true);
-      assert.equal(resolution.resolutions[0]?.newSlotId, 'parking-10');
+      assert.ok(
+        resolution.resolutions[0]?.newSlotId &&
+          resolution.resolutions[0].newSlotId !== 'parking-H03-private-043'
+      );
 
       await prisma.parkingSpace.update({
-        where: { id: 'parking-9' },
+        where: { id: 'parking-H03-private-043' },
         data: { status: ParkingSpaceStatus.AVAILABLE },
       });
       console.log('✅ Step 11: Bay fault reallocation verified on PostgreSQL');
@@ -451,7 +481,7 @@ async function runParkingServiceTests() {
           hubId: 'hub-1',
           startTime: bStart.toISOString(),
           endTime: bEnd.toISOString(),
-          chargerId: 'charging-1',
+          chargerId: 'charging-H01-002',
         },
         student2.id,
         new Date(now)
@@ -472,7 +502,7 @@ async function runParkingServiceTests() {
       }
       await chargingService.cancelSession(bundle.sessionId, student2, new Date(now));
 
-      // Use Case B DIRECT_PARKING on charger-2 (P-E02), 3.5h duration -> extend +1h (>4h cap) rejected!
+      // Use Case B DIRECT_PARKING on charging-H01-016, 3.5h duration -> extend +1h (>4h cap) rejected!
       const pStart = new Date(baseMs + 4 * 60 * 60 * 1000);
       const pEnd = new Date(baseMs + 7.5 * 60 * 60 * 1000);
       const cStart = new Date(baseMs + 4.5 * 60 * 60 * 1000);
@@ -485,7 +515,7 @@ async function runParkingServiceTests() {
           parkingEndTime: pEnd.toISOString(),
           startTime: cStart.toISOString(),
           endTime: cEnd.toISOString(),
-          chargerId: 'charging-2',
+          chargerId: 'charging-H01-016',
         },
         student1.id,
         new Date(now)
@@ -518,13 +548,13 @@ async function runParkingServiceTests() {
         (err: any) => err.errorCode === ChargingErrorCode.CHARGING_SCHEDULE_RECONFIRM_REQUIRED
       );
 
-      // Occupy charging-2 in moved window so whole-hub change-time switches paired slot/charger -> charging-1 / parking-cp-1
+      // Occupy charging-H01-016 in moved window so whole-hub change-time switches paired slot/charger
       const blocker2 = await chargingService.createChargingRequest(
         {
           hubId: 'hub-1',
           startTime: movedStart.toISOString(),
           endTime: movedEnd.toISOString(),
-          chargerId: 'charging-2',
+          chargerId: 'charging-H01-016',
         },
         student2.id,
         new Date(now)
@@ -545,19 +575,40 @@ async function runParkingServiceTests() {
         student1,
         new Date(now)
       );
-      assert.equal(changed.slotId, 'parking-cp-1');
+      assert.notEqual(changed.slotId, 'parking-H01-private-016');
       const movedChg = await prisma.chargingReservation.findUniqueOrThrow({
         where: { id: directB.reservationId },
       });
-      assert.equal(movedChg.chargingPointId, 'charging-1');
+      assert.notEqual(movedChg.chargingPointId, 'charging-H01-016');
 
-      // 1.A.5: Fault on parking-cp-1 when charging-2 is ALSO occupied in [movedStart, movedEnd]:
-      // DIRECT_PARKING falls back to regular plain slot (e.g. parking-1/2), cancelling only charging!
+      // 1.A.5: Temporarily mark other AVAILABLE hub-1 chargers MAINTENANCE to test fallback to plain bay
+      const otherAvailChargers = await prisma.chargingPoint.findMany({
+        where: {
+          hubId: 'hub-1',
+          status: ChargingPointStatus.AVAILABLE,
+          id: { not: movedChg.chargingPointId },
+        },
+        select: { id: true },
+      });
+      const otherAvailIds = otherAvailChargers.map((c) => c.id);
+      if (otherAvailIds.length > 0) {
+        await prisma.chargingPoint.updateMany({
+          where: { id: { in: otherAvailIds } },
+          data: { status: ChargingPointStatus.MAINTENANCE },
+        });
+      }
+
       const faultResDirect = await parkingService.handleBayFault(
-        'parking-cp-1',
+        changed.slotId,
         { reason: 'Charger bay fault fallback test' },
         new Date(now)
       );
+      if (otherAvailIds.length > 0) {
+        await prisma.chargingPoint.updateMany({
+          where: { id: { in: otherAvailIds } },
+          data: { status: ChargingPointStatus.AVAILABLE },
+        });
+      }
       assert.ok(faultResDirect.resolutions.length >= 1);
       const directResolution = faultResDirect.resolutions.find(
         (r) => r.bookingCode === directB.parkingBookingCode
@@ -565,27 +616,25 @@ async function runParkingServiceTests() {
       assert.ok(directResolution, 'Expected bay fault resolution for directB');
       assert.equal(directResolution.reallocated, true);
       assert.equal(directResolution.chargingCancelledFallback, true);
-      assert.ok(directResolution.newSlotId !== 'parking-cp-1');
+      assert.ok(directResolution.newSlotId !== changed.slotId);
 
       const dbChgCancelled = await prisma.chargingReservation.findUniqueOrThrow({
         where: { id: directB.reservationId },
       });
       const dbCharger1Fault = await prisma.chargingPoint.findUniqueOrThrow({
-        where: { id: 'charging-1' },
+        where: { id: movedChg.chargingPointId },
       });
       assert.equal(dbChgCancelled.status, ReservationStatus.CANCELLED);
       assert.equal(dbCharger1Fault.status, ChargingPointStatus.MAINTENANCE);
 
-      // Reset parking-cp-1 & charging-1 back for cleanup + Step 13
       await prisma.parkingSpace.update({
-        where: { id: 'parking-cp-1' },
+        where: { id: changed.slotId },
         data: { status: ParkingSpaceStatus.AVAILABLE },
       });
       await prisma.chargingPoint.update({
-        where: { id: 'charging-1' },
-        data: { status: ChargingPointStatus.OPERATIONAL },
+        where: { id: movedChg.chargingPointId },
+        data: { status: ChargingPointStatus.AVAILABLE },
       });
-      // And cancel blocker2 cleanly
       await chargingService.cancelSession(blocker2.sessionId, student2, new Date(now));
 
       console.log('✅ Step 12: 1.A.1 bundle guard, 1.A.3 4h cap/reconfirm/whole-hub reschedule & 1.A.5 fault fallback passed');
@@ -611,22 +660,20 @@ async function runParkingServiceTests() {
       where: {
         id: {
           in: [
-            'parking-1',
-            'parking-2',
-            'parking-6',
-            'parking-9',
-            'parking-10',
-            'parking-cp-1',
-            'parking-cp-2',
-            'parking-cp-3',
+            'parking-H01-private-002',
+            'parking-H01-private-016',
+            'parking-H01-private-043',
+            'parking-H02-private-016',
+            'parking-H02-private-043',
+            'parking-H03-private-043',
           ],
         },
       },
       data: { status: ParkingSpaceStatus.AVAILABLE },
     });
     await prisma.chargingPoint.updateMany({
-      where: { id: { in: ['charging-1', 'charging-2', 'charging-3'] } },
-      data: { status: ChargingPointStatus.OPERATIONAL },
+      where: { id: { in: ['charging-H01-002', 'charging-H01-016', 'charging-H02-016'] } },
+      data: { status: ChargingPointStatus.AVAILABLE },
     });
     await prisma.$disconnect();
   }

@@ -122,19 +122,19 @@ async function runHttpAndSwaggerTests() {
       token: student1Token,
     });
     assert.equal(slotsRes.status, 200);
-    assert.equal(slotsRes.body.data.some((s: any) => s.id === 'parking-cp-5'), false);
+    assert.equal(slotsRes.body.data.some((s: any) => s.id === 'parking-H03-private-016'), false);
 
-    // Prepare charging auto-reassigns P-C02 -> P-CE01 (CP-C01)
+    // Prepare charging auto-reassigns P-H03-043 -> nearest free charger bay
     const prepRes = await requestJson(
       baseUrl,
-      `/api/v1/parking/prepare-charging?hubId=hub-3&slotId=parking-10&startTime=${encodeURIComponent(startIso)}&endTime=${encodeURIComponent(endIso)}`,
+      `/api/v1/parking/prepare-charging?hubId=hub-3&slotId=parking-H03-private-043&startTime=${encodeURIComponent(startIso)}&endTime=${encodeURIComponent(endIso)}`,
       { token: student1Token }
     );
     assert.equal(prepRes.status, 200);
     assert.equal(prepRes.body.data.isAvailable, true);
     assert.equal(prepRes.body.data.slotReassigned, true);
-    assert.equal(prepRes.body.data.resolvedSlot.id, 'parking-cp-5');
-    assert.equal(prepRes.body.data.resolvedCharger.id, 'charging-5');
+    assert.ok(String(prepRes.body.data.resolvedSlot.id).startsWith('parking-H03-private-'));
+    assert.ok(String(prepRes.body.data.resolvedCharger.id).startsWith('charging-H03-'));
 
     // Bad bookingCode -> 404
     const badCodeRes = await requestJson(baseUrl, '/api/v1/charging/requests', {
@@ -272,7 +272,7 @@ async function runHttpAndSwaggerTests() {
     const fleetBadBat = await requestJson(baseUrl, '/api/v1/charging/fleet-requests', {
       method: 'POST',
       token: hubOpToken,
-      body: { vehicleId: 'vehicle-5', hubId: 'hub-1', batterySoc: 65 },
+      body: { vehicleId: 'vehicle-H01-013', hubId: 'hub-1', batterySoc: 65 },
     });
     assert.equal(fleetBadBat.status, 400);
     assert.equal(fleetBadBat.body?.code, ChargingErrorCode.VEHICLE_BATTERY_NOT_ELIGIBLE);
@@ -280,7 +280,7 @@ async function runHttpAndSwaggerTests() {
     const fleetCreate = await requestJson(baseUrl, '/api/v1/charging/fleet-requests', {
       method: 'POST',
       token: hubOpToken,
-      body: { vehicleId: 'vehicle-5', hubId: 'hub-1', batterySoc: 22, targetBattery: 85 },
+      body: { vehicleId: 'vehicle-H01-013', hubId: 'hub-1', batterySoc: 22, targetBattery: 85, force: true },
     });
     assert.equal(fleetCreate.status, 201);
     const fleetSessionCode: string = fleetCreate.body.data.sessionId;
@@ -296,11 +296,11 @@ async function runHttpAndSwaggerTests() {
     const fleetPlug = await requestJson(
       baseUrl,
       `/api/v1/charging/fleet-queue/${fleetSessionCode}/plug-in`,
-      { method: 'POST', token: hubOpToken, body: {} }
+      { method: 'POST', token: hubOpToken, body: { chargerId: 'charging-H01-016' } }
     );
     assert.equal(fleetPlug.status, 200);
     assert.equal(fleetPlug.body.data.status, 'CHARGING');
-    assert.equal(fleetPlug.body.data.chargerId, 'charging-2');
+    assert.equal(fleetPlug.body.data.chargerId, 'charging-H01-016');
 
     const fleetStop = await requestJson(
       baseUrl,
@@ -326,6 +326,8 @@ async function runHttpAndSwaggerTests() {
     assert.equal(bundleReq.status, 201);
     const bundleChgCode = bundleReq.body.data.sessionId;
     const bundlePkCode = bundleReq.body.data.parkingBookingCode;
+    const step6SlotId = bundleReq.body.data.slotId as string;
+    const step6ChargerId = bundleReq.body.data.chargerId as string;
     createdChargingIds.push(bundleReq.body.data.reservationId);
     createdParkingIds.push(bundleReq.body.data.parkingReservationId);
 
@@ -371,11 +373,11 @@ async function runHttpAndSwaggerTests() {
 
     // 1.A.3: Use Case B DIRECT_PARKING change-time requires charging reconfirmation -> 400 then 200
     await prisma.chargingPoint.update({
-      where: { id: 'charging-5' },
-      data: { status: ChargingPointStatus.OPERATIONAL },
+      where: { id: step6ChargerId },
+      data: { status: ChargingPointStatus.AVAILABLE },
     });
     await prisma.parkingSpace.update({
-      where: { id: 'parking-cp-5' },
+      where: { id: step6SlotId },
       data: { status: ParkingSpaceStatus.AVAILABLE },
     });
 
@@ -450,20 +452,38 @@ async function runHttpAndSwaggerTests() {
       });
     }
     await prisma.parkingSpace.updateMany({
-      where: { id: { in: ['parking-10', 'parking-cp-2', 'parking-cp-5'] } },
+      where: {
+        id: {
+          in: [
+            'parking-H03-private-043',
+            'parking-H01-private-016',
+            'parking-H03-private-001',
+            'parking-H03-private-002',
+            'parking-H03-private-016',
+          ],
+        },
+      },
       data: { status: ParkingSpaceStatus.AVAILABLE },
     });
     await prisma.chargingPoint.updateMany({
-      where: { id: { in: ['charging-2', 'charging-5'] } },
-      data: { status: ChargingPointStatus.OPERATIONAL },
+      where: {
+        id: {
+          in: ['charging-H01-016', 'charging-H03-001', 'charging-H03-002', 'charging-H03-016'],
+        },
+      },
+      data: { status: ChargingPointStatus.AVAILABLE },
     });
     await prisma.vehicle.update({
-      where: { id: 'vehicle-5' },
+      where: { id: 'vehicle-H01-013' },
       data: {
         status: VehicleStatus.AVAILABLE,
-        currentBatterySoc: 68.0,
-        currentParkingSpaceId: null,
+        currentBatterySoc: 70.0,
+        currentParkingSpaceId: 'parking-H01-fleet-013',
       },
+    });
+    await prisma.parkingSpace.update({
+      where: { id: 'parking-H01-fleet-013' },
+      data: { status: ParkingSpaceStatus.OCCUPIED },
     });
     await prisma.$disconnect();
   }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 // ADDED: Anchor default charging start time to accelerated simulation clock
 import { simNowMs } from '../../services/clockService.js';
 import { NoteCard, PageBody, PageHeading } from '../../components/student/Blocks.jsx';
@@ -10,6 +11,7 @@ import Icon from '../../components/ui/Icon.jsx';
 import SelectField from '../../components/ui/SelectField.jsx';
 import TextField from '../../components/ui/TextField.jsx';
 import Toast from '../../components/ui/Toast.jsx';
+import useSocketRefresh from '../../hooks/useSocketRefresh.js';
 import {
   PORT_HOLD_MINUTES,
   PortTakenError,
@@ -54,6 +56,18 @@ export default function UI09ChargingRequestPage() {
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
+  const [realtimeTick, setRealtimeTick] = useState(0);
+
+  useSocketRefresh(
+    [
+      SOCKET_EVENTS.CHARGING_UPDATED,
+      SOCKET_EVENTS.CHARGING_STATION_STATUS_CHANGED,
+      SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED,
+      SOCKET_EVENTS.PARKING_UPDATED,
+      SOCKET_EVENTS.HUB_RESOURCES_UPDATED,
+    ],
+    () => setRealtimeTick((t) => t + 1)
+  );
 
   const load = useCallback(async () => {
     setStatus('loading');
@@ -80,7 +94,7 @@ export default function UI09ChargingRequestPage() {
     }
 
     const controller = new AbortController();
-    setAvailability({ status: 'loading', data: null, error: null });
+    setAvailability((prev) => (prev.status === 'ready' ? prev : { status: 'loading', data: null, error: null }));
 
     checkChargingAvailability(
       { hubId, start: window.start, end: window.end },
@@ -115,7 +129,7 @@ export default function UI09ChargingRequestPage() {
       });
 
     return () => controller.abort();
-  }, [hubId, window?.start, window?.end]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hubId, window?.start, window?.end, realtimeTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const hub = hubs.find((h) => h.id === hubId) ?? null;
 

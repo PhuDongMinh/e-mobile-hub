@@ -3,6 +3,7 @@ import {
   ChargingSessionStatus,
   ReservationStatus,
 } from '@e-mobile-hub/shared/domain/enum';
+import type { ChargingPolicyParameters } from './charging-policy.dto.js';
 
 export type ChargingVehicleSource = 'MY_EV' | 'HUB_VEHICLE';
 
@@ -13,7 +14,7 @@ export interface ChargingPoint {
   code: string; // Charging point code at the Hub (e.g., CP-01)
   model?: string | null;
   maxPowerKw: number;
-  status: ChargingPointStatus; // default: 'OPERATIONAL'
+  status: ChargingPointStatus; // default: 'AVAILABLE'
   // ADDED: live busy flag derived from active charging sessions / reservations
   busy?: boolean;
   createdAt: Date;
@@ -34,7 +35,7 @@ export interface ChargingReservation {
   port?: number | null;
   batteryStart?: number | null;
   targetBattery?: number | null;
-  leaveBy?: string | null;
+  isForced?: boolean;
   allocatedPowerKw: number; // default: 0.00
   status: ReservationStatus; // CONFIRMED (port hold) -> CHECKED_IN (plugged in) -> COMPLETED / CANCELLED / EXPIRED
   startTime: Date; // Assigned / hold start time
@@ -62,11 +63,9 @@ export interface SmartChargingPolicy {
   id: string;
   hubId?: string | null; // NULL = Network-wide; HAS ID = Specific to this Hub
   name: string;
-  parameters: any;
+  parameters: ChargingPolicyParameters;
+  priorityRank?: number | null; // 1 = highest priority (active custom policies), 999 = POL-001, null = inactive
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
-
-// [DEPRECATED / REMOVED]: ConnectorType & ConnectorStatus were merged/removed in shared/src/domain/enum.ts
-// export interface ChargingConnector { ... }

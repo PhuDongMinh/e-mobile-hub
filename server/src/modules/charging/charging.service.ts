@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { isChargerOnline } from '@e-mobile-hub/shared/charging/policy';
 // ADDED: Use shared accelerated systemClock for charging reservations, holds & session sweeps
 import { systemClock } from '../../core/time/system-clock.js';
 import {
@@ -21,6 +22,7 @@ import {
   SystemErrorCode,
 } from '@e-mobile-hub/shared/domain/error-codes';
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
+import type { TripAutoChargingSummaryDto } from '../bookings/trips/trip.dto.js';
 import { AuthUserPayload } from '../../core/auth/auth.middleware.js';
 import { chargingPolicy, noShowPolicy, parkingPolicy } from '../../core/configs/config.js';
 import {
@@ -29,27 +31,47 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../core/errors/app.error.js';
+import { generateUniqueEntityCode } from '../../core/utils/code-generator.util.js';
 import {
   buildPaginationMeta,
   PaginatedResultDto,
 } from '../../core/utils/pagination.util.js';
 import {
-  addMinutes,
-  diffInMinutes,
-  extractTimezoneOffset,
   formatIsoWithOffset,
   isAfter,
   isBefore,
   parseIsoInstantStrict,
   subMinutes,
+  addMinutes,
+  diffInMinutes,
+  extractTimezoneOffset,
 } from '../../core/utils/time.util.js';
 import { executeBayFaultReallocation } from '../parking/bay-fault.helper.js';
 import type { BayFaultResolutionDto } from '../parking/parking.dto.js';
 import type { ParkingReservation, ParkingSession, ParkingSpace } from '../parking/parking.model.js';
 import type { IParkingRepository } from '../parking/repository/parking.repo.js';
-import { resolveActivePolicyFromList } from './charging-policy.service.js';
+import type { Vehicle, VehicleType } from '../vehicles/vehicle.model.js';
 import {
+  allocateHubChargingPower,
+  estimateBatterySocProgress,
+  type HubPowerAllocationResult,
+  type HubPowerSessionInput,
+  resolveBatteryCapacityKwh,
+  resolveHardwareCapKw,
+  resolveVehicleMaxChargingPowerKw,
+} from './charging-physics.util.js';
+import {
+  computeFleetQueuePriority,
+  resolveActivePolicyFromList,
+} from './charging-policy.service.js';
+import {
+  type BatchFleetChargingRequestDto,
+  type BatchFleetChargingResponseDto,
+  type BatchFleetPlugInRequestDto,
+  type BatchFleetPlugInResponseDto,
+  type BayAwaitingClearDto,
   CancelChargingResponseDto,
+  CancelFleetQueueResponseDto,
   ChargerOptionDto,
   ChargingAvailabilityQueryDto,
   ChargingAvailabilityResponseDto,
@@ -57,6 +79,7 @@ import {
   ChargingPolicyDetailDto,
   ChargingSessionDetailDto,
   ChargingSessionListItemDto,
+  type ClearBayResponseDto,
   CreateFleetChargingRequestDto,
   FleetPlugInRequestDto,
   FleetQueueItemDto,
@@ -117,11 +140,26 @@ export class ChargingService {
   }
 
   private isUsableCharger(charger: ChargingPoint): boolean {
-    return (
-      charger.status !== ChargingPointStatus.FAULTED &&
-      charger.status !== ChargingPointStatus.MAINTENANCE &&
-      charger.status !== ChargingPointStatus.OFFLINE
-    );
+    return isChargerOnline(charger.status);
+  }
+
+  private isBayCompatibleForFleetVehicle(
+    charger: ChargingPoint,
+    space: ParkingSpace | null,
+    vehicleCategory?: VehicleCategory | string | null
+  ): boolean {
+    if (!this.isUsableCharger(charger) || !space) return false;
+    if (space.hubId !== charger.hubId) return false;
+    if (
+      space.status === ParkingSpaceStatus.MAINTENANCE ||
+      space.allocationType === SpaceAllocationType.PRIVATE_ONLY
+    ) {
+      return false;
+    }
+    if (vehicleCategory && space.allowedVehicleType !== vehicleCategory) {
+      return false;
+    }
+    return true;
   }
 
   private validateChargingWindow(
@@ -186,28 +224,19 @@ export class ChargingService {
   }
 
   private async generateUniqueChargingCode(): Promise<string> {
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const num = Math.floor(1000 + Math.random() * 9000);
-      const code = `CHG-${num}`;
-      const existing = await this.chargingRepo.findReservationByIdOrCode(code);
-      if (!existing) return code;
-    }
-    return `CHG-${Date.now().toString().slice(-6)}`;
+    return generateUniqueEntityCode({
+      prefix: 'CHG',
+      length: 6,
+      exists: async (code) => Boolean(await this.chargingRepo.findReservationByIdOrCode(code)),
+    });
   }
 
   private async generateUniqueParkingCode(): Promise<string> {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    for (let attempt = 0; attempt < 10; attempt++) {
-      let suffix = '';
-      const bytes = crypto.randomBytes(6);
-      for (let i = 0; i < 6; i++) {
-        suffix += chars.charAt((bytes[i] ?? 0) % chars.length);
-      }
-      const code = `PK-${suffix}`;
-      const existing = await this.parkingRepo.findReservationByCode(code);
-      if (!existing) return code;
-    }
-    return `PK-${Date.now().toString().slice(-6)}`;
+    return generateUniqueEntityCode({
+      prefix: 'PK',
+      length: 6,
+      exists: async (code) => Boolean(await this.parkingRepo.findReservationByCode(code)),
+    });
   }
 
   private resolveBookingCode(reservation: ChargingReservation): string {
@@ -853,8 +882,11 @@ export class ChargingService {
       port: portNumber,
       batteryStart: null,
       targetBattery: null,
-      leaveBy: null,
-      allocatedPowerKw: chosenCharger.maxPowerKw,
+      isForced: false,
+      allocatedPowerKw: resolveHardwareCapKw(
+        chosenCharger.maxPowerKw,
+        resolveVehicleMaxChargingPowerKw(dto.vehicleCategory || VehicleCategory.E_MOTORCYCLE)
+      ),
       status: ReservationStatus.CONFIRMED,
       startTime: chargingStart,
       endTime: chargingEnd,
@@ -1004,6 +1036,25 @@ export class ChargingService {
     const offset = reservation.timezoneOffset || '+07:00';
     const isMyEv = reservation.source === 'MY_EV';
 
+    let liveEnergyKwh = session?.totalEnergyKwh ?? null;
+    let liveCurrentBattery = session?.currentBattery ?? reservation.batteryStart ?? null;
+    if (session && session.status === ChargingSessionStatus.CHARGING) {
+      let batteryCapacityKwh = 3.9;
+      if (reservation.vehicleId) {
+        const vehicle = await this.chargingRepo.findVehicleById(reservation.vehicleId);
+        const types = vehicle ? await this.chargingRepo.findVehicleTypes() : [];
+        const vt = types.find((t) => t.id === vehicle?.vehicleTypeId) ?? null;
+        batteryCapacityKwh = resolveBatteryCapacityKwh(vt?.category, vt?.batteryCapacityKwh);
+      } else if (linkedParking) {
+        batteryCapacityKwh = resolveBatteryCapacityKwh(linkedParking.vehicleCategory);
+      }
+      const progress = this.computeSessionProgress(reservation, session, batteryCapacityKwh, now);
+      liveEnergyKwh = Number(progress.nextTotalEnergyKwh.toFixed(2));
+      if (!isMyEv) {
+        liveCurrentBattery = progress.nextSocPercent;
+      }
+    }
+
     let noteTone: 'success' | 'neutral' | 'danger' = 'neutral';
     let noteTitle = '';
     let noteDesc = '';
@@ -1067,7 +1118,7 @@ export class ChargingService {
       battery: isMyEv
         ? null
         : {
-            current: session?.currentBattery ?? reservation.batteryStart ?? null,
+            current: liveCurrentBattery,
             start: reservation.batteryStart ?? null,
             target: reservation.targetBattery ?? chargingPolicy.targetBattery,
             statusText: `Target ${reservation.targetBattery ?? chargingPolicy.targetBattery}%`,
@@ -1094,7 +1145,8 @@ export class ChargingService {
         title: noteTitle,
         description: noteDesc,
       },
-      totalEnergyKwh: session?.totalEnergyKwh ?? null,
+      totalEnergyKwh: liveEnergyKwh,
+      allocatedPowerKw: reservation.allocatedPowerKw ?? null,
     };
   }
 
@@ -1220,6 +1272,8 @@ export class ChargingService {
       newChargingSession,
     });
 
+    await this.rebalanceHubChargingPower(reservation.hubId, now);
+
     // ADDED: Emit realtime charging & hub resource updates after plug-in commit
     this.emitChargingRealtime(reservation.hubId, {
       action: 'plugged_in',
@@ -1258,19 +1312,16 @@ export class ChargingService {
     }
 
     const startedMs = new Date(session.startedAt).getTime();
-    const elapsedMs = Math.max(0, now.getTime() - startedMs);
-    const chargedDurationMinutes = Math.max(1, Math.round(elapsedMs / 60_000));
-    const powerKw = reservation.allocatedPowerKw || 7.0;
-    const totalEnergyKwh = Number(((chargedDurationMinutes / 60) * powerKw).toFixed(2));
-
-    let finalBattery: number | null = null;
-    if (reservation.source !== 'MY_EV' && reservation.batteryStart != null) {
-      const target = reservation.targetBattery ?? chargingPolicy.targetBattery;
-      const percentGained = Math.floor(
-        elapsedMs / (chargingPolicy.simulatedSecondsPerPercent * 1000)
-      );
-      finalBattery = Math.min(target, reservation.batteryStart + percentGained);
-    }
+    const totalElapsedMs = Math.max(0, now.getTime() - startedMs);
+    const chargedDurationMinutes = Math.max(1, Math.round(totalElapsedMs / 60_000));
+    const checkpointMs = new Date(session.updatedAt ?? session.startedAt).getTime();
+    const segmentElapsedMs = Math.max(0, now.getTime() - checkpointMs);
+    const powerKw = reservation.allocatedPowerKw ?? 0;
+    const segmentEnergy = Math.max(0, powerKw) * (segmentElapsedMs / 3_600_000);
+    const totalEnergyKwh = Number(
+      ((session.totalEnergyKwh ?? 0) + segmentEnergy).toFixed(2)
+    );
+    const finalBattery: number | null = null;
 
     const [charger, linkedParking] = await Promise.all([
       this.chargingRepo.findChargerById(reservation.chargingPointId),
@@ -1320,6 +1371,8 @@ export class ChargingService {
       finalBattery,
       totalEnergyKwh,
     });
+
+    await this.rebalanceHubChargingPower(reservation.hubId, now);
 
     // ADDED: Emit realtime charging & hub resource updates after stop commit
     this.emitChargingRealtime(reservation.hubId, {
@@ -1683,6 +1736,151 @@ export class ChargingService {
     return this.getSessionDetail(chargingCode, actor, now);
   }
 
+  private computeSessionProgress(
+    reservation: ChargingReservation,
+    session: ChargingSession,
+    batteryCapacityKwh: number,
+    now: Date
+  ) {
+    const checkpointMs = new Date(session.updatedAt ?? session.startedAt).getTime();
+    const elapsedMs = Math.max(0, now.getTime() - checkpointMs);
+    const isMyEv = reservation.source === 'MY_EV';
+    return estimateBatterySocProgress({
+      elapsedMs,
+      allocatedPowerKw: reservation.allocatedPowerKw ?? 0,
+      startingTotalEnergyKwh: session.totalEnergyKwh ?? 0,
+      batteryStartSoc: isMyEv ? 0 : (reservation.batteryStart ?? 0),
+      targetBatterySoc: isMyEv ? 100 : (reservation.targetBattery ?? chargingPolicy.targetBattery),
+      batteryCapacityKwh: isMyEv ? 1000 : batteryCapacityKwh,
+      speedMultiplier: isMyEv ? 1 : chargingPolicy.simulationSpeedMultiplier,
+    });
+  }
+
+  /**
+   * Event-triggered Hub Dynamic Power Sharing (Constrained Weighted Water-Filling + Piecewise Checkpointing).
+   * Checkpoints accumulated energy onto every active session before updating `allocatedPowerKw`
+   * so mid-session throttling never causes battery % or kWh jumps.
+   */
+  async rebalanceHubChargingPower(
+    hubId: string,
+    now: Date = systemClock.now()
+  ): Promise<HubPowerAllocationResult | null> {
+    const hub = await this.chargingRepo.findHubById(hubId);
+    if (!hub) return null;
+
+    const activeRecords = await this.chargingRepo.findActiveChargingForRebalance(hubId);
+    if (activeRecords.length === 0) {
+      return allocateHubChargingPower(hub.maxHubPowerKw ?? 40.0, []);
+    }
+
+    const fleetVehicleIds = [
+      ...new Set(
+        activeRecords
+          .filter((r) => r.reservation.source === 'HUB_VEHICLE' && r.reservation.vehicleId)
+          .map((r) => r.reservation.vehicleId!)
+      ),
+    ];
+
+    const [policy, departureDeadlines] = await Promise.all([
+      this.resolveEffectivePolicy(hubId, now),
+      fleetVehicleIds.length > 0
+        ? this.chargingRepo.findVehicleDepartureDeadlines(fleetVehicleIds, now)
+        : Promise.resolve(new Map<string, Date>()),
+    ]);
+
+    const powerInputs: HubPowerSessionInput[] = activeRecords.map((rec) => {
+      const r = rec.reservation;
+      const batteryCapacity = resolveBatteryCapacityKwh(
+        rec.vehicleType?.category ?? rec.linkedParking?.vehicleCategory ?? rec.space?.allowedVehicleType,
+        rec.vehicleType?.batteryCapacityKwh
+      );
+      const progress = this.computeSessionProgress(r, rec.session, batteryCapacity, now);
+      let priorityScore: number | null = null;
+      let isBelowThreshold = false;
+      if (r.source === 'HUB_VEHICLE') {
+        const depTime = r.vehicleId ? (departureDeadlines.get(r.vehicleId) ?? null) : null;
+        const computed = computeFleetQueuePriority(
+          {
+            batteryPercent: progress.nextSocPercent,
+            departureTime: depTime,
+            createdAt: new Date(r.createdAt),
+            isForced: Boolean(r.isForced),
+          },
+          policy,
+          now
+        );
+        priorityScore = computed.priorityScore;
+        isBelowThreshold = computed.isBelowThreshold;
+      }
+
+      const category =
+        rec.vehicleType?.category ??
+        rec.linkedParking?.vehicleCategory ??
+        rec.space?.allowedVehicleType ??
+        null;
+
+      return {
+        reservationId: r.id,
+        source: String(r.source ?? 'MY_EV'),
+        vehicleCategory: category,
+        chargerMaxPowerKw: rec.charger?.maxPowerKw ?? 7.0,
+        vehicleMaxChargingPowerKw: rec.vehicleType?.maxChargingPowerKw ?? null,
+        isForced: Boolean(r.isForced),
+        isBelowThreshold,
+        priorityScore,
+      };
+    });
+
+    const allocation = allocateHubChargingPower(hub.maxHubPowerKw ?? 40.0, powerInputs);
+
+    const checkpointUpdates = activeRecords.map((rec) => {
+      const r = rec.reservation;
+      const category =
+        rec.vehicleType?.category ??
+        rec.linkedParking?.vehicleCategory ??
+        rec.space?.allowedVehicleType ??
+        null;
+      const capacityKwh = resolveBatteryCapacityKwh(category, rec.vehicleType?.batteryCapacityKwh);
+      const progress = this.computeSessionProgress(r, rec.session, capacityKwh, now);
+      const nextKw = allocation.allocations.get(r.id)?.allocatedPowerKw ?? r.allocatedPowerKw;
+      const isMyEv = r.source === 'MY_EV';
+
+      return {
+        reservationId: r.id,
+        sessionId: rec.session.id,
+        allocatedPowerKw: nextKw,
+        totalEnergyKwh: progress.nextTotalEnergyKwh,
+        currentBattery: isMyEv ? null : progress.nextSocPercent,
+        updatedAt: now,
+      };
+    });
+
+    await this.chargingRepo.applyPowerAllocationCheckpointsTx(checkpointUpdates);
+    return allocation;
+  }
+
+  /**
+   * Rebalances active sessions across one Hub (or all Hubs with live sessions when hubId is null)
+   * immediately when SmartChargingPolicy rules/ranks/schedules change (EC-01).
+   */
+  async rebalanceActiveHubsOnPolicyChange(
+    hubId?: string | null,
+    now: Date = systemClock.now()
+  ): Promise<void> {
+    const targetHubIds = hubId
+      ? [hubId]
+      : this.chargingRepo.findActiveChargingHubIds
+        ? await this.chargingRepo.findActiveChargingHubIds()
+        : [];
+    for (const targetHubId of targetHubIds) {
+      await this.rebalanceHubChargingPower(targetHubId, now);
+      this.emitFleetQueueEvent(targetHubId, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, {
+        action: 'policy_rebalanced',
+        hubId: targetHubId,
+      });
+    }
+  }
+
   /**
    * Handle fault reported directly against a ChargingPoint (1.A.5), synchronizing 1-1 mounted bay fault
    * reallocation cleanly without circular service dependencies.
@@ -1692,16 +1890,23 @@ export class ChargingService {
     reason?: string,
     now: Date = systemClock.now()
   ): Promise<BayFaultResolutionDto> {
-    return executeBayFaultReallocation({
+    const charger = await this.chargingRepo.findChargerById(chargerId);
+    const effectivePolicy = charger ? await this.resolveEffectivePolicy(charger.hubId, now) : null;
+    const resolution = await executeBayFaultReallocation({
       chargerId,
       reason,
       now,
       parkingRepo: this.parkingRepo,
       chargingRepo: this.chargingRepo,
+      minimumVehicleBatteryPercent: effectivePolicy?.minimumVehicleBatteryPercent,
       onFleetInterrupted: (hubId, payload) => {
         this.emitFleetQueueEvent(hubId, SOCKET_EVENTS.CHARGING_BAY_FAULT_ALERT, payload);
       },
     });
+    if (charger) {
+      await this.rebalanceHubChargingPower(charger.hubId, now);
+    }
+    return resolution;
   }
 
   async sweepChargingSessions(
@@ -1716,6 +1921,8 @@ export class ChargingService {
     let expiredHoldCount = 0;
     let autoCompletedCount = 0;
     const releasedChargerIds: string[] = [];
+    const affectedHubIds = new Set<string>();
+    const progressedHubIds = new Set<string>();
 
     for (const { reservation, linkedParking } of expiredMyEvHolds) {
       const holdDeadline = addMinutes(
@@ -1727,7 +1934,6 @@ export class ChargingService {
       await this.expireChargingReservation(reservation, linkedParking, now);
       releasedChargerIds.push(reservation.chargingPointId);
       expiredHoldCount++;
-      // ADDED: Emit realtime update when worker expires a charging hold
       this.emitChargingRealtime(reservation.hubId, {
         action: 'expired',
         sessionId: this.resolveBookingCode(reservation),
@@ -1745,21 +1951,45 @@ export class ChargingService {
       }
     }
 
-    for (const { reservation, session, charger, space, vehicle } of activeFleetRecords) {
+    const fleetVehicleIds = [
+      ...new Set(activeFleetRecords.map((r) => r.reservation.vehicleId).filter((v): v is string => Boolean(v))),
+    ];
+    const pendingDispatchVehicleIds =
+      await this.chargingRepo.findPendingDispatchVehicleIds(fleetVehicleIds);
+
+    const policyByHub = new Map<string, ChargingPolicyDetailDto>();
+    const getHubPolicy = async (hubId: string) => {
+      const cached = policyByHub.get(hubId);
+      if (cached) return cached;
+      const p = await this.resolveEffectivePolicy(hubId, now);
+      policyByHub.set(hubId, p);
+      return p;
+    };
+
+    for (const { reservation, session, charger, space, vehicle, vehicleType } of activeFleetRecords) {
       if (!session || session.status !== ChargingSessionStatus.CHARGING) continue;
+      // Ensure hubs with live charging rebalance on 60s sweep ticks when crossing schedule boundaries (EC-02)
+      affectedHubIds.add(reservation.hubId);
 
-      const startSoc = reservation.batteryStart ?? 0;
       const targetSoc = reservation.targetBattery ?? chargingPolicy.targetBattery;
-      const elapsedMs = Math.max(0, now.getTime() - new Date(session.startedAt).getTime());
-      const gained = Math.floor(elapsedMs / (chargingPolicy.simulatedSecondsPerPercent * 1000));
-      const updatedSoc = Math.min(targetSoc, startSoc + gained);
+      const batteryCapacityKwh = resolveBatteryCapacityKwh(
+        vehicleType?.category ?? space?.allowedVehicleType,
+        vehicleType?.batteryCapacityKwh
+      );
+      const progress = this.computeSessionProgress(reservation, session, batteryCapacityKwh, now);
 
-      if (updatedSoc >= targetSoc && reservation.vehicleId) {
-        // 1.B.2: Auto-complete charging at targetBattery while keeping ParkingSpace & ChargingPoint OCCUPIED
-        const spaceId = charger?.parkingSpaceId ?? space?.id ?? null;
-        const chargedMinutes = Math.max(1, Math.round(elapsedMs / 60_000));
-        const powerKw = reservation.allocatedPowerKw || charger?.maxPowerKw || 7.0;
-        const totalEnergyKwh = Number(((chargedMinutes / 60) * powerKw).toFixed(2));
+      if (progress.nextSocPercent >= targetSoc && reservation.vehicleId) {
+        // Phase 1 Unified Post-Charge Completion:
+        // Update Vehicle status while keeping currentParkingSpaceId, ParkingSpace & ChargingPoint OCCUPIED.
+        const [spaceId, hubPolicy] = await Promise.all([
+          Promise.resolve(charger?.parkingSpaceId ?? space?.id ?? null),
+          getHubPolicy(reservation.hubId),
+        ]);
+        const nextVehicleStatus = pendingDispatchVehicleIds.has(reservation.vehicleId)
+          ? VehicleStatus.RELOCATING
+          : targetSoc >= hubPolicy.minimumVehicleBatteryPercent
+            ? VehicleStatus.AVAILABLE
+            : VehicleStatus.UNAVAILABLE;
 
         await this.chargingRepo.stopFleetTx({
           chargingReservationId: reservation.id,
@@ -1769,15 +1999,16 @@ export class ChargingService {
           vehicleId: reservation.vehicleId,
           endedAt: now,
           finalBattery: targetSoc,
-          totalEnergyKwh,
-          nextVehicleStatus: VehicleStatus.AVAILABLE,
+          totalEnergyKwh: Number(progress.nextTotalEnergyKwh.toFixed(2)),
+          nextVehicleStatus,
           nextVehicleParkingSpaceId: spaceId,
-          nextParkingStatus: ParkingSpaceStatus.OCCUPIED,
+          nextParkingStatus: spaceId ? ParkingSpaceStatus.OCCUPIED : ParkingSpaceStatus.AVAILABLE,
           nextChargerStatus: ChargingPointStatus.OCCUPIED,
         });
 
         autoCompletedCount++;
         releasedChargerIds.push(reservation.chargingPointId);
+        affectedHubIds.add(reservation.hubId);
 
         const code = this.resolveBookingCode(reservation);
         const completedPayload = {
@@ -1794,7 +2025,7 @@ export class ChargingService {
           finalBattery: targetSoc,
           parkingSpaceStatus: ParkingSpaceStatus.OCCUPIED,
           chargingPointStatus: ChargingPointStatus.OCCUPIED,
-          message: `Fleet vehicle ${vehicle?.code ?? ''} reached ${targetSoc}% at ${charger?.code ?? reservation.chargingPointId} (${space?.slotNumber ?? 'bay'}); bay remains OCCUPIED until dispatched or moved.`,
+          message: `Fleet vehicle ${vehicle?.code ?? ''} reached ${targetSoc}% at ${charger?.code ?? reservation.chargingPointId} (${space?.slotNumber ?? 'bay'}); bay remains OCCUPIED until physically moved or auto-swapped.`,
         };
 
         this.emitFleetQueueEvent(
@@ -1807,9 +2038,24 @@ export class ChargingService {
           SOCKET_EVENTS.CHARGING_FLEET_COMPLETED,
           completedPayload
         );
-      } else if (session.currentBattery !== updatedSoc) {
-        await this.chargingRepo.updateSession(session.id, { currentBattery: updatedSoc });
+        this.emitChargingRealtime(reservation.hubId, completedPayload);
+      } else if (session.currentBattery !== progress.nextSocPercent) {
+        await this.chargingRepo.updateSession(session.id, {
+          currentBattery: progress.nextSocPercent,
+          totalEnergyKwh: progress.nextTotalEnergyKwh,
+        });
+        progressedHubIds.add(reservation.hubId);
       }
+    }
+
+    for (const hubId of affectedHubIds) {
+      await this.rebalanceHubChargingPower(hubId, now);
+    }
+    for (const hubId of progressedHubIds) {
+      this.emitFleetQueueEvent(hubId, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, {
+        action: 'sweep_progress',
+        hubId,
+      });
     }
 
     return {
@@ -1970,30 +2216,30 @@ export class ChargingService {
     if (!this.policyRepo) {
       return resolveActivePolicyFromList([], hubId, now);
     }
-    const activePolicies = await this.policyRepo.findActivePolicies();
-    return resolveActivePolicyFromList(activePolicies, hubId, now);
+    const allPolicies = await this.policyRepo.findAllPolicies();
+    return resolveActivePolicyFromList(allPolicies, hubId, now);
   }
 
   private async generateUniqueFleetCode(): Promise<string> {
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const num = Math.floor(1000 + Math.random() * 9000);
-      const code = `FLT-${num}`;
-      const existing = await this.chargingRepo.findReservationByIdOrCode(code);
-      if (!existing) return code;
-    }
-    return `FLT-${Date.now().toString().slice(-6)}`;
+    return generateUniqueEntityCode({
+      prefix: 'FLT',
+      length: 6,
+      exists: async (code) => Boolean(await this.chargingRepo.findReservationByIdOrCode(code)),
+    });
   }
 
+  private static readonly FLEET_DEFAULT_HOLD_MINUTES = 60;
+
   /**
-   * Finds the earliest available charging window across operational chargers and non-MAINTENANCE
-   * bays at a hub (preferring FLEXIBLE / SHARED_ONLY bays on ties). Returns `now` if free right
-   * away, or the earliest gap after overlapping charging/parking reservations within 24 hours.
+   * Finds the earliest available 60-minute placeholder charging window across usable chargers
+   * (preferring FLEXIBLE / SHARED_ONLY bays). Used as initial slot before rebalanceFleetQueueForHub.
    */
   private async findEarliestFleetChargingSlot(
     chargers: ChargingPoint[],
     operationalChargers: ChargingPoint[],
     now: Date,
-    durationMinutes: number = 240
+    durationMinutes: number = ChargingService.FLEET_DEFAULT_HOLD_MINUTES,
+    requiredVehicleCategory?: VehicleCategory | string | null
   ): Promise<{
     charger: ChargingPoint;
     space: ParkingSpace | null;
@@ -2020,7 +2266,12 @@ export class ChargingService {
       const space = charger.parkingSpaceId
         ? await this.chargingRepo.findParkingSpaceById(charger.parkingSpaceId)
         : null;
-      if (space && space.status === ParkingSpaceStatus.MAINTENANCE) {
+      if (
+        space &&
+        (space.status === ParkingSpaceStatus.MAINTENANCE ||
+          space.allocationType === SpaceAllocationType.PRIVATE_ONLY ||
+          (requiredVehicleCategory && space.allowedVehicleType !== requiredVehicleCategory))
+      ) {
         continue;
       }
 
@@ -2102,11 +2353,477 @@ export class ChargingService {
   }
 
   /**
-   * Internal / Hub Operator trigger to queue a shared HUB_VEHICLE for charging when battery falls
-   * below SmartChargingPolicy threshold (default 30%). Ready for Wave 2 TripsService.confirmReturn() hook.
+   * Strategy 1 (O(1) DB Write + In-Memory Schedule Projection):
+   * Read-only evaluation that scores PENDING HUB_VEHICLE items with 50/40/8/2 multi-tier scoring,
+   * swaps queue order in memory, and projects 60-minute charging windows onto fleet-compatible
+   * physical chargers without performing O(N) bulk DB updates.
    */
-  async createFleetChargingRequest(
+  async projectFleetQueueForHub(
+    hubId: string,
+    now: Date = systemClock.now()
+  ): Promise<FleetQueueResponseDto> {
+    const hub = await this.chargingRepo.findHubById(hubId);
+    if (!hub) {
+      throw new NotFoundError(`Hub '${hubId}' not found`, HubErrorCode.HUB_NOT_FOUND);
+    }
+
+    const [policy, fleetResult, activeRebalanceRecords, chargers, hubSpaces, vehicleTypes] =
+      await Promise.all([
+        this.resolveEffectivePolicy(hub.id, now),
+        this.chargingRepo.listReservations({
+          hubId: hub.id,
+          source: 'HUB_VEHICLE',
+          statuses: [ReservationStatus.PENDING, ReservationStatus.CHECKED_IN],
+        }),
+        this.chargingRepo.findActiveChargingForRebalance(hub.id),
+        this.chargingRepo.listChargersByHub(hub.id),
+        this.parkingRepo.findParkingSpacesByHubId(hub.id),
+        this.chargingRepo.findVehicleTypes(),
+      ]);
+
+    const vehicleIds = [
+      ...new Set(fleetResult.items.map((r) => r.vehicleId).filter((v): v is string => Boolean(v))),
+    ];
+    const spaceIdsWithChargers = chargers
+      .map((c) => c.parkingSpaceId)
+      .filter((id): id is string => Boolean(id));
+
+    const [departureDeadlines, occupantBySpaceId] = await Promise.all([
+      this.chargingRepo.findVehicleDepartureDeadlines(vehicleIds, now),
+      this.chargingRepo.findParkedVehiclesBySpaceIds(spaceIdsWithChargers),
+    ]);
+
+    const spaceById = new Map<string, ParkingSpace>(hubSpaces.map((s) => [s.id, s]));
+    const chargerById = new Map<string, ChargingPoint>(chargers.map((c) => [c.id, c]));
+    const vehicleTypeById = new Map<string, VehicleType>(vehicleTypes.map((vt) => [vt.id, vt]));
+
+    const pendingRecords = fleetResult.items.filter((r) => r.status === ReservationStatus.PENDING);
+    const activeRecords = fleetResult.items.filter(
+      (r) => r.status === ReservationStatus.CHECKED_IN
+    );
+
+    const resolveDepartureTime = (r: (typeof fleetResult.items)[number]): Date | null => {
+      return r.vehicleId ? (departureDeadlines.get(r.vehicleId) ?? null) : null;
+    };
+
+    const scoredPending = pendingRecords.map((r) => {
+      const startBat = r.batteryStart ?? Math.round(r.vehicle?.currentBatterySoc ?? 0);
+      const depTime = resolveDepartureTime(r);
+      const isForced = Boolean(r.isForced);
+      const score = computeFleetQueuePriority(
+        {
+          batteryPercent: startBat,
+          departureTime: depTime,
+          createdAt: new Date(r.createdAt),
+          isForced,
+        },
+        policy,
+        now
+      );
+      return { raw: r, startBat, depTime, isForced, score };
+    });
+
+    scoredPending.sort((a, b) => {
+      if (b.score.priorityScore !== a.score.priorityScore) {
+        return b.score.priorityScore - a.score.priorityScore;
+      }
+      return new Date(a.raw.createdAt).getTime() - new Date(b.raw.createdAt).getTime();
+    });
+
+    const nowMs = now.getTime();
+    const holdMs = ChargingService.FLEET_DEFAULT_HOLD_MINUTES * 60_000;
+    const horizonEnd = addMinutes(now, 24 * 60);
+
+    const fleetChargers = chargers.filter((c) => {
+      if (!this.isUsableCharger(c)) return false;
+      const sp = c.parkingSpaceId ? (spaceById.get(c.parkingSpaceId) ?? null) : null;
+      if (
+        sp &&
+        (sp.status === ParkingSpaceStatus.MAINTENANCE ||
+          sp.allocationType === SpaceAllocationType.PRIVATE_ONLY)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const portNumberByChargerId = new Map<string, number>(
+      chargers.map((c, idx) => [c.id, idx + 1])
+    );
+
+    interface ChargerTimeline {
+      charger: ChargingPoint;
+      space: ParkingSpace | null;
+      portNumber: number;
+      occupantVehicleId: string | null;
+      isPreferredAllocation: boolean;
+      isHardwareFreeNow: boolean;
+      isAutoSwapBay: boolean;
+      consumedNow: boolean;
+      busy: Array<{ start: number; end: number }>;
+    }
+
+    const timelines: ChargerTimeline[] = await Promise.all(
+      fleetChargers.map(async (charger) => {
+        const space = charger.parkingSpaceId ? (spaceById.get(charger.parkingSpaceId) ?? null) : null;
+        const [chConflicts, pkConflicts] = await Promise.all([
+          this.chargingRepo.findOverlappingReservationsForCharger(
+            charger.id,
+            now,
+            horizonEnd,
+            undefined,
+            { ignoreFleetPending: true }
+          ),
+          space
+            ? this.chargingRepo.findOverlappingParkingForSpace(space.id, now, horizonEnd)
+            : Promise.resolve([]),
+        ]);
+
+        const busy = [
+          ...chConflicts.map((r) => ({
+            start: new Date(r.startTime).getTime(),
+            end: new Date(r.endTime).getTime(),
+          })),
+          ...pkConflicts.map((r) => ({
+            start: new Date(r.startTime).getTime(),
+            end: new Date(r.endTime).getTime(),
+          })),
+        ]
+          .filter((b) => Number.isFinite(b.start) && Number.isFinite(b.end))
+          .sort((a, b) => a.start - b.start);
+
+        const isPreferredAllocation =
+          space !== null &&
+          (space.allocationType === SpaceAllocationType.FLEXIBLE ||
+            space.allocationType === SpaceAllocationType.SHARED_ONLY);
+
+        const hasImmediateOverlap = busy.some((b) => b.start < nowMs + holdMs && b.end > nowMs);
+        const occupant = space ? (occupantBySpaceId.get(space.id) ?? null) : null;
+        const isAutoSwapBay = Boolean(
+          space &&
+            !hasImmediateOverlap &&
+            occupant &&
+            occupant.status !== VehicleStatus.CHARGING &&
+            occupant.status !== VehicleStatus.IN_USE &&
+            (charger.status === ChargingPointStatus.OCCUPIED ||
+              charger.status === ChargingPointStatus.AVAILABLE) &&
+            (space.status === ParkingSpaceStatus.OCCUPIED ||
+              space.status === ParkingSpaceStatus.AVAILABLE)
+        );
+        const isTrulyFreeNow =
+          !hasImmediateOverlap &&
+          charger.status === ChargingPointStatus.AVAILABLE &&
+          (!space || space.status === ParkingSpaceStatus.AVAILABLE);
+        const isHardwareFreeNow = isTrulyFreeNow || isAutoSwapBay;
+
+        return {
+          charger,
+          space,
+          portNumber: portNumberByChargerId.get(charger.id) ?? 1,
+          occupantVehicleId: occupant?.id ?? null,
+          isPreferredAllocation,
+          isHardwareFreeNow,
+          isAutoSwapBay,
+          consumedNow: false,
+          busy,
+        };
+      })
+    );
+
+    const immediateFreeChargersCount = timelines.filter((t) => t.isHardwareFreeNow).length;
+    const projectedPendingItems: FleetQueueItemDto[] = [];
+    let readyToPlugInCount = 0;
+
+    for (let idx = 0; idx < scoredPending.length; idx++) {
+      const entry = scoredPending[idx]!;
+      const r = entry.raw;
+      const targetBat = r.targetBattery ?? chargingPolicy.targetBattery;
+      const vt = r.vehicle?.vehicleTypeId
+        ? (vehicleTypeById.get(r.vehicle.vehicleTypeId) ?? null)
+        : null;
+      const pendingCategory = vt?.category ?? null;
+
+      let chosenTimeline: ChargerTimeline | null = null;
+      let chosenStartMs = nowMs;
+
+      const compatibleTimelines = timelines.filter(
+        (tl) => !pendingCategory || !tl.space || tl.space.allowedVehicleType === pendingCategory
+      );
+
+      if (compatibleTimelines.length > 0) {
+        const options = compatibleTimelines.map((tl) => {
+          let candidateStart = nowMs;
+          const sortedBusy = [...tl.busy].sort((a, b) => a.start - b.start);
+          for (const interval of sortedBusy) {
+            if (interval.end <= candidateStart) continue;
+            if (interval.start >= candidateStart + holdMs) break;
+            candidateStart = Math.max(candidateStart, interval.end);
+          }
+          return { tl, candidateStart };
+        });
+
+        options.sort((a, b) => {
+          if (a.candidateStart !== b.candidateStart) return a.candidateStart - b.candidateStart;
+          const aFree = a.tl.isHardwareFreeNow && !a.tl.consumedNow;
+          const bFree = b.tl.isHardwareFreeNow && !b.tl.consumedNow;
+          if (aFree !== bFree) return aFree ? -1 : 1;
+          const aSelf = aFree && Boolean(r.vehicleId && a.tl.occupantVehicleId === r.vehicleId);
+          const bSelf = bFree && Boolean(r.vehicleId && b.tl.occupantVehicleId === r.vehicleId);
+          if (aSelf !== bSelf) return aSelf ? -1 : 1;
+          if (a.tl.isAutoSwapBay !== b.tl.isAutoSwapBay) {
+            return a.tl.isAutoSwapBay ? 1 : -1;
+          }
+          if (a.tl.isPreferredAllocation !== b.tl.isPreferredAllocation) {
+            return a.tl.isPreferredAllocation ? -1 : 1;
+          }
+          return a.tl.portNumber - b.tl.portNumber;
+        });
+
+        const best = options[0]!;
+        chosenTimeline = best.tl;
+        chosenStartMs = best.candidateStart;
+        best.tl.busy.push({ start: chosenStartMs, end: chosenStartMs + holdMs });
+      }
+
+      const assignedCharger =
+        chosenTimeline?.charger ?? chargerById.get(r.chargingPointId) ?? r.charger ?? null;
+      const assignedChargerId = assignedCharger?.id ?? r.chargingPointId;
+      const assignedSpace =
+        chosenTimeline?.space ??
+        (assignedCharger?.parkingSpaceId
+          ? spaceById.get(assignedCharger.parkingSpaceId)
+          : undefined) ??
+        r.space ??
+        null;
+
+      const nextStart = new Date(chosenStartMs);
+      const nextEnd = new Date(chosenStartMs + holdMs);
+      const rank = idx + 1;
+      const canPlugInNow = Boolean(
+        chosenTimeline &&
+          chosenTimeline.isHardwareFreeNow &&
+          !chosenTimeline.consumedNow &&
+          chosenStartMs <= nowMs + 1000
+      );
+      if (canPlugInNow && chosenTimeline) {
+        chosenTimeline.consumedNow = true;
+        readyToPlugInCount += 1;
+      }
+
+      projectedPendingItems.push({
+        sessionId: this.resolveBookingCode(r),
+        reservationId: r.id,
+        vehicleId: r.vehicleId ?? '',
+        vehicleCode: r.vehicle?.code ?? r.vehicleLabel ?? 'UNKNOWN',
+        vehicleCategory: pendingCategory,
+        hubId: r.hubId,
+        hubName: hub.name,
+        chargerId: assignedChargerId,
+        chargerCode: assignedCharger?.code ?? assignedChargerId,
+        slotId: assignedSpace?.id ?? null,
+        slotNumber: assignedSpace?.slotNumber ?? null,
+        status: 'PENDING',
+        batteryStart: entry.startBat,
+        currentBattery: entry.startBat,
+        targetBattery: targetBat,
+        appliedPolicyId: policy.id,
+        isForced: entry.isForced,
+        priorityScore: entry.score.priorityScore,
+        priorityReason: entry.score.priorityReason,
+        rank,
+        isTopEligible: canPlugInNow,
+        canPlugInNow,
+        departureTime: entry.depTime ? formatIsoWithOffset(entry.depTime, '+07:00') : null,
+        scheduledStartTime: formatIsoWithOffset(nextStart, '+07:00'),
+        scheduledEndTime: formatIsoWithOffset(nextEnd, '+07:00'),
+        createdAt: formatIsoWithOffset(new Date(r.createdAt), '+07:00'),
+        startedAt: null,
+      });
+    }
+
+    // Compute live physics progress and Hub Dynamic Power Sharing projection across all active sessions (HUB_VEHICLE + MY_EV)
+    const activeScoreByResId = new Map<
+      string,
+      { curBat: number; depTime: Date | null; score: ReturnType<typeof computeFleetQueuePriority> }
+    >();
+    const activePowerInputs: HubPowerSessionInput[] = activeRebalanceRecords.map((rec) => {
+      const r = rec.reservation;
+      const category =
+        rec.vehicleType?.category ??
+        rec.linkedParking?.vehicleCategory ??
+        rec.space?.allowedVehicleType ??
+        null;
+      const capacityKwh = resolveBatteryCapacityKwh(category, rec.vehicleType?.batteryCapacityKwh);
+      const progress = this.computeSessionProgress(r, rec.session, capacityKwh, now);
+      let priorityScore: number | null = null;
+      let isBelowThreshold = false;
+      if (r.source === 'HUB_VEHICLE') {
+        const depTime = resolveDepartureTime(r);
+        const score = computeFleetQueuePriority(
+          {
+            batteryPercent: progress.nextSocPercent,
+            departureTime: depTime,
+            createdAt: new Date(r.createdAt),
+            isForced: Boolean(r.isForced),
+          },
+          policy,
+          now
+        );
+        priorityScore = score.priorityScore;
+        isBelowThreshold = score.isBelowThreshold;
+        activeScoreByResId.set(r.id, { curBat: progress.nextSocPercent, depTime, score });
+      }
+      return {
+        reservationId: r.id,
+        source: String(r.source ?? 'MY_EV'),
+        vehicleCategory: category,
+        chargerMaxPowerKw: rec.charger?.maxPowerKw ?? 7.0,
+        vehicleMaxChargingPowerKw: rec.vehicleType?.maxChargingPowerKw ?? null,
+        isForced: Boolean(r.isForced),
+        isBelowThreshold,
+        priorityScore,
+      };
+    });
+
+    const powerSnapshot = allocateHubChargingPower(hub.maxHubPowerKw ?? 40.0, activePowerInputs);
+
+    const activeItems: FleetQueueItemDto[] = activeRecords.map((r) => {
+      const startBat = r.batteryStart ?? Math.round(r.vehicle?.currentBatterySoc ?? 0);
+      const targetBat = r.targetBattery ?? chargingPolicy.targetBattery;
+      const session = r.session ?? null;
+      const vt = r.vehicle?.vehicleTypeId
+        ? (vehicleTypeById.get(r.vehicle.vehicleTypeId) ?? null)
+        : null;
+      const capacityKwh = resolveBatteryCapacityKwh(
+        vt?.category ?? r.space?.allowedVehicleType,
+        vt?.batteryCapacityKwh
+      );
+
+      let curBat = session?.currentBattery ?? startBat;
+      if (session?.status === ChargingSessionStatus.CHARGING) {
+        curBat =
+          activeScoreByResId.get(r.id)?.curBat ??
+          this.computeSessionProgress(r, session, capacityKwh, now).nextSocPercent;
+      }
+
+      const cached = activeScoreByResId.get(r.id);
+      const depTime = cached?.depTime ?? resolveDepartureTime(r);
+      const isForced = Boolean(r.isForced);
+      const score =
+        cached?.score ??
+        computeFleetQueuePriority(
+          {
+            batteryPercent: curBat,
+            departureTime: depTime,
+            createdAt: new Date(r.createdAt),
+            isForced,
+          },
+          policy,
+          now
+        );
+
+      const alloc = powerSnapshot.allocations.get(r.id);
+      return {
+        sessionId: this.resolveBookingCode(r),
+        reservationId: r.id,
+        vehicleId: r.vehicleId ?? '',
+        vehicleCode: r.vehicle?.code ?? r.vehicleLabel ?? 'UNKNOWN',
+        vehicleCategory: vt?.category ?? r.space?.allowedVehicleType ?? null,
+        hubId: r.hubId,
+        hubName: hub.name,
+        chargerId: r.chargingPointId,
+        chargerCode: r.charger?.code ?? r.chargingPointId,
+        slotId: r.space?.id ?? null,
+        slotNumber: r.space?.slotNumber ?? null,
+        status: this.resolveFlowStatus(r, session),
+        batteryStart: startBat,
+        currentBattery: curBat,
+        targetBattery: targetBat,
+        batteryCapacityKwh: capacityKwh,
+        totalEnergyKwh: session?.totalEnergyKwh ?? 0,
+        batteryCheckpointAt: session
+          ? new Date(session.updatedAt ?? session.startedAt).toISOString()
+          : null,
+        simulationSpeedMultiplier: chargingPolicy.simulationSpeedMultiplier,
+        appliedPolicyId: r.appliedPolicyId ?? policy.id,
+        isForced,
+        allocatedPowerKw: alloc?.allocatedPowerKw ?? r.allocatedPowerKw,
+        hardwareCapKw: alloc?.hardwareCapKw,
+        isThrottled: alloc?.isThrottled ?? false,
+        isPriorityHold: alloc?.isPriorityHold ?? false,
+        priorityScore: score.priorityScore,
+        priorityReason: score.priorityReason,
+        departureTime: depTime ? formatIsoWithOffset(depTime, '+07:00') : null,
+        scheduledStartTime: formatIsoWithOffset(new Date(r.startTime), '+07:00'),
+        scheduledEndTime: formatIsoWithOffset(new Date(r.endTime), '+07:00'),
+        createdAt: formatIsoWithOffset(new Date(r.createdAt), '+07:00'),
+        startedAt: session?.startedAt
+          ? formatIsoWithOffset(new Date(session.startedAt), '+07:00')
+          : null,
+      };
+    });
+
+    const activeChargerIds = new Set(
+      activeRebalanceRecords.map((rec) => rec.reservation.chargingPointId)
+    );
+    const pendingVehicleIds = new Set(
+      scoredPending.map((entry) => entry.raw.vehicleId).filter((id): id is string => Boolean(id))
+    );
+    const baysAwaitingClear: BayAwaitingClearDto[] = [];
+    for (const charger of chargers) {
+      if (!charger.parkingSpaceId) continue;
+      if (activeChargerIds.has(charger.id)) continue;
+      const space = spaceById.get(charger.parkingSpaceId);
+      if (!space) continue;
+      const occupant = occupantBySpaceId.get(space.id);
+      if (
+        occupant &&
+        !pendingVehicleIds.has(occupant.id) &&
+        occupant.status !== VehicleStatus.CHARGING &&
+        occupant.status !== VehicleStatus.IN_USE &&
+        charger.status === ChargingPointStatus.OCCUPIED &&
+        space.status === ParkingSpaceStatus.OCCUPIED
+      ) {
+        baysAwaitingClear.push({
+          chargerId: charger.id,
+          chargerCode: charger.code,
+          slotId: space.id,
+          slotNumber: space.slotNumber,
+          vehicleId: occupant.id,
+          vehicleCode: occupant.code,
+          vehicleStatus: occupant.status,
+        });
+      }
+    }
+
+    const recommendedNext = projectedPendingItems.find((item) => item.canPlugInNow) ?? null;
+
+    return {
+      hubId: hub.id,
+      appliedPolicy: {
+        id: policy.id,
+        name: policy.name,
+        priority: policy.priority,
+        minimumVehicleBatteryPercent: policy.minimumVehicleBatteryPercent,
+      },
+      maxHubPowerKw: powerSnapshot.maxHubPowerKw,
+      totalRequestedPowerKw: powerSnapshot.totalRequestedPowerKw,
+      totalAllocatedPowerKw: powerSnapshot.totalAllocatedPowerKw,
+      isPowerSharingActive: powerSnapshot.isPowerSharingActive,
+      activeChargingCount: activeRebalanceRecords.length,
+      usableFleetChargersCount: fleetChargers.length,
+      availableFleetChargersCount: immediateFreeChargersCount,
+      canStartMoreSessions: immediateFreeChargersCount > 0,
+      readyToPlugInCount,
+      recommendedNextSessionId: recommendedNext?.sessionId ?? null,
+      baysAwaitingClear,
+      items: [...activeItems, ...projectedPendingItems],
+    };
+  }
+
+  private async createSingleFleetRequestCore(
     dto: CreateFleetChargingRequestDto,
+    options: { emitEvent: boolean; skipProject: boolean },
     actor?: AuthUserPayload,
     now: Date = systemClock.now()
   ): Promise<FleetQueueItemDto> {
@@ -2124,6 +2841,23 @@ export class ChargingService {
       );
     }
 
+    const pendingDispatchIds = await this.chargingRepo.findPendingDispatchVehicleIds([vehicle.id]);
+    const isPendingDispatchAtHub =
+      pendingDispatchIds.has(vehicle.id) && vehicle.currentHubId === hub.id;
+
+    if (
+      vehicle.status === VehicleStatus.IN_USE ||
+      vehicle.status === VehicleStatus.MAINTENANCE ||
+      vehicle.status === VehicleStatus.RESERVED ||
+      vehicle.status === VehicleStatus.CHARGING ||
+      (vehicle.status === VehicleStatus.RELOCATING && !isPendingDispatchAtHub)
+    ) {
+      throw new ConflictError(
+        `Vehicle ${vehicle.code} cannot be queued from status ${vehicle.status}.`,
+        ChargingErrorCode.CHARGING_SESSION_INVALID_STATUS
+      );
+    }
+
     const existingActive = await this.chargingRepo.findActiveReservationByContext({
       vehicleId: vehicle.id,
     });
@@ -2134,7 +2868,10 @@ export class ChargingService {
       );
     }
 
-    const policy = await this.resolveEffectivePolicy(hub.id, now);
+    const [policy, vehicleTypes] = await Promise.all([
+      this.resolveEffectivePolicy(hub.id, now),
+      this.chargingRepo.findVehicleTypes(),
+    ]);
     const batterySoc =
       dto.batterySoc !== undefined ? Number(dto.batterySoc) : vehicle.currentBatterySoc;
     if (!Number.isFinite(batterySoc) || batterySoc < 0 || batterySoc > 100) {
@@ -2144,10 +2881,7 @@ export class ChargingService {
       );
     }
 
-    const triggerThreshold = Math.max(
-      chargingPolicy.priorityBattery,
-      policy.minimumVehicleBatteryPercent
-    );
+    const triggerThreshold = policy.minimumVehicleBatteryPercent;
     if (!dto.force && batterySoc >= triggerThreshold) {
       throw new BadRequestError(
         `Vehicle ${vehicle.code} battery (${batterySoc}%) is not below fleet recharge threshold (${triggerThreshold}%).`,
@@ -2164,15 +2898,48 @@ export class ChargingService {
       );
     }
 
-    const scheduledSlot = await this.findEarliestFleetChargingSlot(
-      chargers,
-      operationalChargers,
-      now
-    );
+    const vt = vehicleTypes.find((t) => t.id === vehicle.vehicleTypeId) ?? null;
+
+    // Prefer the charger on the bay the vehicle is already parked at (e.g., Smart Return Routing)
+    let parkedChargerSpace: ParkingSpace | null = null;
+    const parkedCharger = vehicle.currentParkingSpaceId
+      ? operationalChargers.find((c) => c.parkingSpaceId === vehicle.currentParkingSpaceId) ?? null
+      : null;
+    if (parkedCharger && parkedCharger.parkingSpaceId) {
+      const candidateSpace = await this.chargingRepo.findParkingSpaceById(parkedCharger.parkingSpaceId);
+      if (this.isBayCompatibleForFleetVehicle(parkedCharger, candidateSpace, vt?.category ?? null)) {
+        parkedChargerSpace = candidateSpace;
+      }
+    }
+
+    const scheduledSlot =
+      parkedCharger && parkedChargerSpace
+        ? {
+            charger: parkedCharger,
+            space: parkedChargerSpace,
+            portNumber: Math.max(
+              1,
+              chargers.findIndex((c) => c.id === parkedCharger.id) + 1
+            ),
+            startTime: now,
+            endTime: addMinutes(now, ChargingService.FLEET_DEFAULT_HOLD_MINUTES),
+          }
+        : await this.findEarliestFleetChargingSlot(
+            chargers,
+            operationalChargers,
+            now,
+            ChargingService.FLEET_DEFAULT_HOLD_MINUTES,
+            vt?.category ?? null
+          );
     const targetCharger = scheduledSlot.charger;
     const portNumber = scheduledSlot.portNumber;
     const bookingCode = await this.generateUniqueFleetCode();
     const targetBattery = dto.targetBattery ?? chargingPolicy.targetBattery;
+    const hardwareCapKw = resolveHardwareCapKw(targetCharger.maxPowerKw, vt?.maxChargingPowerKw);
+    const isForced = Boolean(dto.force);
+    const nextVehicleStatus = isPendingDispatchAtHub
+      ? VehicleStatus.RELOCATING
+      : VehicleStatus.UNAVAILABLE;
 
     const reservation: ChargingReservation = {
       id: crypto.randomUUID(),
@@ -2188,8 +2955,8 @@ export class ChargingService {
       port: portNumber > 0 ? portNumber : 1,
       batteryStart: Math.round(batterySoc),
       targetBattery,
-      leaveBy: null,
-      allocatedPowerKw: targetCharger.maxPowerKw,
+      isForced,
+      allocatedPowerKw: hardwareCapKw,
       status: ReservationStatus.PENDING,
       startTime: scheduledSlot.startTime,
       endTime: scheduledSlot.endTime,
@@ -2204,20 +2971,37 @@ export class ChargingService {
       vehicleId: vehicle.id,
       batterySoc: Math.round(batterySoc),
       hubId: hub.id,
+      nextVehicleStatus,
     });
+
+    if (!options.skipProject) {
+      const queueSnapshot = await this.projectFleetQueueForHub(hub.id, now);
+      const createdItem = queueSnapshot.items.find((i) => i.reservationId === created.id);
+      if (createdItem) {
+        if (options.emitEvent) {
+          this.emitFleetQueueEvent(hub.id, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, createdItem);
+        }
+        return createdItem;
+      }
+    }
 
     const space =
       scheduledSlot.space ??
       (targetCharger.parkingSpaceId
         ? await this.parkingRepo.findParkingSpaceById(targetCharger.parkingSpaceId)
         : null);
+    const fallbackScore = computeFleetQueuePriority(
+      { batteryPercent: Math.round(batterySoc), departureTime: null, createdAt: now, isForced },
+      policy,
+      now
+    );
 
-    const scheduledStartTime = formatIsoWithOffset(created.startTime, '+07:00');
     const item: FleetQueueItemDto = {
       sessionId: this.resolveBookingCode(created),
       reservationId: created.id,
       vehicleId: vehicle.id,
       vehicleCode: vehicle.code,
+      vehicleCategory: vt?.category ?? null,
       hubId: hub.id,
       hubName: hub.name,
       chargerId: targetCharger.id,
@@ -2229,15 +3013,95 @@ export class ChargingService {
       currentBattery: Math.round(batterySoc),
       targetBattery,
       appliedPolicyId: policy.id,
-      priorityScore: Math.round(batterySoc) < policy.minimumVehicleBatteryPercent ? 100 : 10,
-      priorityReason: `${policy.priority} (${Math.round(batterySoc)}% SoC)`,
-      scheduledStartTime,
+      isForced,
+      priorityScore: fallbackScore.priorityScore,
+      priorityReason: fallbackScore.priorityReason,
+      scheduledStartTime: formatIsoWithOffset(created.startTime, '+07:00'),
+      scheduledEndTime: formatIsoWithOffset(created.endTime, '+07:00'),
       createdAt: formatIsoWithOffset(created.createdAt, '+07:00'),
       startedAt: null,
     };
 
-    this.emitFleetQueueEvent(hub.id, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, item);
+    if (options.emitEvent) {
+      this.emitFleetQueueEvent(hub.id, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, item);
+    }
     return item;
+  }
+
+  /**
+   * Internal / Hub Operator trigger to queue a shared HUB_VEHICLE for charging when battery falls
+   * below SmartChargingPolicy threshold. Performs O(1) single INSERT into PostgreSQL.
+   */
+  async createFleetChargingRequest(
+    dto: CreateFleetChargingRequestDto,
+    actor?: AuthUserPayload,
+    now: Date = systemClock.now()
+  ): Promise<FleetQueueItemDto> {
+    return this.createSingleFleetRequestCore(
+      dto,
+      { emitEvent: true, skipProject: false },
+      actor,
+      now
+    );
+  }
+
+  async createFleetChargingRequestsBatch(
+    dto: BatchFleetChargingRequestDto,
+    actor?: AuthUserPayload,
+    now: Date = systemClock.now()
+  ): Promise<BatchFleetChargingResponseDto> {
+    const hubId = this.resolveHubScope(dto.hubId, actor);
+    const uniqueVehicleIds = [
+      ...new Set((dto.vehicleIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
+    ];
+    if (uniqueVehicleIds.length === 0) {
+      throw new BadRequestError(
+        'vehicleIds must contain at least one vehicle.',
+        ChargingErrorCode.INVALID_POLICY_DATA
+      );
+    }
+
+    const createdIds: string[] = [];
+    const enqueuedFallback: FleetQueueItemDto[] = [];
+    const skipped: Array<{ vehicleId: string; reason: string }> = [];
+
+    for (const vehicleId of uniqueVehicleIds) {
+      try {
+        const item = await this.createSingleFleetRequestCore(
+          {
+            hubId,
+            vehicleId,
+            targetBattery: dto.targetBattery,
+            force: dto.force,
+          },
+          { emitEvent: false, skipProject: true },
+          actor,
+          now
+        );
+        createdIds.push(item.reservationId);
+        enqueuedFallback.push(item);
+      } catch (err: any) {
+        skipped.push({
+          vehicleId,
+          reason: err?.message || 'Unable to queue vehicle.',
+        });
+      }
+    }
+
+    let enqueued = enqueuedFallback;
+    if (createdIds.length > 0) {
+      const queueSnapshot = await this.projectFleetQueueForHub(hubId, now);
+      const idSet = new Set(createdIds);
+      const projected = queueSnapshot.items.filter((i) => idSet.has(i.reservationId));
+      if (projected.length > 0) enqueued = projected;
+      this.emitFleetQueueEvent(hubId, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, {
+        action: 'batch_enqueued',
+        count: createdIds.length,
+        hubId,
+      });
+    }
+
+    return { hubId, enqueued, skipped };
   }
 
   async listFleetQueue(
@@ -2246,131 +3110,19 @@ export class ChargingService {
     now: Date = systemClock.now()
   ): Promise<FleetQueueResponseDto> {
     const hubId = this.resolveHubScope(requestedHubId, actor);
-    const hub = await this.chargingRepo.findHubById(hubId);
-    if (!hub) {
-      throw new NotFoundError(`Hub '${hubId}' not found`, HubErrorCode.HUB_NOT_FOUND);
-    }
-
-    const [policy, fleetResult, activeAtHub] = await Promise.all([
-      this.resolveEffectivePolicy(hub.id, now),
-      this.chargingRepo.listReservations({
-        hubId: hub.id,
-        source: 'HUB_VEHICLE',
-        statuses: [ReservationStatus.PENDING, ReservationStatus.CHECKED_IN],
-      }),
-      this.chargingRepo.countActiveChargingSessions(hub.id),
-    ]);
-
-    const enriched: Array<{ item: FleetQueueItemDto; raw: ChargingReservation }> = [];
-    for (const r of fleetResult.items) {
-      const charger = r.charger ?? null;
-      const vehicle = r.vehicle ?? null;
-      const session = r.session ?? null;
-      const space = r.space ?? null;
-
-      const startBat = r.batteryStart ?? Math.round(vehicle?.currentBatterySoc ?? 0);
-      const targetBat = r.targetBattery ?? chargingPolicy.targetBattery;
-      let curBat = session?.currentBattery ?? startBat;
-      if (session?.status === ChargingSessionStatus.CHARGING) {
-        const elapsedMs = Math.max(0, now.getTime() - new Date(session.startedAt).getTime());
-        const gained = Math.floor(elapsedMs / (chargingPolicy.simulatedSecondsPerPercent * 1000));
-        curBat = Math.min(targetBat, startBat + gained);
-      }
-
-      const isBelowPolicyMin = startBat < policy.minimumVehicleBatteryPercent;
-      let priorityScore = 0;
-      let priorityReason = 'FIFO';
-      if (policy.priority === 'battery_first') {
-        priorityScore = (isBelowPolicyMin ? 1000 : 0) + (100 - startBat);
-        priorityReason = isBelowPolicyMin
-          ? `Low battery (<${policy.minimumVehicleBatteryPercent}%)`
-          : `Battery ${startBat}%`;
-      } else if (policy.priority === 'departure_first') {
-        priorityScore = Math.max(0, 100000 - Math.round(diffInMinutes(new Date(r.endTime), now)));
-        priorityReason = 'Departure priority';
-      } else {
-        priorityScore = Math.max(0, 100000 - Math.round(new Date(r.createdAt).getTime() / 60_000));
-        priorityReason = 'FIFO';
-      }
-
-      enriched.push({
-        raw: r,
-        item: {
-          sessionId: this.resolveBookingCode(r),
-          reservationId: r.id,
-          vehicleId: r.vehicleId ?? '',
-          vehicleCode: vehicle?.code ?? r.vehicleLabel ?? 'UNKNOWN',
-          hubId: r.hubId,
-          hubName: hub.name,
-          chargerId: r.chargingPointId,
-          chargerCode: charger?.code ?? r.chargingPointId,
-          slotId: space?.id ?? null,
-          slotNumber: space?.slotNumber ?? null,
-          status: this.resolveFlowStatus(r, session),
-          batteryStart: startBat,
-          currentBattery: curBat,
-          targetBattery: targetBat,
-          appliedPolicyId: r.appliedPolicyId ?? policy.id,
-          priorityScore,
-          priorityReason,
-          scheduledStartTime: formatIsoWithOffset(new Date(r.startTime), '+07:00'),
-          createdAt: formatIsoWithOffset(new Date(r.createdAt), '+07:00'),
-          startedAt: session?.startedAt
-            ? formatIsoWithOffset(new Date(session.startedAt), '+07:00')
-            : null,
-        },
-      });
-    }
-
-    // Active CHARGING items appear first, then PENDING items ranked by active SmartChargingPolicy
-    enriched.sort((a, b) => {
-      if (a.item.status === ChargingSessionStatus.CHARGING && b.item.status !== ChargingSessionStatus.CHARGING) {
-        return -1;
-      }
-      if (b.item.status === ChargingSessionStatus.CHARGING && a.item.status !== ChargingSessionStatus.CHARGING) {
-        return 1;
-      }
-      if (policy.priority === 'fifo') {
-        return new Date(a.raw.createdAt).getTime() - new Date(b.raw.createdAt).getTime();
-      }
-      if (b.item.priorityScore !== a.item.priorityScore) {
-        return b.item.priorityScore - a.item.priorityScore;
-      }
-      return new Date(a.raw.createdAt).getTime() - new Date(b.raw.createdAt).getTime();
-    });
-
-    return {
-      hubId: hub.id,
-      appliedPolicy: {
-        id: policy.id,
-        name: policy.name,
-        priority: policy.priority,
-        minimumVehicleBatteryPercent: policy.minimumVehicleBatteryPercent,
-        maximumConcurrentSessions: policy.maximumConcurrentSessions,
-      },
-      activeChargingCount: activeAtHub,
-      maximumConcurrentSessions: policy.maximumConcurrentSessions,
-      canStartMoreSessions: activeAtHub < policy.maximumConcurrentSessions,
-      items: enriched.map((e) => e.item),
-    };
+    return this.projectFleetQueueForHub(hubId, now);
   }
 
-  async plugInFleetSession(
-    idOrCode: string,
-    dto?: FleetPlugInRequestDto,
-    actor?: AuthUserPayload,
-    now: Date = systemClock.now()
-  ): Promise<ChargingSessionDetailDto> {
-    const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
-    if (!reservation || reservation.source !== 'HUB_VEHICLE') {
-      throw new NotFoundError(
-        `Fleet charging request '${idOrCode}' not found`,
-        ChargingErrorCode.CHARGING_SESSION_NOT_FOUND
-      );
-    }
-
-    this.resolveHubScope(reservation.hubId, actor);
-
+  private async executeFleetPlugInCore(
+    reservation: ChargingReservation,
+    options: {
+      chargerId?: string | undefined;
+      skipOrderCheck?: boolean | undefined;
+      deferRebalance?: boolean | undefined;
+      excludeChargerIds?: Set<string> | undefined;
+    },
+    now: Date
+  ): Promise<{ bookingCode: string; chargerId: string; evictedVehicleId: string | null }> {
     const existingSession = await this.chargingRepo.findSessionByReservationId(reservation.id);
     if (existingSession || reservation.status !== ReservationStatus.PENDING) {
       throw new BadRequestError(
@@ -2378,25 +3130,38 @@ export class ChargingService {
         ChargingErrorCode.CHARGING_SESSION_INVALID_STATUS
       );
     }
-
-    const policy = await this.resolveEffectivePolicy(reservation.hubId, now);
-    const activeCount = await this.chargingRepo.countActiveChargingSessions(reservation.hubId);
-    if (activeCount >= policy.maximumConcurrentSessions) {
-      throw new ConflictError(
-        `Maximum concurrent charging sessions (${policy.maximumConcurrentSessions}) reached under policy '${policy.name}'.`,
-        ChargingErrorCode.CHARGING_PORTS_FULL
+    if (!reservation.vehicleId) {
+      throw new BadRequestError(
+        'Fleet charging request is missing vehicleId.',
+        ChargingErrorCode.CHARGING_SESSION_INVALID_STATUS
       );
     }
 
-    const chargers = await this.chargingRepo.listChargersByHub(reservation.hubId);
-    const windowEnd = addMinutes(now, 60);
+    const [vehicle, vehicleTypes, chargers] = await Promise.all([
+      this.chargingRepo.findVehicleById(reservation.vehicleId),
+      this.chargingRepo.findVehicleTypes(),
+      this.chargingRepo.listChargersByHub(reservation.hubId),
+    ]);
+    const vehicleCategory =
+      vehicle && vehicleTypes.find((t) => t.id === vehicle.vehicleTypeId)?.category;
+
+    const windowEnd = addMinutes(now, ChargingService.FLEET_DEFAULT_HOLD_MINUTES);
+    const spaceIds = chargers.map((c) => c.parkingSpaceId).filter((id): id is string => Boolean(id));
+    const occupantBySpaceId = await this.chargingRepo.findParkedVehiclesBySpaceIds(spaceIds);
+
+    const isSpaceAutoSwappable = (space: ParkingSpace): boolean => {
+      if (space.status === ParkingSpaceStatus.AVAILABLE) return true;
+      if (space.status !== ParkingSpaceStatus.OCCUPIED) return false;
+      const occ = occupantBySpaceId.get(space.id);
+      return Boolean(occ && occ.status !== VehicleStatus.CHARGING && occ.status !== VehicleStatus.IN_USE);
+    };
 
     let chosenCharger: ChargingPoint | null = null;
-    if (dto?.chargerId) {
-      const explicit = await this.chargingRepo.findChargerById(dto.chargerId);
+    if (options.chargerId) {
+      const explicit = await this.chargingRepo.findChargerById(options.chargerId);
       if (!explicit || explicit.hubId !== reservation.hubId) {
         throw new NotFoundError(
-          `Charger '${dto.chargerId}' not found at hub '${reservation.hubId}'`,
+          `Charger '${options.chargerId}' not found at hub '${reservation.hubId}'`,
           ChargingErrorCode.CHARGING_POINT_NOT_FOUND
         );
       }
@@ -2407,29 +3172,40 @@ export class ChargingService {
         ...(assigned ? [assigned] : []),
         ...chargers.filter((c) => c.id !== reservation.chargingPointId),
       ];
-      for (const candidate of candidates) {
-        if (!this.isUsableCharger(candidate) || !candidate.parkingSpaceId) continue;
-        const space = await this.chargingRepo.findParkingSpaceById(candidate.parkingSpaceId);
-        if (
-          !space ||
-          space.status !== ParkingSpaceStatus.AVAILABLE ||
-          space.allocationType === SpaceAllocationType.PRIVATE_ONLY
-        ) {
-          continue;
+
+      // Pass 0: already parked on a compatible charger bay; Pass 1: AVAILABLE bay; Pass 2: Auto-Swap finished bay
+      const parkedBayCharger = vehicle?.currentParkingSpaceId
+        ? candidates.find((c) => c.parkingSpaceId === vehicle.currentParkingSpaceId) ?? null
+        : null;
+      const orderedCandidates = parkedBayCharger
+        ? [parkedBayCharger, ...candidates.filter((c) => c.id !== parkedBayCharger.id)]
+        : candidates;
+
+      for (const allowAutoSwap of [false, true]) {
+        for (const candidate of orderedCandidates) {
+          if (options.excludeChargerIds?.has(candidate.id)) continue;
+          if (!candidate.parkingSpaceId) continue;
+          const space = await this.chargingRepo.findParkingSpaceById(candidate.parkingSpaceId);
+          if (!this.isBayCompatibleForFleetVehicle(candidate, space, vehicleCategory)) continue;
+          if (!allowAutoSwap && space!.status !== ParkingSpaceStatus.AVAILABLE) continue;
+          if (allowAutoSwap && !isSpaceAutoSwappable(space!)) continue;
+
+          const [chOverlap, pkOverlap] = await Promise.all([
+            this.chargingRepo.findOverlappingReservationsForCharger(
+              candidate.id,
+              now,
+              windowEnd,
+              this.resolveBookingCode(reservation),
+              { ignoreFleetPending: true }
+            ),
+            this.chargingRepo.findOverlappingParkingForSpace(space!.id, now, windowEnd),
+          ]);
+          if (chOverlap.length === 0 && pkOverlap.length === 0) {
+            chosenCharger = candidate;
+            break;
+          }
         }
-        const [chOverlap, pkOverlap] = await Promise.all([
-          this.chargingRepo.findOverlappingReservationsForCharger(
-            candidate.id,
-            now,
-            windowEnd,
-            this.resolveBookingCode(reservation)
-          ),
-          this.chargingRepo.findOverlappingParkingForSpace(space.id, now, windowEnd),
-        ]);
-        if (chOverlap.length === 0 && pkOverlap.length === 0) {
-          chosenCharger = candidate;
-          break;
-        }
+        if (chosenCharger) break;
       }
     }
 
@@ -2446,12 +3222,18 @@ export class ChargingService {
     if (
       !targetSpace ||
       targetSpace.status === ParkingSpaceStatus.MAINTENANCE ||
-      targetSpace.status === ParkingSpaceStatus.OCCUPIED ||
-      targetSpace.allocationType === SpaceAllocationType.PRIVATE_ONLY
+      targetSpace.allocationType === SpaceAllocationType.PRIVATE_ONLY ||
+      !isSpaceAutoSwappable(targetSpace)
     ) {
       throw new ConflictError(
         `Charger ${chosenCharger.code} parking bay is not free or not allocated for shared fleet charging.`,
         ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
+      );
+    }
+    if (vehicleCategory && targetSpace.allowedVehicleType !== vehicleCategory) {
+      throw new ConflictError(
+        `Charger bay ${targetSpace.slotNumber} accepts ${targetSpace.allowedVehicleType}, incompatible with ${vehicle?.code ?? 'vehicle'} (${vehicleCategory}).`,
+        ChargingErrorCode.NO_COMPATIBLE_PORT_AT_HUB
       );
     }
 
@@ -2460,7 +3242,8 @@ export class ChargingService {
         chosenCharger.id,
         now,
         windowEnd,
-        this.resolveBookingCode(reservation)
+        this.resolveBookingCode(reservation),
+        { ignoreFleetPending: true }
       ),
       this.chargingRepo.findOverlappingParkingForSpace(targetSpace.id, now, windowEnd),
     ]);
@@ -2471,12 +3254,20 @@ export class ChargingService {
       );
     }
 
-    if (!reservation.vehicleId) {
-      throw new BadRequestError(
-        'Fleet charging request is missing vehicleId.',
-        ChargingErrorCode.CHARGING_SESSION_INVALID_STATUS
-      );
+    if (!options.skipOrderCheck) {
+      const queueView = await this.projectFleetQueueForHub(reservation.hubId, now);
+      const queueEntry = queueView.items.find((i) => i.reservationId === reservation.id);
+      if (!queueView.canStartMoreSessions || !queueEntry?.canPlugInNow) {
+        throw new ConflictError(
+          `Vehicle cannot be plugged in out of policy order (only top ${queueView.availableFleetChargersCount} ranked compatible vehicle(s) can plug in now).`,
+          ChargingErrorCode.CHARGING_PORTS_FULL
+        );
+      }
     }
+
+    const currentOccupant = occupantBySpaceId.get(targetSpace.id) ?? null;
+    const evictOccupantVehicleId =
+      currentOccupant && currentOccupant.id !== reservation.vehicleId ? currentOccupant.id : null;
 
     const newSession: ChargingSession = {
       id: crypto.randomUUID(),
@@ -2496,15 +3287,135 @@ export class ChargingService {
       chargingPointId: chosenCharger.id,
       parkingSpaceId: targetSpace.id,
       vehicleId: reservation.vehicleId,
+      evictOccupantVehicleId,
       newChargingSession: newSession,
     });
 
-    this.emitFleetQueueEvent(reservation.hubId, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, {
-      sessionId: this.resolveBookingCode(reservation),
-      status: ChargingSessionStatus.CHARGING,
-    });
+    const bookingCode = this.resolveBookingCode(reservation);
+    if (!options.deferRebalance) {
+      await this.rebalanceHubChargingPower(reservation.hubId, now);
+      this.emitFleetQueueEvent(reservation.hubId, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, {
+        sessionId: bookingCode,
+        status: ChargingSessionStatus.CHARGING,
+        swappedOutVehicleId: evictOccupantVehicleId,
+      });
+      this.emitChargingRealtime(reservation.hubId, {
+        action: 'fleet_plugged_in',
+        sessionId: bookingCode,
+        chargerId: chosenCharger.id,
+      });
+    }
 
-    return this.getSessionDetail(this.resolveBookingCode(reservation), actor, now);
+    return {
+      bookingCode,
+      chargerId: chosenCharger.id,
+      evictedVehicleId: evictOccupantVehicleId,
+    };
+  }
+
+  async plugInFleetSession(
+    idOrCode: string,
+    dto?: FleetPlugInRequestDto,
+    actor?: AuthUserPayload,
+    now: Date = systemClock.now()
+  ): Promise<ChargingSessionDetailDto> {
+    const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
+    if (!reservation || reservation.source !== 'HUB_VEHICLE') {
+      throw new NotFoundError(
+        `Fleet charging request '${idOrCode}' not found`,
+        ChargingErrorCode.CHARGING_SESSION_NOT_FOUND
+      );
+    }
+
+    this.resolveHubScope(reservation.hubId, actor);
+
+    const { bookingCode } = await this.executeFleetPlugInCore(
+      reservation,
+      { chargerId: dto?.chargerId, skipOrderCheck: false, deferRebalance: false },
+      now
+    );
+
+    return this.getSessionDetail(bookingCode, actor, now);
+  }
+
+  async plugInFleetSessionsBatch(
+    dto: BatchFleetPlugInRequestDto,
+    actor?: AuthUserPayload,
+    now: Date = systemClock.now()
+  ): Promise<BatchFleetPlugInResponseDto> {
+    const hubId = this.resolveHubScope(dto.hubId, actor);
+    const queueView = await this.projectFleetQueueForHub(hubId, now);
+    const pendingItems = queueView.items.filter((i) => i.status === 'PENDING');
+
+    const requestedIds = Array.isArray(dto.sessionIds)
+      ? [...new Set(dto.sessionIds.map((s) => String(s).trim()).filter(Boolean))]
+      : [];
+
+    const skipped: Array<{ sessionId: string; reason: string }> = [];
+    let orderedCandidates = pendingItems.filter((i) => i.canPlugInNow);
+
+    if (requestedIds.length > 0) {
+      const requestedSet = new Set(requestedIds);
+      const pendingByCode = new Map(pendingItems.map((i) => [i.sessionId, i]));
+      for (const reqId of requestedIds) {
+        if (!pendingByCode.has(reqId)) {
+          skipped.push({
+            sessionId: reqId,
+            reason: 'Queue entry not found or not in PENDING status.',
+          });
+        }
+      }
+      orderedCandidates = pendingItems.filter((i) => requestedSet.has(i.sessionId));
+    }
+
+    const usedChargerIds = new Set<string>();
+    const pluggedBookingCodes: string[] = [];
+
+    for (const candidate of orderedCandidates) {
+      const reservation = await this.chargingRepo.findReservationByIdOrCode(candidate.sessionId);
+      if (!reservation) {
+        skipped.push({ sessionId: candidate.sessionId, reason: 'Reservation not found.' });
+        continue;
+      }
+      try {
+        const res = await this.executeFleetPlugInCore(
+          reservation,
+          {
+            skipOrderCheck: true,
+            deferRebalance: true,
+            excludeChargerIds: usedChargerIds,
+          },
+          now
+        );
+        usedChargerIds.add(res.chargerId);
+        pluggedBookingCodes.push(res.bookingCode);
+      } catch (err: any) {
+        skipped.push({
+          sessionId: candidate.sessionId,
+          reason: err?.message || 'Unable to plug in vehicle.',
+        });
+      }
+    }
+
+    if (pluggedBookingCodes.length > 0) {
+      await this.rebalanceHubChargingPower(hubId, now);
+      this.emitFleetQueueEvent(hubId, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, {
+        action: 'batch_plugged_in',
+        count: pluggedBookingCodes.length,
+        hubId,
+      });
+      this.emitChargingRealtime(hubId, {
+        action: 'fleet_batch_plugged_in',
+        hubId,
+        count: pluggedBookingCodes.length,
+      });
+    }
+
+    const pluggedIn = await Promise.all(
+      pluggedBookingCodes.map((code) => this.getSessionDetail(code, actor, now))
+    );
+
+    return { hubId, pluggedIn, skipped };
   }
 
   async stopFleetSession(
@@ -2531,12 +3442,30 @@ export class ChargingService {
       );
     }
 
-    const startSoc = reservation.batteryStart ?? 0;
-    const targetSoc = reservation.targetBattery ?? chargingPolicy.targetBattery;
-    const elapsedMs = Math.max(0, now.getTime() - new Date(session.startedAt).getTime());
-    const chargedDurationMinutes = Math.max(1, Math.round(elapsedMs / 60_000));
-    const powerKw = reservation.allocatedPowerKw || 7.0;
-    const totalEnergyKwh = Number(((chargedDurationMinutes / 60) * powerKw).toFixed(2));
+    const [policy, vehicle, vehicleTypes, pendingDispatchIds, charger] = await Promise.all([
+      this.resolveEffectivePolicy(reservation.hubId, now),
+      reservation.vehicleId ? this.chargingRepo.findVehicleById(reservation.vehicleId) : null,
+      this.chargingRepo.findVehicleTypes(),
+      reservation.vehicleId
+        ? this.chargingRepo.findPendingDispatchVehicleIds([reservation.vehicleId])
+        : Promise.resolve(new Set<string>()),
+      this.chargingRepo.findChargerById(reservation.chargingPointId),
+    ]);
+
+    const vt = vehicle
+      ? (vehicleTypes.find((t) => t.id === vehicle.vehicleTypeId) ?? null)
+      : null;
+    const spaceId = charger?.parkingSpaceId ?? null;
+    const space = spaceId ? await this.chargingRepo.findParkingSpaceById(spaceId) : null;
+    const batteryCapacityKwh = resolveBatteryCapacityKwh(
+      vt?.category ?? space?.allowedVehicleType,
+      vt?.batteryCapacityKwh
+    );
+
+    const progress = this.computeSessionProgress(reservation, session, batteryCapacityKwh, now);
+    const totalElapsedMs = Math.max(0, now.getTime() - new Date(session.startedAt).getTime());
+    const chargedDurationMinutes = Math.max(1, Math.round(totalElapsedMs / 60_000));
+    const totalEnergyKwh = Number(progress.nextTotalEnergyKwh.toFixed(2));
 
     let finalBattery: number;
     if (dto?.finalBattery !== undefined) {
@@ -2548,24 +3477,19 @@ export class ChargingService {
       }
       finalBattery = Math.round(dto.finalBattery);
     } else {
-      const gained = Math.floor(elapsedMs / (chargingPolicy.simulatedSecondsPerPercent * 1000));
-      finalBattery = Math.min(targetSoc, startSoc + gained);
+      finalBattery = progress.nextSocPercent;
     }
 
-    const charger = await this.chargingRepo.findChargerById(reservation.chargingPointId);
-    const spaceId = charger?.parkingSpaceId ?? null;
-    const released = spaceId
-      ? await this.resolveNextSlotReleaseStatuses(spaceId, now)
-      : {
-          nextParkingStatus: ParkingSpaceStatus.AVAILABLE,
-          nextChargerStatus: ChargingPointStatus.AVAILABLE,
-        };
-
     const nextVehicleStatus =
-      finalBattery >= chargingPolicy.priorityBattery
-        ? VehicleStatus.AVAILABLE
-        : VehicleStatus.UNAVAILABLE;
+      reservation.vehicleId && pendingDispatchIds.has(reservation.vehicleId)
+        ? VehicleStatus.RELOCATING
+        : finalBattery >= policy.minimumVehicleBatteryPercent
+          ? VehicleStatus.AVAILABLE
+          : VehicleStatus.UNAVAILABLE;
 
+    // Phase 1 Unified Post-Charge Completion:
+    // Keep vehicle parked in currentParkingSpaceId and ParkingSpace + ChargingPoint OCCUPIED
+    // until physically moved via Clear Bay, Auto-Swap, or Student Pickup.
     await this.chargingRepo.stopFleetTx({
       chargingReservationId: reservation.id,
       chargingSessionId: session.id,
@@ -2576,20 +3500,47 @@ export class ChargingService {
       finalBattery,
       totalEnergyKwh,
       nextVehicleStatus,
-      nextParkingStatus: released.nextParkingStatus,
-      nextChargerStatus: released.nextChargerStatus,
+      nextVehicleParkingSpaceId: spaceId,
+      nextParkingStatus: spaceId ? ParkingSpaceStatus.OCCUPIED : ParkingSpaceStatus.AVAILABLE,
+      nextChargerStatus: ChargingPointStatus.OCCUPIED,
     });
 
-    this.emitFleetQueueEvent(reservation.hubId, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, {
-      sessionId: this.resolveBookingCode(reservation),
+    await this.rebalanceHubChargingPower(reservation.hubId, now);
+
+    const code = this.resolveBookingCode(reservation);
+    const completedPayload = {
+      sessionId: code,
+      reservationId: reservation.id,
+      vehicleId: reservation.vehicleId,
+      vehicleCode: vehicle?.code ?? reservation.vehicleLabel ?? reservation.vehicleId,
+      hubId: reservation.hubId,
+      chargerId: reservation.chargingPointId,
+      chargerCode: charger?.code ?? reservation.chargingPointId,
+      slotId: spaceId,
+      slotNumber: space?.slotNumber ?? null,
       status: 'COMPLETED',
       finalBattery,
-    });
+      parkingSpaceStatus: ParkingSpaceStatus.OCCUPIED,
+      chargingPointStatus: ChargingPointStatus.OCCUPIED,
+      message: `Charging stopped for ${vehicle?.code ?? code} (${finalBattery}%) at ${charger?.code ?? reservation.chargingPointId}; bay remains OCCUPIED until physically moved or auto-swapped.`,
+    };
+
+    this.emitFleetQueueEvent(
+      reservation.hubId,
+      SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED,
+      completedPayload
+    );
+    this.emitFleetQueueEvent(
+      reservation.hubId,
+      SOCKET_EVENTS.CHARGING_FLEET_COMPLETED,
+      completedPayload
+    );
+    this.emitChargingRealtime(reservation.hubId, completedPayload);
 
     return {
-      sessionId: this.resolveBookingCode(reservation),
+      sessionId: code,
       status: 'COMPLETED',
-      parkingReleased: true,
+      parkingReleased: false,
       finalBattery,
       chargedDurationMinutes,
       totalEnergyKwh,
@@ -2598,10 +3549,206 @@ export class ChargingService {
   }
 
   /**
+   * Phase 2 Explicit Operator Clear Bay:
+   * Physically moves a completed fleet bike from the charging bay back to the Hub general pool
+   * (`currentParkingSpaceId = null`) and updates [ParkingSpace, ChargingPoint] to AVAILABLE or RESERVED.
+   */
+  async clearChargingBay(
+    chargerId: string,
+    actor?: AuthUserPayload,
+    now: Date = systemClock.now()
+  ): Promise<ClearBayResponseDto> {
+    const charger = await this.chargingRepo.findChargerById(chargerId);
+    if (!charger) {
+      throw new NotFoundError(
+        `Charging point '${chargerId}' not found`,
+        ChargingErrorCode.CHARGING_POINT_NOT_FOUND
+      );
+    }
+
+    this.resolveHubScope(charger.hubId, actor);
+
+    const activeAtHub = await this.chargingRepo.findActiveChargingForRebalance(charger.hubId);
+    const activeOnCharger = activeAtHub.find((r) => r.reservation.chargingPointId === charger.id);
+    if (activeOnCharger) {
+      throw new ConflictError(
+        `Charger ${charger.code} currently has an active charging session (${this.resolveBookingCode(activeOnCharger.reservation)}). Stop charging before clearing bay.`,
+        ChargingErrorCode.ACTIVE_SESSION_EXISTS
+      );
+    }
+
+    const spaceId = charger.parkingSpaceId ?? null;
+    const space = spaceId ? await this.parkingRepo.findParkingSpaceById(spaceId) : null;
+    const occupantMap = spaceId
+      ? await this.chargingRepo.findParkedVehiclesBySpaceIds([spaceId])
+      : new Map<string, Vehicle>();
+    const occupant = spaceId ? (occupantMap.get(spaceId) ?? null) : null;
+
+    if (occupant && (occupant.status === VehicleStatus.CHARGING || occupant.status === VehicleStatus.IN_USE)) {
+      throw new ConflictError(
+        `Vehicle ${occupant.code} in bay ${space?.slotNumber ?? spaceId} is currently ${occupant.status}.`,
+        ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
+      );
+    }
+
+    if (space && !occupant && space.status === ParkingSpaceStatus.OCCUPIED) {
+      const pkOverlaps = await this.chargingRepo.findOverlappingParkingForSpace(
+        space.id,
+        now,
+        addMinutes(now, 5)
+      );
+      if (pkOverlaps.some((p) => p.status === ReservationStatus.CHECKED_IN)) {
+        throw new ConflictError(
+          `Parking bay ${space.slotNumber} is currently occupied by an active student parking session.`,
+          ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
+        );
+      }
+    }
+
+    const released = spaceId
+      ? await this.resolveNextSlotReleaseStatuses(spaceId, now)
+      : {
+          nextParkingStatus: ParkingSpaceStatus.AVAILABLE,
+          nextChargerStatus: ChargingPointStatus.AVAILABLE,
+        };
+
+    await this.chargingRepo.clearChargingBayTx({
+      vehicleId: occupant?.id ?? null,
+      chargingPointId: charger.id,
+      parkingSpaceId: spaceId,
+      nextParkingStatus: released.nextParkingStatus,
+      nextChargerStatus: released.nextChargerStatus,
+    });
+
+    this.emitFleetQueueEvent(charger.hubId, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, {
+      action: 'bay_cleared',
+      chargerId: charger.id,
+      clearedVehicleId: occupant?.id ?? null,
+    });
+    this.emitChargingRealtime(charger.hubId, {
+      action: 'bay_cleared',
+      chargerId: charger.id,
+      slotId: spaceId,
+    });
+
+    return {
+      chargerId: charger.id,
+      chargerCode: charger.code,
+      slotId: space?.id ?? null,
+      slotNumber: space?.slotNumber ?? null,
+      clearedVehicleId: occupant?.id ?? null,
+      clearedVehicleCode: occupant?.code ?? null,
+      nextParkingStatus: released.nextParkingStatus,
+      nextChargerStatus: released.nextChargerStatus,
+    };
+  }
+
+  async cancelFleetQueueItem(
+    idOrCode: string,
+    actor?: AuthUserPayload,
+    now: Date = systemClock.now()
+  ): Promise<CancelFleetQueueResponseDto> {
+    const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
+    if (!reservation || reservation.source !== 'HUB_VEHICLE') {
+      throw new NotFoundError(
+        `Fleet charging request '${idOrCode}' not found`,
+        ChargingErrorCode.CHARGING_SESSION_NOT_FOUND
+      );
+    }
+
+    this.resolveHubScope(reservation.hubId, actor);
+
+    const existingSession = await this.chargingRepo.findSessionByReservationId(reservation.id);
+    if (existingSession || reservation.status !== ReservationStatus.PENDING) {
+      throw new BadRequestError(
+        `Only queued PENDING fleet requests can be removed (current status: ${reservation.status}).`,
+        ChargingErrorCode.CHARGING_SESSION_INVALID_STATUS
+      );
+    }
+
+    if (!reservation.vehicleId) {
+      throw new BadRequestError(
+        'Fleet charging request is missing vehicleId.',
+        ChargingErrorCode.CHARGING_SESSION_INVALID_STATUS
+      );
+    }
+
+    const [vehicle, policy, pendingDispatchIds] = await Promise.all([
+      this.chargingRepo.findVehicleById(reservation.vehicleId),
+      this.resolveEffectivePolicy(reservation.hubId, now),
+      this.chargingRepo.findPendingDispatchVehicleIds([reservation.vehicleId]),
+    ]);
+
+    const currentSoc = vehicle?.currentBatterySoc ?? reservation.batteryStart ?? 0;
+    const nextVehicleStatus = pendingDispatchIds.has(reservation.vehicleId)
+      ? VehicleStatus.RELOCATING
+      : currentSoc >= policy.minimumVehicleBatteryPercent
+        ? VehicleStatus.AVAILABLE
+        : VehicleStatus.UNAVAILABLE;
+
+    await this.chargingRepo.cancelFleetRequestTx({
+      chargingReservationId: reservation.id,
+      vehicleId: reservation.vehicleId,
+      nextVehicleStatus,
+      cancelledAt: now,
+    });
+
+    const code = this.resolveBookingCode(reservation);
+    this.emitFleetQueueEvent(reservation.hubId, SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED, {
+      sessionId: code,
+      status: ReservationStatus.CANCELLED,
+    });
+
+    return {
+      sessionId: code,
+      status: 'CANCELLED',
+      vehicleStatus: nextVehicleStatus,
+      cancelledAt: formatIsoWithOffset(now, '+07:00'),
+    };
+  }
+
+  async getHubMinimumBatteryPercent(
+    hubId: string,
+    now: Date = systemClock.now()
+  ): Promise<number> {
+    const policy = await this.resolveEffectivePolicy(hubId, now);
+    return policy.minimumVehicleBatteryPercent;
+  }
+
+  async getTripAutoChargingSummary(
+    vehicleId: string,
+    hubId: string,
+    endBatterySoc: number,
+    tripEndTime: Date
+  ): Promise<TripAutoChargingSummaryDto | null> {
+    const [active, policy] = await Promise.all([
+      this.chargingRepo.findActiveReservationByContext({ vehicleId }),
+      this.resolveEffectivePolicy(hubId, tripEndTime),
+    ]);
+    if (!active || active.source !== 'HUB_VEHICLE' || active.hubId !== hubId) {
+      return null;
+    }
+    const charger = await this.chargingRepo.findChargerById(active.chargingPointId);
+    const space = charger?.parkingSpaceId
+      ? await this.parkingRepo.findParkingSpaceById(charger.parkingSpaceId)
+      : null;
+    return {
+      triggered: true,
+      sessionId: this.resolveBookingCode(active),
+      chargerCode: charger?.code ?? active.chargingPointId,
+      slotNumber: space?.slotNumber ?? null,
+      scheduledStartTime: formatIsoWithOffset(new Date(active.startTime), '+07:00'),
+      endBatterySoc,
+      thresholdPercent: policy.minimumVehicleBatteryPercent,
+      appliedPolicyName: policy.name,
+    };
+  }
+
+  /**
    * Cross-Module Hook 2 (TripsService.confirmReturn & VehicleService.relocateVehicles):
    * Evaluates SmartChargingPolicy for a hub vehicle and, when battery falls below threshold,
-   * creates a PENDING HUB_VEHICLE charging request (keeping VehicleStatus.UNAVAILABLE) for the
-   * earliest open charger/bay slot. Hub operator plug-in stays manual/deferred.
+   * creates a PENDING HUB_VEHICLE charging request (keeping VehicleStatus.UNAVAILABLE) and
+   * rebalances the hub's charging queue. Hub operator plug-in stays guided/deferred.
    */
   async tryAutoChargeHubVehicle(
     vehicleId: string,
@@ -2612,10 +3759,7 @@ export class ChargingService {
       this.chargingRepo.findVehicleById(vehicleId),
       this.resolveEffectivePolicy(hubId, now),
     ]);
-    const triggerThreshold = Math.max(
-      chargingPolicy.priorityBattery,
-      policy.minimumVehicleBatteryPercent
-    );
+    const triggerThreshold = policy.minimumVehicleBatteryPercent;
     if (!vehicle) {
       return {
         queued: false,

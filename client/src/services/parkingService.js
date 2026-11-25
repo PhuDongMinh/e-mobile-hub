@@ -41,7 +41,7 @@ export function slotTitle(slot, { recommended = false } = {}) {
 export const slotKind = (slot) => ALLOCATION[slot?.allocationType] ?? slot?.slotKind ?? 'Standard';
 
 export const eligibleSlots = (slots) =>
-  (slots ?? []).filter((s) => s.allocationType !== 'SHARED_ONLY' && s.status !== 'MAINTENANCE');
+  (slots ?? []).filter((s) => s.allocationType !== 'SHARED_ONLY' && s.status === 'AVAILABLE');
 
 function parseMs(value) {
   if (!value) return null;

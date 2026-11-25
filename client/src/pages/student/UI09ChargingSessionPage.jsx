@@ -133,7 +133,7 @@ export default function UI09ChargingSessionPage() {
         subtitle={
           beforeStart
             ? `Plug-in opens ${dayName(session.start, now).toLowerCase()} at ${fmtTime(session.start)}.`
-            : 'Port is held for 10 minutes after start time.'
+            : 'Port is held for 15 minutes after start time.'
         }
         label={beforeStart ? 'STARTS IN' : 'HOLD LEFT'}
         value={fmtCountdown(beforeStart ? session.start - now : holdUntil - now)}
