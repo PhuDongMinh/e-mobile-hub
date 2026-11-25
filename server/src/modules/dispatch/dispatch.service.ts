@@ -804,7 +804,7 @@ export class DispatchService {
 
     const updated = await this.dispatchRepo.update(order.id, {
       status: DispatchOrderStatus.IN_TRANSIT,
-      actualDeparture: new Date(),
+      actualDeparture: systemClock.now(),
       ...(dto.notes ? { notes: dto.notes } : {}),
     });
 
@@ -900,7 +900,7 @@ export class DispatchService {
       finalNotes = dto.notes.trim();
     }
 
-    const now = new Date();
+    const now = systemClock.now();
     const updated = await this.dispatchRepo.update(order.id, {
       status: DispatchOrderStatus.COMPLETED,
       actualDeparture: order.actualDeparture ?? now,

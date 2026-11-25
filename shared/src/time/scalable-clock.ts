@@ -94,14 +94,27 @@ export class ScalableClock implements Clock {
   }
 
   /**
-   * Mirrors a remote clock snapshot (e.g. from Backend API / Socket.IO) while accounting
-   * for any local-vs-server wall-clock skew.
+   * Mirrors a remote clock snapshot (e.g. from Backend API / Socket.IO).
+   * `latencyMs` is the estimated one-way network delay (real ms) between the server taking
+   * the snapshot and this call; the simulated instant is advanced by `latencyMs * speed`
+   * so the mirror does not lag behind the server (the lag is amplified at high speeds).
+   * `serverRealMs` is accepted for API compatibility but never compared to the local wall
+   * clock, because the two machines' clocks may be skewed.
    */
-  syncFromState(remote: Pick<ClockState, 'speed' | 'nowMs'> & Partial<Pick<ClockState, 'serverRealMs'>>): ClockState {
+  syncFromState(
+    remote: Pick<ClockState, 'speed' | 'nowMs'> &
+      Partial<Pick<ClockState, 'serverRealMs'>> & { latencyMs?: number }
+  ): ClockState {
     const validated = validateClockSpeed(remote.speed);
     const localReal = this.realNow();
+    const latency =
+      Number.isFinite(remote.latencyMs) && (remote.latencyMs as number) > 0
+        ? (remote.latencyMs as number)
+        : 0;
     this.anchorRealMs = localReal;
-    this.anchorSimMs = Number.isFinite(remote.nowMs) ? remote.nowMs : localReal;
+    this.anchorSimMs = Number.isFinite(remote.nowMs)
+      ? Math.round(remote.nowMs + latency * validated)
+      : localReal;
     this.speed = validated;
     const state = this.getState();
     this.notify(state);

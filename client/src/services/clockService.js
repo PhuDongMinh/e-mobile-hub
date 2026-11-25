@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ALLOWED_CLOCK_SPEEDS, ScalableClock } from '@e-mobile-hub/shared/time';
+import { ScalableClock } from '@e-mobile-hub/shared/time';
 import apiClient from './apiClient.js';
 
-// Process-wide client mirror of the server's accelerated business clock
+// Process-wide client mirror of the server's business clock (read-only: speed is changed
+// on the backend via `npm run clock`, never from the UI).
 const clientClock = new ScalableClock({ speed: 1 });
 const CLOCK_CHANGE_EVENT = 'emh:clock-change';
 
@@ -12,18 +13,29 @@ function notifyClockChange() {
   }
 }
 
-export const CLOCK_SPEED_PRESETS = [...ALLOWED_CLOCK_SPEEDS];
 export const simNowMs = () => clientClock.nowMs();
-export const simNowDate = () => clientClock.now();
 export const getClockSpeed = () => clientClock.getSpeed();
-export const getClockState = () => clientClock.getState();
 
-export function applyRemoteClockState(remote) {
+const MAX_LATENCY_MS = 2000;
+
+/**
+ * @param remote server clock snapshot
+ * @param latencyMs estimated one-way delay; when omitted it is guessed from
+ *   `serverRealMs` vs local time (clamped, since the two clocks may be skewed).
+ */
+export function applyRemoteClockState(remote, latencyMs) {
   if (!remote || typeof remote !== 'object') return clientClock.getState();
+  const serverReal = Number(remote.serverRealMs);
+  const estimate = Number.isFinite(latencyMs)
+    ? latencyMs
+    : Number.isFinite(serverReal) && serverReal > 0
+      ? Date.now() - serverReal
+      : 0;
   const next = clientClock.syncFromState({
     speed: Number(remote.speed) || 1,
     nowMs: Number(remote.nowMs) || Date.now(),
     serverRealMs: Number(remote.serverRealMs) || undefined,
+    latencyMs: Math.min(Math.max(estimate, 0), MAX_LATENCY_MS),
   });
   notifyClockChange();
   return next;
@@ -31,33 +43,13 @@ export function applyRemoteClockState(remote) {
 
 export async function syncClockFromServer() {
   try {
+    const t0 = Date.now();
     const res = await apiClient('/api/v1/system/clock');
     if (res?.data) {
-      return applyRemoteClockState(res.data);
+      return applyRemoteClockState(res.data, (Date.now() - t0) / 2);
     }
   } catch {
     // Keep existing local clock if server is unreachable
-  }
-  return clientClock.getState();
-}
-
-export async function setClockSpeedApi(speed) {
-  const res = await apiClient('/api/v1/system/clock', {
-    method: 'PATCH',
-    body: JSON.stringify({ speed }),
-  });
-  if (res?.data) {
-    return applyRemoteClockState(res.data);
-  }
-  return clientClock.getState();
-}
-
-export async function resetClockApi() {
-  const res = await apiClient('/api/v1/system/clock/reset', {
-    method: 'POST',
-  });
-  if (res?.data) {
-    return applyRemoteClockState(res.data);
   }
   return clientClock.getState();
 }

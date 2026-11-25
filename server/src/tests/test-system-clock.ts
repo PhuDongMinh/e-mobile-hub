@@ -48,6 +48,11 @@ function testScalableClockMath() {
   fakeRealMs += 2_000;
   assert.equal(mirror.nowMs(), 1_700_005_032_000);
 
+  // Sync compensates one-way latency: 100ms real at 16x = +1600ms sim
+  const lagged = new ScalableClock({ realNow: () => fakeRealMs });
+  lagged.syncFromState({ speed: 16, nowMs: 1_700_005_000_000, latencyMs: 100 });
+  assert.equal(lagged.nowMs(), 1_700_005_001_600);
+
   console.log('✓ ScalableClock unit assertions passed');
 }
 

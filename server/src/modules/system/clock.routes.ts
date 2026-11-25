@@ -3,7 +3,7 @@ import { Role } from '@e-mobile-hub/shared/domain/enum';
 import { SystemErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import { verifyToken, requireRole } from '../../core/auth/auth.middleware.js';
-import { BadRequestError } from '../../core/errors/app.error.js';
+import { BadRequestError, ForbiddenError } from '../../core/errors/app.error.js';
 import { eventBus } from '../../core/events/EventBus.js';
 import {
   ALLOWED_CLOCK_SPEEDS,
@@ -11,6 +11,20 @@ import {
   systemClock,
   validateClockSpeed,
 } from '../../core/time/system-clock.js';
+
+/**
+ * Changing the clock is a debug/test feature: disabled in production unless
+ * ALLOW_CLOCK_CONTROL=true is set explicitly.
+ */
+function requireClockControlEnabled(_req: Request, _res: Response, next: NextFunction): void {
+  const enabled =
+    process.env.NODE_ENV !== 'production' || process.env.ALLOW_CLOCK_CONTROL === 'true';
+  if (!enabled) {
+    next(new ForbiddenError('Simulation clock control is disabled in production.', SystemErrorCode.FORBIDDEN));
+    return;
+  }
+  next();
+}
 
 export function createClockRoutes(): Router {
   const router = Router();
@@ -38,6 +52,7 @@ export function createClockRoutes(): Router {
    */
   router.patch(
     '/',
+    requireClockControlEnabled,
     verifyToken,
     requireRole([Role.SYSTEM_OPERATOR]),
     (req: Request, res: Response, next: NextFunction) => {
@@ -81,6 +96,7 @@ export function createClockRoutes(): Router {
    */
   router.post(
     '/advance',
+    requireClockControlEnabled,
     verifyToken,
     requireRole([Role.SYSTEM_OPERATOR]),
     (req: Request, res: Response, next: NextFunction) => {
@@ -120,6 +136,7 @@ export function createClockRoutes(): Router {
    */
   router.post(
     '/reset',
+    requireClockControlEnabled,
     verifyToken,
     requireRole([Role.SYSTEM_OPERATOR]),
     (_req: Request, res: Response) => {

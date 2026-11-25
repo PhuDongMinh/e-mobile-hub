@@ -15,7 +15,9 @@ export interface SimClockSnapshot {
 export function fetchServerClock(baseUrl: string, timeout = '10s'): SimClockSnapshot {
   const localNow = Date.now();
   try {
-    const res = http.get(`${baseUrl.replace(/\/$/, '')}/api/v1/system/clock`, { timeout });
+    // baseUrl already ends with /api/v1 (see config/default.json); don't append it twice.
+    const root = baseUrl.replace(/\/$/, '').replace(/\/api\/v1$/, '');
+    const res = http.get(`${root}/api/v1/system/clock`, { timeout });
     if (res.status === 200 && typeof res.body === 'string') {
       const parsed = JSON.parse(res.body) as { data?: { speed?: number; nowMs?: number } };
       const speed = Number(parsed?.data?.speed);

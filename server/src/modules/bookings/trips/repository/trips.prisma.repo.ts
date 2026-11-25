@@ -33,6 +33,7 @@ import { normalizeHubId } from '../../../hubs/repository/hubs.prisma.repo.js';
 import { ParkingSpace } from '../../../parking/parking.model.js';
 import { Trip } from '../trip.model.js';
 import { ConfirmReturnTxParams, ITripRepository, TripRecord } from './trips.repo.js';
+import { systemClock } from '../../../../core/time/system-clock.js';
 
 type DetailedTripRow = PrismaTrip & {
   vehicle?: (PrismaVehicle & { vehicleType?: PrismaVehicleType | null }) | null;
@@ -289,7 +290,7 @@ export class TripPrismaRepository implements ITripRepository {
         reservationId: data.reservationId!,
         startHubId: data.startHubId!,
         startParkingSpaceId: data.startParkingSpaceId!,
-        startTime: data.startTime ?? new Date(),
+        startTime: data.startTime ?? systemClock.now(),
         startBatterySoc: data.startBatterySoc ?? 100,
         endHubId: data.endHubId ?? null,
         endParkingSpaceId: data.endParkingSpaceId ?? null,
