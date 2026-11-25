@@ -35,6 +35,7 @@ const UI13VehicleDispatchPage = lazy(() => import('../pages/system-operator/UI13
 const UI14IncidentManagementPage = lazy(() => import('../pages/system-operator/UI14IncidentManagementPage.jsx'));
 const UI15ChargingPolicyPage = lazy(() => import('../pages/system-operator/UI15ChargingPolicyPage.jsx'));
 const UI16WhatIfSimulationPage = lazy(() => import('../pages/system-operator/UI16WhatIfSimulationPage.jsx'));
+const SO08HubDemandAnalyticsPage = lazy(() => import('../pages/system-operator/SO08HubDemandAnalyticsPage.jsx'));
 const SO07AuditLogPage = lazy(() => import('../pages/system-operator/SO07AuditLogPage.jsx'));
 const UI12HubResourceDetailPageHub = lazy(() => import('../pages/hub-operator/UI12HubResourceDetailPage.jsx'));
 const UI13VehicleDispatchPageHub = lazy(() => import('../pages/hub-operator/UI13VehicleDispatchPage.jsx'));
@@ -91,6 +92,7 @@ export default function AppRouter() {
           <Route path="incidents" element={<UI14IncidentManagementPage />} />
           <Route path="charging-policy" element={<UI15ChargingPolicyPage />} />
           <Route path="simulation" element={<UI16WhatIfSimulationPage />} />
+          <Route path="demand-analytics" element={<SO08HubDemandAnalyticsPage />} />
         </Route>
 
         <Route path="/hub" element={<HubOperatorLayout />}>

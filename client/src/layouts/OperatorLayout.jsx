@@ -39,6 +39,7 @@ const NAV = [
   {
     group: 'ANALYSE',
     items: [
+      { to: APP_ROUTES.DEMAND_ANALYTICS, label: 'Demand analytics', icon: 'clipboard-check' },
       { to: APP_ROUTES.WHAT_IF, label: 'Simulation', icon: 'flask-conical' },
       { to: APP_ROUTES.AUDIT_LOG, label: 'Audit log', icon: 'scroll-text' },
     ],
