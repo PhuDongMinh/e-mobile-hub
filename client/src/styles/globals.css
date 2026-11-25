@@ -101,3 +101,34 @@ body {
     scrollbar-color: var(--color-hub-border) transparent;
   }
 }
+
+@keyframes sim-pulse-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+@keyframes sim-flow-dash {
+  to {
+    stroke-dashoffset: -26;
+  }
+}
+
+.sim-pulse-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sim-pulse-ring 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.sim-flow-dash {
+  animation: sim-flow-dash 0.9s linear infinite;
+}

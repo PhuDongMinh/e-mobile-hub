@@ -223,6 +223,7 @@ model Hub {
   incidents               Incident[]
   maintenanceTasks        MaintenanceTask[]
   hubStateLogs            HubStateLog[]
+  demandAttemptLogs       DemandAttemptLog[]
 
   @@map("hubs")
 }
@@ -664,4 +665,29 @@ model HubStateLog {
 
   @@index([hubId, timestamp(sort: Desc)])
   @@map("hub_state_logs")
+}
+
+model DemandAttemptLog {
+  id                    String               @id @default(uuid())
+  hubId                 String               @map("hub_id")
+  destinationHubId      String?              @map("destination_hub_id")
+  userId                String?              @map("user_id")
+  serviceType           ReservationType      @map("service_type")
+  vehicleCategory       VehicleCategory      @default(E_BIKE) @map("vehicle_category")
+  allocationType        SpaceAllocationType? @map("allocation_type")
+  chargingSource        String?              @map("charging_source")
+  outcome               String               @default("REJECTED_RESOURCE")
+  reasonCode            String?              @map("reason_code")
+  checkedIn             Boolean              @default(false) @map("checked_in")
+  durationMinutes       Int                  @default(0) @map("duration_minutes")
+  chargeDurationMinutes Int                  @default(0) @map("charge_duration_minutes")
+  isSynthetic           Boolean              @default(false) @map("is_synthetic")
+  timestamp             DateTime             @default(now()) @db.Timestamptz(3)
+
+  // Relations
+  hub Hub @relation(fields: [hubId], references: [id], onDelete: Cascade)
+
+  @@index([hubId, timestamp(sort: Desc)])
+  @@index([serviceType, outcome, timestamp(sort: Desc)])
+  @@map("demand_attempt_logs")
 }

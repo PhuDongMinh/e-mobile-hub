@@ -22,8 +22,9 @@ import {
   userRoutes,
   vehicleRoutes,
 } from './composition-root.js';
-// ADDED: Import simulationRoutes (UI-16) and load-balancer telemetry + singleflight middlewares
+// ADDED: Import simulationRoutes (UI-16), analyticsRoutes (Hub Demand Analytics) and load-balancer telemetry + singleflight middlewares
 import simulationRoutes from './modules/simulation/simulation.routes.js';
+import analyticsRoutes from './modules/analytics/analytics.routes.js';
 import {
   getLoadBalancerMetrics,
   loadBalancerTelemetryMiddleware,
@@ -104,10 +105,11 @@ export function createApp() {
   v1Router.use('/dispatch-orders', dispatchRoutes);
   v1Router.use('/dispatch', dispatchRoutes);
   v1Router.use('/incidents', incidentRoutes);
-  // ADDED: Mount UI-16 Simulation routes
+  // ADDED: Mount UI-16 Simulation routes & Hub Demand Analytics routes
   v1Router.use('/simulations', simulationRoutes);
   v1Router.use('/simulation', simulationRoutes);
   v1Router.use('/tracking', trackingRoutes);
+  v1Router.use('/analytics', analyticsRoutes);
 
   v1Router.get('/maintenance', (_req, res) => {
     res.json({ success: true, data: globalThis.__EMH_STATE__.maintenance ?? [] });
