@@ -296,6 +296,7 @@ async function runTests() {
         currentHubId: 'hub-1',
         currentParkingSpaceId: 'parking-3',
         status: VehicleStatus.AVAILABLE,
+        isLocked: true,
       },
     });
     await prisma.parkingSpace.update({
@@ -345,6 +346,12 @@ async function runTests() {
     await prisma.trip.update({
       where: { id: trip1Id },
       data: { startTime: new Date(Date.now() - 24 * 60 * 1000) },
+    });
+
+    // Vùng trả xe: giả lập IoT đã gửi vị trí cuối của chuyến tại hub đích (xe vẫn khóa vì không có event vehicle.lock)
+    const hub2 = await prisma.hub.findUniqueOrThrow({ where: { id: 'hub-2' } });
+    await prisma.vehicleTelemetryLog.create({
+      data: { vehicleId: 'vehicle-5', tripId: trip1Id, latitude: hub2.latitude, longitude: hub2.longitude, currentBatterySoc: 14 },
     });
 
     // Active Trip & 3 Return Checks
@@ -429,6 +436,16 @@ async function runTests() {
     );
 
     // Return walk-up trip cleanly back to hub-1
+    const hub1 = await prisma.hub.findUniqueOrThrow({ where: { id: 'hub-1' } });
+    await prisma.vehicleTelemetryLog.create({
+      data: {
+        vehicleId: 'vehicle-5',
+        tripId: walkUpRes.body.data.tripId,
+        latitude: hub1.latitude,
+        longitude: hub1.longitude,
+        currentBatterySoc: 55,
+      },
+    });
     const walkUpReturn = await requestJson(
       baseUrl,
       `/api/v1/trips/${walkUpRes.body.data.tripId}/return`,
@@ -494,6 +511,7 @@ async function runTests() {
       });
     }
     if (createdTripIds.length > 0) {
+      await prisma.vehicleTelemetryLog.deleteMany({ where: { tripId: { in: createdTripIds } } });
       await prisma.trip.deleteMany({ where: { id: { in: createdTripIds } } });
     }
     if (createdVehicleReservationIds.length > 0) {

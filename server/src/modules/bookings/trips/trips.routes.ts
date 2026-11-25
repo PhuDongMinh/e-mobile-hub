@@ -82,10 +82,12 @@ export function createTripsRoutes(tripsController: TripsController): Router {
    *         schema:
    *           type: string
    *           example: hub-2
-   *         description: Optional target return hub override (defaults to planned destination/pickup hub)
+   *         description: Optional; must equal the trip destination hub (defaults to it). Any other hub -> 400 WRONG_RETURN_HUB
    *     responses:
    *       200:
-   *         description: Return readiness status, assigned bay recommendation, and active hubs list
+   *         description: Return readiness (zone = latest trip telemetry within returnZoneRadiusM of destination hub; isPositionAvailable=false when no telemetry), assigned bay recommendation, and active hubs list
+   *       400:
+   *         description: WRONG_RETURN_HUB or trip not ongoing
    *       403:
    *         description: Forbidden
    *       404:
@@ -126,7 +128,7 @@ export function createTripsRoutes(tripsController: TripsController): Router {
    *       200:
    *         description: Trip completed and summary returned
    *       400:
-   *         description: Trip not ongoing or no available parking space at target hub
+   *         description: Trip not ongoing, no available parking space, OUTSIDE_RETURN_ZONE (out of zone or no position), VEHICLE_NOT_LOCKED, or WRONG_RETURN_HUB
    *       403:
    *         description: Forbidden
    *       404:

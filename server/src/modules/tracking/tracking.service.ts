@@ -86,9 +86,14 @@ export class TrackingService {
     await this.iot.pickedUp({ ...input, from, to, batterySoc: vehicle.batterySoc, maxRangeKm: vehicle.maxRangeKm });
   }
 
-  /** Xử lý một lô event theo đúng thứ tự; event sai định dạng bị bỏ qua và được đếm vào `rejected`. */
+  /**
+   * Xử lý một lô event theo đúng thứ tự; event sai định dạng bị bỏ qua và được đếm vào `rejected`.
+   * ARRIVED chỉ được công bố sau khi telemetry và trạng thái khóa của cả lô đã lưu xong.
+   */
   async ingest(events: unknown[]): Promise<IngestResult> {
     const rows: TelemetryRow[] = [];
+    const locks: { vehicleId: string; isLocked: boolean }[] = [];
+    const arrivals: { tripId: string; at: string }[] = [];
     let rejected = 0;
 
     for (const raw of events) {
@@ -136,16 +141,24 @@ export class TrackingService {
           speedKmh: e.speedKmh,
           currentBatterySoc: e.batterySoc,
         });
+      } else if (e.type === 'vehicle.lock' && typeof e.isLocked === 'boolean') {
+        locks.push({ vehicleId: e.vehicleId, isLocked: e.isLocked });
       } else if (e.type === 'trip.arrived') {
-        this.active.delete(e.tripId);
-        this.arrived.set(e.tripId, at.toISOString());
-        if (this.arrived.size > MAX_ARRIVED) this.arrived.delete(this.arrived.keys().next().value!);
+        arrivals.push({ tripId: e.tripId, at: at.toISOString() });
       } else {
         rejected++;
       }
     }
 
     await this.repo.insertTelemetry(rows);
+    // Khóa/mở khóa áp dụng tuần tự theo đúng thứ tự trong lô
+    for (const lock of locks) await this.repo.setVehicleLock(lock.vehicleId, lock.isLocked);
+    // Chỉ sau khi đã lưu: student agent thấy ARRIVED thì vị trí cuối và trạng thái khóa đã có trong DB
+    for (const { tripId, at: arrivedAt } of arrivals) {
+      this.active.delete(tripId);
+      this.arrived.set(tripId, arrivedAt);
+      if (this.arrived.size > MAX_ARRIVED) this.arrived.delete(this.arrived.keys().next().value!);
+    }
     return { accepted: events.length - rejected, rejected };
   }
 

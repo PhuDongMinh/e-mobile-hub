@@ -91,6 +91,7 @@ async function runTests() {
         currentBatterySoc: 85,
         currentHubId: 'hub-1',
         currentParkingSpaceId: 'parking-3',
+        isLocked: true,
       },
     });
     await prisma.parkingSpace.update({
@@ -109,6 +110,12 @@ async function runTests() {
     if (pickupRes.body.data.reservationId) {
       createdVehicleReservationIds.push(pickupRes.body.data.reservationId);
     }
+
+    // Vùng trả xe: giả lập IoT đã gửi vị trí cuối của chuyến tại hub đích (xe vẫn khóa vì không có event vehicle.lock)
+    const hub2 = await prisma.hub.findUniqueOrThrow({ where: { id: 'hub-2' } });
+    await prisma.vehicleTelemetryLog.create({
+      data: { vehicleId: 'vehicle-5', tripId: tripId, latitude: hub2.latitude, longitude: hub2.longitude, currentBatterySoc: 22 },
+    });
 
     const returnRes = await requestJson(baseUrl, `/api/v1/trips/${tripId}/return`, {
       method: 'POST',
@@ -333,6 +340,7 @@ async function runTests() {
       data: { status: ChargingPointStatus.OPERATIONAL },
     });
     if (createdTripIds.length > 0) {
+      await prisma.vehicleTelemetryLog.deleteMany({ where: { tripId: { in: createdTripIds } } });
       await prisma.trip.deleteMany({ where: { id: { in: createdTripIds } } });
     }
     if (createdVehicleReservationIds.length > 0) {

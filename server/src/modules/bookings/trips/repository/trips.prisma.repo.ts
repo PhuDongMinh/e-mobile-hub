@@ -32,7 +32,12 @@ import { Hub } from '../../../hubs/hub.model.js';
 import { normalizeHubId } from '../../../hubs/repository/hubs.prisma.repo.js';
 import { ParkingSpace } from '../../../parking/parking.model.js';
 import { Trip } from '../trip.model.js';
-import { ConfirmReturnTxParams, ITripRepository, TripRecord } from './trips.repo.js';
+import {
+  ConfirmReturnTxParams,
+  ITripRepository,
+  TripPositionRecord,
+  TripRecord,
+} from './trips.repo.js';
 import { systemClock } from '../../../../core/time/system-clock.js';
 
 type DetailedTripRow = PrismaTrip & {
@@ -162,6 +167,24 @@ export class TripPrismaRepository implements ITripRepository {
       orderBy: [{ allocationType: 'asc' }, { slotNumber: 'asc' }],
     });
     return rows.map(toParkingSpaceModel);
+  }
+
+  async findLatestTripPosition(tripId: string, vehicleId: string): Promise<TripPositionRecord | null> {
+    // Lọc thêm vehicleId để dùng index [vehicleId, timestamp desc] của bảng telemetry
+    const row = await prisma.vehicleTelemetryLog.findFirst({
+      where: { vehicleId, tripId },
+      orderBy: { timestamp: 'desc' },
+      select: { latitude: true, longitude: true, timestamp: true },
+    });
+    return row ?? null;
+  }
+
+  async findVehicleLockState(vehicleId: string): Promise<boolean | null> {
+    const row = await prisma.vehicle.findUnique({
+      where: { id: vehicleId },
+      select: { isLocked: true },
+    });
+    return row ? row.isLocked : null;
   }
 
   async confirmReturnTx(params: ConfirmReturnTxParams): Promise<{

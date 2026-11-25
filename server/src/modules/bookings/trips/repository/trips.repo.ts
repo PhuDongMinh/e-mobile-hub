@@ -27,6 +27,13 @@ export interface ConfirmReturnTxParams {
   endBatterySoc: number;
 }
 
+/** Vị trí mới nhất của xe trong một chuyến, lấy từ VehicleTelemetryLog. */
+export interface TripPositionRecord {
+  latitude: number;
+  longitude: number;
+  timestamp: Date;
+}
+
 export interface ITripRepository extends IBaseRepository<Trip> {
   findByUserId(userId: string): Promise<Trip[]>;
   findActiveByUserId(userId: string): Promise<TripRecord | null>;
@@ -39,6 +46,10 @@ export interface ITripRepository extends IBaseRepository<Trip> {
   findHubById(hubId: string): Promise<Hub | null>;
   listActiveHubs(): Promise<Hub[]>;
   findAvailableReturnSpaces(hubId: string, category?: VehicleCategory): Promise<ParkingSpace[]>;
+  /** Dòng telemetry mới nhất của chuyến; null khi IoT chưa từng gửi vị trí cho chuyến này. */
+  findLatestTripPosition(tripId: string, vehicleId: string): Promise<TripPositionRecord | null>;
+  /** Trạng thái khóa hiện tại của xe (Vehicle.isLocked); null khi không tìm thấy xe. */
+  findVehicleLockState(vehicleId: string): Promise<boolean | null>;
   confirmReturnTx(params: ConfirmReturnTxParams): Promise<{
     trip: TripRecord;
     assignedSpace: ParkingSpace;

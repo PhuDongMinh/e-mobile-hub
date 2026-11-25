@@ -13,14 +13,20 @@ const A = { lat: 10.7721, lng: 106.6592 };
 const B = { lat: 10.7821, lng: 106.6592 };
 const at = '2026-11-24T10:00:00.000Z';
 
-function fakeRepo(): TrackingRepository & { rows: TelemetryRow[] } {
+function fakeRepo(): TrackingRepository & {
+  rows: TelemetryRow[];
+  locks: { vehicleId: string; isLocked: boolean }[];
+} {
   const rows: TelemetryRow[] = [];
+  const locks: { vehicleId: string; isLocked: boolean }[] = [];
   const hubs: Record<string, typeof A> = { 'hub-1': A, 'hub-2': B };
   return {
     rows,
+    locks,
     getVehicle: async (id) => (id === 'vehicle-1' ? { batterySoc: 80, maxRangeKm: 50 } : null),
     getHubLocation: async (id) => hubs[id] ?? null,
     insertTelemetry: async (r) => void rows.push(...r),
+    setVehicleLock: async (vehicleId, isLocked) => void locks.push({ vehicleId, isLocked }),
   };
 }
 
@@ -92,6 +98,77 @@ test('ingest rejects malformed events but keeps the valid ones', async () => {
   ]);
   assert.deepEqual(result, { accepted: 1, rejected: 4 });
   assert.equal(repo.rows.length, 1);
+});
+
+const lock = (isLocked: unknown) => ({ type: 'vehicle.lock', tripId: 'trip-1', vehicleId: 'vehicle-1', at, isLocked });
+
+test('ingest applies vehicle.lock events in order and rejects malformed ones', async () => {
+  const { repo, service } = setup();
+  const result = await service.ingest([
+    lock(false),
+    lock('yes'),
+    { ...lock(true), vehicleId: '' },
+    { type: 'vehicle.lock', tripId: 'trip-1', vehicleId: 'vehicle-1', at },
+    lock(true),
+  ]);
+  assert.deepEqual(result, { accepted: 2, rejected: 3 });
+  assert.deepEqual(repo.locks, [
+    { vehicleId: 'vehicle-1', isLocked: false },
+    { vehicleId: 'vehicle-1', isLocked: true },
+  ]);
+});
+
+test('ARRIVED becomes visible only after the batch telemetry and lock state are persisted', async () => {
+  const repo = fakeRepo();
+  let releaseInsert!: () => void;
+  let releaseLock!: () => void;
+  const insertGate = new Promise<void>((resolve) => (releaseInsert = resolve));
+  const lockGate = new Promise<void>((resolve) => (releaseLock = resolve));
+  const service = new TrackingService({
+    repo: {
+      ...repo,
+      insertTelemetry: async (r) => {
+        await insertGate;
+        repo.rows.push(...r);
+      },
+      setVehicleLock: async (vehicleId, isLocked) => {
+        await lockGate;
+        repo.locks.push({ vehicleId, isLocked });
+      },
+    },
+    iot: { pickedUp: async () => {} },
+  });
+
+  const pending = service.ingest([
+    telemetry(B.lat, 1),
+    lock(true),
+    { type: 'trip.arrived', tripId: 'trip-1', vehicleId: 'vehicle-1', at },
+  ]);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.notEqual(service.getStatus('trip-1').state, 'ARRIVED');
+
+  releaseInsert();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(repo.rows.length, 1);
+  assert.notEqual(service.getStatus('trip-1').state, 'ARRIVED', 'lock not persisted yet');
+
+  releaseLock();
+  assert.deepEqual(await pending, { accepted: 3, rejected: 0 });
+  assert.deepEqual(repo.locks, [{ vehicleId: 'vehicle-1', isLocked: true }]);
+  assert.equal(service.getStatus('trip-1').state, 'ARRIVED');
+});
+
+test('ARRIVED is not recorded when persisting the batch fails (fake-azure retries the batch)', async () => {
+  const repo = fakeRepo();
+  const service = new TrackingService({
+    repo: { ...repo, insertTelemetry: async () => { throw new Error('db down'); } },
+    iot: { pickedUp: async () => {} },
+  });
+  await assert.rejects(
+    service.ingest([telemetry(B.lat, 1), { type: 'trip.arrived', tripId: 'trip-1', vehicleId: 'vehicle-1', at }]),
+    /db down/
+  );
+  assert.equal(service.getStatus('trip-1').state, 'PENDING');
 });
 
 test('ingest endpoint requires the ingest key', async () => {
