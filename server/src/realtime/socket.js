@@ -28,6 +28,8 @@ export function configureSocket(io) {
           socket.join(roomNames.NETWORK);
         } else if (decoded?.role === Role.HUB_OPERATOR && decoded?.managedHubId) {
           socket.join(`${roomNames.HUB}:${decoded.managedHubId}`);
+        } else if (decoded?.role === Role.STUDENT) {
+          socket.join(roomNames.AVAILABILITY);
         }
       } catch {
         // Invalid token remains unauthenticated and cannot join protected operator rooms

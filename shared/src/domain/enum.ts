@@ -31,15 +31,15 @@ export enum ParkingSpaceStatus {
 
 // UPDATE: Merge enum ConnectorType with ChargingPointStatus
 export enum ChargingPointStatus {
-  OPERATIONAL = 'OPERATIONAL',       // Sống n
+  AVAILABLE = 'AVAILABLE',           // Rảnh & hoạt động bình thường
+  OCCUPIED = 'OCCUPIED',             // Đã cắm/đỗ nhưng chưa hoặc đã dừng sạc
+  CHARGING = 'CHARGING',             // Đang cấp điện
+  RESERVED = 'RESERVED',             // Đang bị giữ chỗ
   FAULTED = 'FAULTED',               // Hư hỏng phần cứng
-  OFFLINE = 'OFFLINE',               // Mất mạng
+  OFFLINE = 'OFFLINE',               // Mất mạng / operator khóa
   MAINTENANCE = 'MAINTENANCE',       // Đang bảo trì
-
-  AVAILABLE = 'AVAILABLE',           // Rảnh
-  OCCUPIED = 'OCCUPIED',             // Đã cắm cáp nhưng chưa sạc
-  CHARGING = 'CHARGING',             // Đang sạc
-  RESERVED = 'RESERVED'              // Đang bị giữ chỗ
+  /** @deprecated Legacy alias preserved only for older migration history; prefer AVAILABLE */
+  OPERATIONAL = 'OPERATIONAL'
 }
 
 // UPDATE: Remove enum ConnectorStatus 
@@ -102,6 +102,17 @@ export enum ParkingSessionStatus {
 export enum ChargingSessionStatus {
   CHARGING = 'CHARGING',             // Actively charging after plug-in
   COMPLETED = 'COMPLETED'            // Charging stopped / target reached
+}
+
+export enum ChargingPolicyPriority {
+  FIFO = 'fifo',
+  BATTERY_FIRST = 'battery_first',
+  DEPARTURE_FIRST = 'departure_first'
+}
+
+export enum SmartChargingPolicyStatus {
+  ACTIVE = 'ACTIVE',
+  INACTIVE = 'INACTIVE'
 }
 
 export enum DispatchOrderStatus {

@@ -1,4 +1,4 @@
-import { Prisma, ParkingSpaceStatus, SpaceAllocationType, VehicleCategory, VehicleStatus } from '../../src/generated/prisma/index.js';
+import { Prisma, ChargingPointStatus, ParkingSpaceStatus, SpaceAllocationType, VehicleCategory, VehicleStatus } from '../../src/generated/prisma/index.js';
 import { HUB_NETWORK } from './hub-network.js';
 
 interface Network {
@@ -77,6 +77,15 @@ export function validateSeedNetwork(network: Network): void {
     const bay = point.parkingSpaceId ? bays.get(point.parkingSpaceId) : undefined;
     if (!hubIds.has(point.hubId) || !bay?.id || bay.hubId !== point.hubId || chargedBays.has(bay.id)) {
       throw new Error(`Invalid charging bay for ${point.id}.`);
+    }
+    if (point.status === ChargingPointStatus.OPERATIONAL) {
+      throw new Error(`Deprecated OPERATIONAL charger status found on ${point.id}.`);
+    }
+    if (point.status === ChargingPointStatus.AVAILABLE && bay.status !== ParkingSpaceStatus.AVAILABLE) {
+      throw new Error(`Charger ${point.id} is AVAILABLE while bay ${bay.id} is ${bay.status}.`);
+    }
+    if (point.status === ChargingPointStatus.OCCUPIED && bay.status !== ParkingSpaceStatus.OCCUPIED) {
+      throw new Error(`Clear Bay / OCCUPIED charger ${point.id} requires bay ${bay.id} to be OCCUPIED.`);
     }
     chargedBays.add(bay.id);
   }

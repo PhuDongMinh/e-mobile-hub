@@ -32,12 +32,7 @@ const SEED = {
   soSeen: [],
   mtHistory: [],
   incidents: {},
-  // CHANGED: Use real seeded hubs (HUB-02, HUB-03) and generic System Operator instead of hardcoded Trần Quốc Minh / HUB-05
-  policies: [
-    { id: 'balanced', name: 'Balanced', version: 2, status: 'active', isDefault: true, hubs: [], start: 0, end: 24, days: 'Every day', rules: [{ key: 'battery', value: 20 }, { key: 'reservation' }, { key: 'fifo' }], editedAt: '2026-09-02T10:00:00', editedBy: 'System Operator' },
-    { id: 'evening-peak', name: 'Evening peak priority', version: 3, status: 'active', hubs: ['HUB-02', 'HUB-03'], start: 16, end: 20, days: 'Mon–Fri', rules: [{ key: 'reservation', value: 60 }, { key: 'battery', value: 15 }, { key: 'private' }], editedAt: '2026-09-12T09:30:00', editedBy: 'System Operator' },
-    { id: 'night-fill', name: 'Night fill', version: 1, status: 'draft', hubs: [], start: 22, end: 6, days: 'Every day', rules: [{ key: 'fleet', value: 90 }, { key: 'defer', value: 5 }], editedAt: '2026-09-18T21:05:00', editedBy: 'System Operator' },
-  ],
+  // Smart charging policies live in PostgreSQL (/api/v1/charging/policies).
   audit: [],
   seq: { order: 319, audit: 1 },
 };

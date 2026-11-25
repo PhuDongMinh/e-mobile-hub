@@ -16,7 +16,7 @@ import { TripsService } from '../modules/bookings/trips/trips.service.js';
 // Hub đích hub-2; 0.0001 độ vĩ ≈ 11.1 m
 const HUB_2 = { lat: 10.7821, lng: 106.6592 };
 const hub = (id: string, lat: number, lng: number): Hub => ({
-  id, name: `Hub ${id}`, latitude: lat, longitude: lng, totalParkingCapacity: 10,
+  id, name: `Hub ${id}`, latitude: lat, longitude: lng, totalParkingCapacity: 10, maxHubPowerKw: 40,
   status: HubStatus.ACTIVE, createdAt: new Date(0), updatedAt: new Date(0),
 });
 const hubs: Record<string, Hub> = {

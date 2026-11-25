@@ -46,7 +46,7 @@ async function runDynamicTimezoneTests() {
       const res = await parkingService.createReservation(
         {
           hubId: 'hub-1',
-          slotId: 'parking-1',
+          slotId: 'parking-H01-private-043',
           startTime: startTokyo,
           endTime: endTokyo,
         },
@@ -108,7 +108,7 @@ async function runDynamicTimezoneTests() {
           parkingService.createReservation(
             {
               hubId: 'hub-1',
-              slotId: 'parking-1',
+              slotId: 'parking-H01-private-043',
               vehicleCategory: 'E_BIKE' as any,
               startTime: '2026-11-20T09:00:00',
               endTime: '2026-11-20T11:00:00+07:00',

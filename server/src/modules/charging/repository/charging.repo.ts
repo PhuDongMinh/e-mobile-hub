@@ -10,7 +10,7 @@ import {
   ParkingSession,
   ParkingSpace,
 } from '../../parking/parking.model.js';
-import { Vehicle } from '../../vehicles/vehicle.model.js';
+import { Vehicle, VehicleType } from '../../vehicles/vehicle.model.js';
 import {
   ChargingPoint,
   ChargingReservation,
@@ -60,6 +60,26 @@ export interface ActiveFleetChargingRecord {
   charger: ChargingPoint | null;
   space: ParkingSpace | null;
   vehicle: Vehicle | null;
+  vehicleType?: VehicleType | null | undefined;
+}
+
+export interface ActiveChargingForRebalanceRecord {
+  reservation: ChargingReservation;
+  session: ChargingSession;
+  charger: ChargingPoint | null;
+  space: ParkingSpace | null;
+  linkedParking: ParkingReservation | null;
+  vehicle: Vehicle | null;
+  vehicleType: VehicleType | null;
+}
+
+export interface PowerAllocationCheckpointUpdate {
+  reservationId: string;
+  sessionId: string;
+  allocatedPowerKw: number;
+  totalEnergyKwh: number;
+  currentBattery: number | null;
+  updatedAt: Date;
 }
 
 export interface CreateBundledChargingParams {
@@ -154,7 +174,8 @@ export interface IChargingRepository {
     chargingPointId: string,
     startTime: Date,
     endTime: Date,
-    excludeBookingCode?: string
+    excludeBookingCode?: string,
+    options?: { ignoreFleetPending?: boolean }
   ): Promise<ChargingReservation[]>;
   findConflictingChargerIdsForHub(
     hubId: string,
@@ -190,22 +211,44 @@ export interface IChargingRepository {
   cancelOrExpireChargingTx(params: CancelOrExpireChargingParams): Promise<void>;
   rescheduleCombinedTx(params: RescheduleCombinedParams): Promise<void>;
 
-  // Fleet Vehicle (HUB_VEHICLE) operations
+  // Fleet Vehicle (HUB_VEHICLE) & Power-Sharing operations
   findVehicleById(vehicleId: string): Promise<Vehicle | null>;
+  findVehicleTypes(): Promise<VehicleType[]>;
+  findParkedVehiclesBySpaceIds(spaceIds: string[]): Promise<Map<string, Vehicle>>;
+  findPendingDispatchVehicleIds(vehicleIds: string[]): Promise<Set<string>>;
+  findActiveChargingForRebalance(hubId: string): Promise<ActiveChargingForRebalanceRecord[]>;
+  findActiveChargingHubIds?(): Promise<string[]>;
+  applyPowerAllocationCheckpointsTx(updates: PowerAllocationCheckpointUpdate[]): Promise<void>;
   countActiveChargingSessions(hubId?: string): Promise<number>;
+  findVehicleDepartureDeadlines(vehicleIds: string[], now?: Date): Promise<Map<string, Date>>;
+  cancelFleetRequestTx(params: {
+    chargingReservationId: string;
+    vehicleId: string;
+    nextVehicleStatus: VehicleStatus;
+    cancelledAt: Date;
+  }): Promise<void>;
   createFleetRequestTx(params: {
     reservation: ChargingReservation;
     vehicleId: string;
     batterySoc: number;
     hubId: string;
+    nextVehicleStatus?: VehicleStatus | undefined;
   }): Promise<ChargingReservation>;
   plugInFleetTx(params: {
     chargingReservationId: string;
     chargingPointId: string;
     parkingSpaceId?: string | null | undefined;
     vehicleId: string;
+    evictOccupantVehicleId?: string | null | undefined;
     newChargingSession: ChargingSession;
   }): Promise<ChargingSession>;
+  clearChargingBayTx(params: {
+    vehicleId?: string | null | undefined;
+    chargingPointId: string;
+    parkingSpaceId?: string | null | undefined;
+    nextParkingStatus: ParkingSpaceStatus;
+    nextChargerStatus: ChargingPointStatus;
+  }): Promise<void>;
   stopFleetTx(params: {
     chargingReservationId: string;
     chargingSessionId: string;

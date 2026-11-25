@@ -36,6 +36,7 @@ export interface VehicleTripEstimateDto {
   destinationHubId: string;
   destinationHubName: string;
   estimatedDistanceKm: number;
+  estimatedBatteryUsedPct: number;
   requiredBatterySoc: number;
   isBatterySufficient: boolean;
 }

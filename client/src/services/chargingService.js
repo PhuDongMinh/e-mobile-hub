@@ -8,7 +8,7 @@ import { refreshActiveParkingSummary } from './parkingService.js';
 import { pushNotification } from './studentStore.js';
 import { MINUTE, toIsoOffsetVn } from '../utils/time.js';
 
-export const PORT_HOLD_MINUTES = 10;
+export const PORT_HOLD_MINUTES = 15;
 export const PORT_HOLD = PORT_HOLD_MINUTES * MINUTE;
 export const CHARGING_SUMMARY_EVENT = 'emh:charging-summary';
 
@@ -326,6 +326,9 @@ export async function fetchChargingPolicyDetail(policyId) {
 
 export async function fetchChargingPolicyDetailsList() {
   const list = await fetchChargingPolicies();
+  if (list.length > 0 && list[0]?.priority !== undefined) {
+    return list;
+  }
   return Promise.all(list.map((p) => fetchChargingPolicyDetail(p.id)));
 }
 
@@ -339,15 +342,23 @@ export async function createChargingPolicy(payload) {
 
 export async function updateChargingPolicy(policyId, payload) {
   const res = await apiClient(API_V1_ROUTES.CHARGING_API.POLICY_DETAIL(policyId), {
-    method: 'PUT',
+    method: 'PATCH',
     body: JSON.stringify(payload),
   });
   return res.data;
 }
 
-export async function activateChargingPolicy(policyId) {
+export async function deleteChargingPolicy(policyId) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.POLICY_DETAIL(policyId), {
+    method: 'DELETE',
+  });
+  return res.data;
+}
+
+export async function activateChargingPolicy(policyId, payload) {
   const res = await apiClient(API_V1_ROUTES.CHARGING_API.POLICY_ACTIVATE(policyId), {
     method: 'POST',
+    ...(payload ? { body: JSON.stringify(payload) } : {}),
   });
   return res.data;
 }
@@ -364,5 +375,81 @@ export async function fetchFleetChargingQueue(hubId) {
   if (hubId) params.set('hubId', hubId);
   const qs = params.toString();
   const res = await apiClient(`${API_V1_ROUTES.CHARGING_API.FLEET_QUEUE}${qs ? `?${qs}` : ''}`);
-  return res.data ?? { hubId, items: [], activeChargingCount: 0, maximumConcurrentSessions: 0 };
+  return (
+    res.data ?? {
+      hubId,
+      items: [],
+      activeChargingCount: 0,
+      usableFleetChargersCount: 0,
+      availableFleetChargersCount: 0,
+    }
+  );
+}
+
+export async function enqueueFleetVehicle({ vehicleId, hubId, batterySoc, targetBattery, force = false }) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.FLEET_REQUESTS, {
+    method: 'POST',
+    body: JSON.stringify({
+      vehicleId,
+      hubId,
+      ...(batterySoc !== undefined && batterySoc !== '' ? { batterySoc: Number(batterySoc) } : {}),
+      ...(targetBattery !== undefined ? { targetBattery: Number(targetBattery) } : {}),
+      force: Boolean(force),
+    }),
+  });
+  return res.data;
+}
+
+export async function enqueueFleetVehiclesBatch({ hubId, vehicleIds, targetBattery, force = false }) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.FLEET_REQUESTS_BATCH, {
+    method: 'POST',
+    body: JSON.stringify({
+      hubId,
+      vehicleIds,
+      ...(targetBattery !== undefined ? { targetBattery: Number(targetBattery) } : {}),
+      force: Boolean(force),
+    }),
+  });
+  return res.data;
+}
+
+export async function clearChargingBay(chargerId) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.CLEAR_BAY(chargerId), {
+    method: 'POST',
+  });
+  return res.data;
+}
+
+export async function plugInFleetQueueItem(sessionId, { chargerId } = {}) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.FLEET_PLUG_IN(sessionId), {
+    method: 'POST',
+    body: JSON.stringify(chargerId ? { chargerId } : {}),
+  });
+  return res.data;
+}
+
+export async function plugInFleetQueueBatch({ hubId, sessionIds } = {}) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.FLEET_PLUG_IN_BATCH, {
+    method: 'POST',
+    body: JSON.stringify({
+      hubId,
+      ...(Array.isArray(sessionIds) && sessionIds.length > 0 ? { sessionIds } : {}),
+    }),
+  });
+  return res.data;
+}
+
+export async function stopFleetQueueItem(sessionId, { finalBattery } = {}) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.FLEET_STOP(sessionId), {
+    method: 'POST',
+    body: JSON.stringify(finalBattery !== undefined ? { finalBattery: Number(finalBattery) } : {}),
+  });
+  return res.data;
+}
+
+export async function cancelFleetQueueItem(sessionId) {
+  const res = await apiClient(API_V1_ROUTES.CHARGING_API.FLEET_CANCEL(sessionId), {
+    method: 'POST',
+  });
+  return res.data;
 }

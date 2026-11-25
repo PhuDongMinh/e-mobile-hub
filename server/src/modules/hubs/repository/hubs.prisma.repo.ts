@@ -1,4 +1,5 @@
 import {
+  ChargingPointStatus,
   HubStatus,
   ReservationStatus,
 } from '@e-mobile-hub/shared/domain/enum';
@@ -333,7 +334,7 @@ export class HubPrismaRepository implements IHubRepository {
         code: data.code!,
         model: data.model ?? 'AC Wallbox 22kW',
         maxPowerKw: data.maxPowerKw ?? 22.0,
-        status: data.status ?? 'OPERATIONAL',
+        status: data.status ?? ChargingPointStatus.AVAILABLE,
       },
     });
     return toChargingPointModel(created);

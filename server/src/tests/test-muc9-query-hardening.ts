@@ -106,11 +106,11 @@ async function runMuc9QueryHardeningTests() {
     const student2Id = student2Login.body.data.user.id as string;
 
     for (const [offsetHours, slotId] of [
-      [30, 'parking-13'],
-      [34, 'parking-13'],
-      [38, 'parking-14'],
+      [30, 'parking-H02-private-043'],
+      [34, 'parking-H02-private-043'],
+      [38, 'parking-H03-private-043'],
     ] as const) {
-      const hubId = slotId === 'parking-14' ? 'hub-3' : 'hub-2';
+      const hubId = slotId === 'parking-H03-private-043' ? 'hub-3' : 'hub-2';
       const created = await parkingService.createReservation(
         {
           hubId,
@@ -183,7 +183,7 @@ async function runMuc9QueryHardeningTests() {
     const futureChg = await chargingService.createChargingRequest(
       {
         hubId: 'hub-2',
-        chargerId: 'charging-6',
+        chargerId: 'charging-H02-016',
         startTime: isoVnOffset(42),
         endTime: isoVnOffset(44),
         vehicleLabel: 'Future Cutoff EV',
@@ -209,7 +209,7 @@ async function runMuc9QueryHardeningTests() {
       parkingService.createReservation(
         {
           hubId: 'hub-2',
-          slotId: 'parking-13',
+          slotId: 'parking-H02-private-043',
           vehicleCategory: VehicleCategory.E_BIKE,
           startTime: raceStart,
           endTime: raceEnd,
@@ -219,7 +219,7 @@ async function runMuc9QueryHardeningTests() {
       parkingService.createReservation(
         {
           hubId: 'hub-2',
-          slotId: 'parking-13',
+          slotId: 'parking-H02-private-043',
           vehicleCategory: VehicleCategory.E_BIKE,
           startTime: raceStart,
           endTime: raceEnd,
@@ -241,7 +241,7 @@ async function runMuc9QueryHardeningTests() {
     const checkInTarget = await parkingService.createReservation(
       {
         hubId: 'hub-3',
-        slotId: 'parking-14',
+        slotId: 'parking-H03-private-043',
         vehicleCategory: VehicleCategory.E_BIKE,
         startTime: immediateStart,
         endTime: immediateEnd,
@@ -298,12 +298,12 @@ async function runMuc9QueryHardeningTests() {
       });
     }
     await prisma.parkingSpace.updateMany({
-      where: { id: { in: ['parking-13', 'parking-14', 'parking-cp-6'] } },
+      where: { id: { in: ['parking-H02-private-043', 'parking-H03-private-043', 'parking-H02-private-016'] } },
       data: { status: ParkingSpaceStatus.AVAILABLE },
     });
     await prisma.chargingPoint.updateMany({
-      where: { id: { in: ['charging-6'] } },
-      data: { status: ChargingPointStatus.OPERATIONAL },
+      where: { id: { in: ['charging-H02-016'] } },
+      data: { status: ChargingPointStatus.AVAILABLE },
     });
     await testServer.close();
     await prisma.$disconnect();

@@ -103,6 +103,7 @@ export default function AppRouter() {
           <Route index element={<Navigate to="my-hub" replace />} />
           <Route path="my-hub" element={<UI12HubResourceDetailPageHub />} />
           <Route path="dispatch" element={<UI13VehicleDispatchPageHub />} />
+          <Route path="charging" element={<UI15ChargingPolicyPage hubOperatorMode />} />
         </Route>
 
         <Route path="/maintenance" element={<MaintenanceLayout />}>

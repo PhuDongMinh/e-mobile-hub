@@ -30,6 +30,7 @@ import {
   buildPaginationMeta,
   PaginatedResultDto,
 } from '../../core/utils/pagination.util.js';
+import { generateUniqueEntityCode } from '../../core/utils/code-generator.util.js';
 import {
   addMinutes,
   diffInMinutes,
@@ -42,6 +43,8 @@ import {
   subMinutes,
 } from '../../core/utils/time.util.js';
 import type { ChargingPoint } from '../charging/charging.model.js';
+import { resolveActivePolicyFromList } from '../charging/charging-policy.service.js';
+import type { IChargingPolicyRepository } from '../charging/repository/charging-policy.repo.js';
 import type { IChargingRepository } from '../charging/repository/charging.repo.js';
 import { executeBayFaultReallocation } from './bay-fault.helper.js';
 import {
@@ -70,7 +73,8 @@ import type { IParkingRepository } from './repository/parking.repo.js';
 export class ParkingService {
   constructor(
     private readonly parkingRepo: IParkingRepository,
-    private readonly chargingRepo: IChargingRepository
+    private readonly chargingRepo: IChargingRepository,
+    private readonly policyRepo?: IChargingPolicyRepository
   ) {}
 
   async listAllSpaces(hubId?: string): Promise<ParkingSpace[]> {
@@ -154,28 +158,11 @@ export class ParkingService {
   }
 
   private async generateUniqueBookingCode(): Promise<string> {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let code = '';
-    let isUnique = false;
-    let attempts = 0;
-
-    while (!isUnique && attempts < 10) {
-      attempts++;
-      let suffix = '';
-      const randomBytes = crypto.randomBytes(6);
-      for (let i = 0; i < 6; i++) {
-        const byte = randomBytes[i] ?? 0;
-        suffix += chars.charAt(byte % chars.length);
-      }
-      code = `PK-${suffix}`;
-
-      const existing = await this.parkingRepo.findReservationByCode(code);
-      if (!existing) {
-        isUnique = true;
-      }
-    }
-
-    return code;
+    return generateUniqueEntityCode({
+      prefix: 'PK',
+      length: 6,
+      exists: async (candidate) => Boolean(await this.parkingRepo.findReservationByCode(candidate)),
+    });
   }
 
   private async assertUserNotBlockedByNoShow(userId: string, now: Date): Promise<void> {
@@ -1674,12 +1661,28 @@ export class ParkingService {
     dto?: BayFaultReportRequestDto,
     now: Date = systemClock.now()
   ): Promise<BayFaultResolutionDto> {
+    let minimumVehicleBatteryPercent: number | undefined;
+    if (this.policyRepo) {
+      const slot = await this.parkingRepo.findParkingSpaceById(slotId);
+      if (slot) {
+        const policies = await this.policyRepo.findAllPolicies();
+        if (policies.length > 0) {
+          minimumVehicleBatteryPercent = resolveActivePolicyFromList(
+            policies,
+            slot.hubId,
+            now
+          ).minimumVehicleBatteryPercent;
+        }
+      }
+    }
+
     return executeBayFaultReallocation({
       slotId,
       reason: dto?.reason,
       now,
       parkingRepo: this.parkingRepo,
       chargingRepo: this.chargingRepo,
+      minimumVehicleBatteryPercent,
       onFleetInterrupted: (hubId, payload) => {
         try {
           const bus = (globalThis as any).__EMH_EVENT_BUS__;

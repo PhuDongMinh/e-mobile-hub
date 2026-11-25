@@ -36,31 +36,31 @@ async function runTests() {
     fullName: 'Hub Operator Demo',
     managedHubId: 'hub-1',
   });
+  const sysOpToken = signTestToken({
+    id: 'user-system-operator-1',
+    email: 'sys@demo.com',
+    role: Role.SYSTEM_OPERATOR,
+    fullName: 'System Operator Demo',
+  });
 
   // Track original state & created records for deterministic cleanup
   const origVehicles = await prisma.vehicle.findMany({
-    where: { id: { in: ['vehicle-5', 'vehicle-6', 'vehicle-8', 'vehicle-9'] } },
+    where: { id: { in: ['vehicle-H01-013', 'vehicle-H01-014', 'vehicle-H02-013', 'vehicle-H02-014'] } },
   });
   const origSpaces = await prisma.parkingSpace.findMany({
     where: {
       id: {
         in: [
-          'parking-2',
-          'parking-3',
-          'parking-6',
-          'parking-7',
-          'parking-11',
-          'parking-cp-1',
-          'parking-cp-2',
-          'parking-cp-3',
-          'parking-cp-5',
-          'parking-cp-6',
+          'parking-H01-fleet-013',
+          'parking-H01-fleet-014',
+          'parking-H02-fleet-013',
+          'parking-H02-fleet-014',
         ],
       },
     },
   });
   const origChargers = await prisma.chargingPoint.findMany({
-    where: { id: { in: ['charging-1', 'charging-2', 'charging-3', 'charging-5', 'charging-6'] } },
+    where: { id: { in: ['charging-H01-016', 'charging-H02-016', 'charging-H03-016'] } },
   });
 
   const createdVehicleReservationIds: string[] = [];
@@ -198,22 +198,22 @@ async function runTests() {
 
     const vehDetail = await requestJson(
       baseUrl,
-      '/api/v1/vehicles/vehicle-6?destinationHubId=hub-2'
+      '/api/v1/vehicles/vehicle-H01-014?destinationHubId=hub-2'
     );
     assert.equal(vehDetail.status, 200);
-    assert.equal(vehDetail.body.data.code, 'EM-1088');
+    assert.equal(vehDetail.body.data.code, 'EM-101014');
     assert.equal(vehDetail.body.data.tripEstimate.isBatterySufficient, true);
 
-    // Temporarily set vehicle-8 battery to 18% -> reserve MUST reject with VEHICLE_LOW_BATTERY
+    // Temporarily set vehicle-H02-013 battery to 18% -> reserve MUST reject with VEHICLE_LOW_BATTERY
     await prisma.vehicle.update({
-      where: { id: 'vehicle-8' },
+      where: { id: 'vehicle-H02-013' },
       data: { currentBatterySoc: 18 },
     });
     const lowBatReserve = await requestJson(baseUrl, '/api/v1/vehicles/reservations', {
       method: 'POST',
       token: student2Token,
       body: {
-        vehicleId: 'vehicle-8',
+        vehicleId: 'vehicle-H02-013',
         pickupHubId: 'hub-2',
         destinationHubId: 'hub-1',
       },
@@ -221,12 +221,12 @@ async function runTests() {
     assert.equal(lowBatReserve.status, 400);
     assert.equal(lowBatReserve.body.code, ReservationErrorCode.VEHICLE_LOW_BATTERY);
 
-    // Reserve vehicle-6 cleanly
+    // Reserve vehicle-H01-014 cleanly
     const resCreate = await requestJson(baseUrl, '/api/v1/vehicles/reservations', {
       method: 'POST',
       token: student2Token,
       body: {
-        vehicleId: 'vehicle-6',
+        vehicleId: 'vehicle-H01-014',
         pickupHubId: 'hub-1',
         destinationHubId: 'hub-2',
       },
@@ -241,7 +241,7 @@ async function runTests() {
       method: 'POST',
       token: student2Token,
       body: {
-        vehicleId: 'vehicle-5',
+        vehicleId: 'vehicle-H01-013',
         pickupHubId: 'hub-1',
         destinationHubId: 'hub-2',
       },
@@ -278,29 +278,27 @@ async function runTests() {
       { method: 'PATCH', token: student2Token }
     );
     assert.equal(resCancel.status, 200);
-    const v6AfterCancel = await prisma.vehicle.findUnique({ where: { id: 'vehicle-6' } });
+    const v6AfterCancel = await prisma.vehicle.findUnique({ where: { id: 'vehicle-H01-014' } });
     assert.equal(v6AfterCancel?.status, VehicleStatus.AVAILABLE);
     console.log('✅ Step 4: Vehicle reserve, guards, paginated list & cancel verified');
 
     // -------------------------------------------------------------------------
     // 5. Reserved Pickup (UI-06) -> Active Trip (UI-07) -> Return + Hook 2
     // -------------------------------------------------------------------------
-    // Reserve vehicle-5 (battery 68%) then lower its startBatterySoc? Better: set vehicle-5 SoC = 24%
-    // with same-hub/nearby trip OR reserve 68%, pick up, then simulate long elapsedMinutes?
-    // Wait: let's reserve vehicle-5 at 26% SoC for hub-1 -> hub-2 (approx 2.6km -> EB-2045 range 50km => 6% + 15% = 21% required -> passes 26%!),
-    // pick up, then adjust trip.startTime 20 min ago so confirmReturn deducts 10% -> endBatterySoc = 16% (< 30%) -> triggers Hook 2!
+    // Reserve vehicle-H01-013 at 32% SoC (>= POL-001 30% floor) for hub-1 -> hub-2,
+    // pick up, then adjust trip.startTime 26 min ago so confirmReturn deducts ~13% -> endBatterySoc ~19% (< 30%) -> triggers Hook 2!
     await prisma.vehicle.update({
-      where: { id: 'vehicle-5' },
+      where: { id: 'vehicle-H01-013' },
       data: {
-        currentBatterySoc: 26,
+        currentBatterySoc: 32,
         currentHubId: 'hub-1',
-        currentParkingSpaceId: 'parking-3',
+        currentParkingSpaceId: 'parking-H01-fleet-013',
         status: VehicleStatus.AVAILABLE,
         isLocked: true,
       },
     });
     await prisma.parkingSpace.update({
-      where: { id: 'parking-3' },
+      where: { id: 'parking-H01-fleet-013' },
       data: { status: ParkingSpaceStatus.OCCUPIED },
     });
 
@@ -308,7 +306,7 @@ async function runTests() {
       method: 'POST',
       token: student2Token,
       body: {
-        vehicleId: 'vehicle-5',
+        vehicleId: 'vehicle-H01-013',
         pickupHubId: 'hub-1',
         destinationHubId: 'hub-2',
       },
@@ -317,8 +315,8 @@ async function runTests() {
     const res2Id = res2.body.data.id;
     createdVehicleReservationIds.push(res2Id);
 
-    // Ensure parking-3 stays OCCUPIED while reserved (until physical pickup!)
-    const p3BeforePickup = await prisma.parkingSpace.findUnique({ where: { id: 'parking-3' } });
+    // Ensure parking-H01-fleet-013 stays OCCUPIED while reserved (until physical pickup!)
+    const p3BeforePickup = await prisma.parkingSpace.findUnique({ where: { id: 'parking-H01-fleet-013' } });
     assert.equal(p3BeforePickup?.status, ParkingSpaceStatus.OCCUPIED);
 
     const pickup1 = await requestJson(
@@ -327,7 +325,7 @@ async function runTests() {
       {
         method: 'POST',
         token: student2Token,
-        body: { vehicleCode: 'EB-2045' },
+        body: { vehicleCode: 'EB-101013' },
       }
     );
     assert.equal(pickup1.status, 200);
@@ -335,10 +333,10 @@ async function runTests() {
     const trip1Id = pickup1.body.data.tripId;
     createdTripIds.push(trip1Id);
 
-    // After physical pickup: parking-3 MUST be released to AVAILABLE & vehicle IN_USE
-    const p3AfterPickup = await prisma.parkingSpace.findUnique({ where: { id: 'parking-3' } });
+    // After physical pickup: parking-H01-fleet-013 MUST be released to AVAILABLE & vehicle IN_USE
+    const p3AfterPickup = await prisma.parkingSpace.findUnique({ where: { id: 'parking-H01-fleet-013' } });
     assert.equal(p3AfterPickup?.status, ParkingSpaceStatus.AVAILABLE);
-    const v5InTrip = await prisma.vehicle.findUnique({ where: { id: 'vehicle-5' } });
+    const v5InTrip = await prisma.vehicle.findUnique({ where: { id: 'vehicle-H01-013' } });
     assert.equal(v5InTrip?.status, VehicleStatus.IN_USE);
     assert.equal(v5InTrip?.currentHubId, null);
 
@@ -351,7 +349,7 @@ async function runTests() {
     // Vùng trả xe: giả lập IoT đã gửi vị trí cuối của chuyến tại hub đích (xe vẫn khóa vì không có event vehicle.lock)
     const hub2 = await prisma.hub.findUniqueOrThrow({ where: { id: 'hub-2' } });
     await prisma.vehicleTelemetryLog.create({
-      data: { vehicleId: 'vehicle-5', tripId: trip1Id, latitude: hub2.latitude, longitude: hub2.longitude, currentBatterySoc: 14 },
+      data: { vehicleId: 'vehicle-H01-013', tripId: trip1Id, latitude: hub2.latitude, longitude: hub2.longitude, currentBatterySoc: 14 },
     });
 
     // Active Trip & 3 Return Checks
@@ -394,7 +392,7 @@ async function runTests() {
     // Verify Hook 2 created a HUB_VEHICLE ChargingReservation (and auto-plugged in or queued)
     const hook2Chg = await prisma.chargingReservation.findFirst({
       where: {
-        vehicleId: 'vehicle-5',
+        vehicleId: 'vehicle-H01-013',
         source: 'HUB_VEHICLE',
         status: { in: [ReservationStatus.PENDING, ReservationStatus.CHECKED_IN] },
       },
@@ -407,39 +405,46 @@ async function runTests() {
     );
 
     // -------------------------------------------------------------------------
-    // 6. Hook 1 Test: Walk-up QR Pickup Interrupts Active HUB_VEHICLE Charging
+    // 6. Student Guard: Forbid Pickup of UNAVAILABLE / Queued Vehicles -> Cancel Queue -> Walk-up QR Pickup
     // -------------------------------------------------------------------------
-    // Raise vehicle-5 SoC to 55% while its HUB_VEHICLE session/queue is still active
+    // Attempt walk-up pickup while vehicle-H01-013 is UNAVAILABLE / queued for recharge -> MUST reject!
     await prisma.vehicle.update({
-      where: { id: 'vehicle-5' },
+      where: { id: 'vehicle-H01-013' },
       data: { currentBatterySoc: 55 },
     });
+
+    const blockedPickupRes = await requestJson(baseUrl, '/api/v1/vehicles/pickup', {
+      method: 'POST',
+      token: student2Token,
+      body: { vehicleCode: 'EB-101013', destinationHubId: 'hub-1' },
+    });
+    assert.equal(blockedPickupRes.status, 409);
+    assert.equal(blockedPickupRes.body.code, ReservationErrorCode.VEHICLE_NOT_AVAILABLE);
+
+    // Operator removes from queue (setting AVAILABLE) -> Student walk-up QR pickup succeeds!
+    const cancelQueueRes = await requestJson(
+      baseUrl,
+      `/api/v1/charging/fleet-queue/${hook2Chg.bookingCode ?? hook2Chg.id}/cancel`,
+      { method: 'POST', token: sysOpToken }
+    );
+    assert.equal(cancelQueueRes.status, 200);
 
     const walkUpRes = await requestJson(baseUrl, '/api/v1/vehicles/pickup', {
       method: 'POST',
       token: student2Token,
-      body: { vehicleCode: 'EB-2045', destinationHubId: 'hub-1' },
+      body: { vehicleCode: 'EB-101013', destinationHubId: 'hub-1' },
     });
     assert.equal(walkUpRes.status, 200);
     assert.equal(walkUpRes.body.data.mode, 'directPickup');
-    assert.equal(walkUpRes.body.data.chargingInterrupted, true);
+    assert.equal(walkUpRes.body.data.chargingInterrupted, false);
     createdVehicleReservationIds.push(walkUpRes.body.data.reservationId);
     createdTripIds.push(walkUpRes.body.data.tripId);
-
-    const hook2AfterPickup = await prisma.chargingReservation.findUnique({
-      where: { id: hook2Chg.id },
-    });
-    assert.ok(
-      hook2AfterPickup?.status === ReservationStatus.COMPLETED ||
-        hook2AfterPickup?.status === ReservationStatus.CANCELLED,
-      'Hook 1 must stop or cancel active HUB_VEHICLE charging on pickup'
-    );
 
     // Return walk-up trip cleanly back to hub-1
     const hub1 = await prisma.hub.findUniqueOrThrow({ where: { id: 'hub-1' } });
     await prisma.vehicleTelemetryLog.create({
       data: {
-        vehicleId: 'vehicle-5',
+        vehicleId: 'vehicle-H01-013',
         tripId: walkUpRes.body.data.tripId,
         latitude: hub1.latitude,
         longitude: hub1.longitude,
@@ -456,13 +461,13 @@ async function runTests() {
       }
     );
     assert.equal(walkUpReturn.status, 200);
-    console.log('✅ Step 6: Walk-up QR Pickup Hook 1 + auto VehicleReservation(CHECKED_IN) + Return verified');
+    console.log('✅ Step 6: Forbid PENDING/UNAVAILABLE pickup guard + queue cancel + Walk-up QR Pickup & Return verified');
 
     // -------------------------------------------------------------------------
     // 7. Batch Relocate (Mục 7) + Hook 2
     // -------------------------------------------------------------------------
     await prisma.vehicle.update({
-      where: { id: 'vehicle-6' },
+      where: { id: 'vehicle-H01-014' },
       data: {
         currentHubId: 'hub-1',
         currentParkingSpaceId: null,
@@ -475,7 +480,7 @@ async function runTests() {
       method: 'POST',
       token: hubOp1Token,
       body: {
-        vehicleIds: ['vehicle-6'],
+        vehicleIds: ['vehicle-H01-014'],
         targetHubId: 'hub-1',
       },
     });
@@ -484,7 +489,7 @@ async function runTests() {
     assert.equal(relocateRes.body.data.vehicles[0].autoChargeTriggered, true);
 
     const v6Chg = await prisma.chargingReservation.findFirst({
-      where: { vehicleId: 'vehicle-6', source: 'HUB_VEHICLE' },
+      where: { vehicleId: 'vehicle-H01-014', source: 'HUB_VEHICLE' },
       orderBy: { createdAt: 'desc' },
     });
     if (v6Chg) createdChargingIds.push(v6Chg.id);
@@ -493,6 +498,15 @@ async function runTests() {
     console.log('\n🎉 ALL WAVE 2A CORE MOBILITY TESTS PASSED 100% ON POSTGRESQL!\n');
   } finally {
     await testServer.close();
+
+    // Release temporary return spaces occupied by relocated/returned vehicles during test
+    const currTestVehicles = await prisma.vehicle.findMany({
+      where: { id: { in: origVehicles.map((v) => v.id) } },
+      select: { currentParkingSpaceId: true },
+    });
+    const touchedSpaceIds = currTestVehicles
+      .map((v) => v.currentParkingSpaceId)
+      .filter((id): id is string => Boolean(id));
 
     if (createdChargingIds.length > 0) {
       await prisma.chargingSession.deleteMany({
@@ -520,6 +534,22 @@ async function runTests() {
       });
     }
 
+    await prisma.vehicle.updateMany({
+      where: { id: { in: origVehicles.map((v) => v.id) } },
+      data: { currentParkingSpaceId: null },
+    });
+    if (touchedSpaceIds.length > 0) {
+      await prisma.parkingSpace.updateMany({
+        where: { id: { in: touchedSpaceIds } },
+        data: { status: ParkingSpaceStatus.AVAILABLE },
+      });
+    }
+    for (const s of origSpaces) {
+      await prisma.parkingSpace.update({
+        where: { id: s.id },
+        data: { status: s.status },
+      });
+    }
     for (const v of origVehicles) {
       await prisma.vehicle.update({
         where: { id: v.id },
@@ -530,12 +560,6 @@ async function runTests() {
           currentBatterySoc: v.currentBatterySoc,
           totalDistanceKm: v.totalDistanceKm,
         },
-      });
-    }
-    for (const s of origSpaces) {
-      await prisma.parkingSpace.update({
-        where: { id: s.id },
-        data: { status: s.status },
       });
     }
     for (const c of origChargers) {

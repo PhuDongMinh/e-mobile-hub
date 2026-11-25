@@ -147,7 +147,7 @@ async function runAuthUsersPostgresTests() {
       token: studentToken,
       body: {
         hubId: 'hub-1',
-        slotId: 'parking-11',
+        slotId: 'parking-H01-private-043',
         vehicleCategory: 'E_BIKE',
         startTime: isoVnOffset(18),
         endTime: isoVnOffset(20),
@@ -181,7 +181,7 @@ async function runAuthUsersPostgresTests() {
       token: studentToken,
       body: {
         hubId: 'hub-2',
-        slotId: 'parking-13',
+        slotId: 'parking-H02-private-043',
         vehicleCategory: 'E_BIKE',
         startTime: isoVnOffset(18),
         endTime: isoVnOffset(20),
@@ -200,7 +200,7 @@ async function runAuthUsersPostgresTests() {
       token: noshowLogin.body.data.token,
       body: {
         hubId: 'hub-2',
-        slotId: 'parking-13',
+        slotId: 'parking-H02-private-043',
         vehicleCategory: 'E_BIKE',
         startTime: isoVnOffset(18),
         endTime: isoVnOffset(20),

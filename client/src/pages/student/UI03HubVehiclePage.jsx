@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import StudentTopBar from '../../components/student/StudentTopBar.jsx';
 import BatteryIndicator from '../../components/ui/BatteryIndicator.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Icon from '../../components/ui/Icon.jsx';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
 import Toast from '../../components/ui/Toast.jsx';
+import useSocketRefresh from '../../hooks/useSocketRefresh.js';
 import {
   countLabel,
   fetchHubVehiclesDetail,
@@ -61,8 +63,8 @@ export default function UI03HubVehiclePage() {
   const [activeHold, setActiveHold] = useState(getActiveHold);
   const [activeTrip, setActiveTrip] = useState(getActiveTrip);
 
-  const load = useCallback(async () => {
-    setStatus('loading');
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setStatus('loading');
     try {
       const [detail, hold, trip] = await Promise.all([
         fetchHubVehiclesDetail(id),
@@ -74,13 +76,27 @@ export default function UI03HubVehiclePage() {
       setActiveTrip(trip);
       setStatus('ready');
     } catch {
-      setStatus('error');
+      if (!silent) setStatus('error');
     }
   }, [id]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useSocketRefresh(
+    [
+      SOCKET_EVENTS.VEHICLE_STATUS_CHANGED,
+      SOCKET_EVENTS.HUB_RESOURCES_UPDATED,
+      SOCKET_EVENTS.RESERVATION_CREATED,
+      SOCKET_EVENTS.RESERVATION_CANCELLED,
+      SOCKET_EVENTS.TRIP_STARTED,
+      SOCKET_EVENTS.TRIP_COMPLETED,
+      SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED,
+      SOCKET_EVENTS.CHARGING_POLICY_UPDATED,
+    ],
+    () => load({ silent: true })
+  );
 
   const hub = data?.hub;
   const availableVehicles = (data?.vehicles ?? []).filter((v) => v.status === 'AVAILABLE');

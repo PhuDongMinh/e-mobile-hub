@@ -22,6 +22,7 @@ export interface ConfirmReturnTxParams {
   vehicleId: string;
   returnHubId: string;
   preferredSpaceId?: string | undefined;
+  preferCharger?: boolean | undefined;
   endTime: Date;
   distanceKm: number;
   endBatterySoc: number;
@@ -45,7 +46,11 @@ export interface ITripRepository extends IBaseRepository<Trip> {
   }): Promise<TripRecord[]>;
   findHubById(hubId: string): Promise<Hub | null>;
   listActiveHubs(): Promise<Hub[]>;
-  findAvailableReturnSpaces(hubId: string, category?: VehicleCategory): Promise<ParkingSpace[]>;
+  findAvailableReturnSpaces(
+    hubId: string,
+    category?: VehicleCategory,
+    options?: { preferCharger?: boolean | undefined }
+  ): Promise<ParkingSpace[]>;
   /** Dòng telemetry mới nhất của chuyến; null khi IoT chưa từng gửi vị trí cho chuyến này. */
   findLatestTripPosition(tripId: string, vehicleId: string): Promise<TripPositionRecord | null>;
   /** Trạng thái khóa hiện tại của xe (Vehicle.isLocked); null khi không tìm thấy xe. */

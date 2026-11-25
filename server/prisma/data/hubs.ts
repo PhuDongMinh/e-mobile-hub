@@ -10,6 +10,7 @@ export const HUBS: Prisma.HubCreateInput[] = [
     "longitude": 106.80455,
     "address": "Bãi xe gần Thư viện ĐHBK, cơ sở Dĩ An, khu đô thị ĐHQG-HCM",
     "totalParkingCapacity": 580,
+    "maxHubPowerKw": 45,
     "status": "ACTIVE",
     "createdAt": BASELINE_TIME,
     "updatedAt": BASELINE_TIME
@@ -21,6 +22,7 @@ export const HUBS: Prisma.HubCreateInput[] = [
     "longitude": 106.78235,
     "address": "Sân tiếp cận phía đường Mạc Đĩnh Chi, KTX B ĐHQG-HCM",
     "totalParkingCapacity": 600,
+    "maxHubPowerKw": 45,
     "status": "ACTIVE",
     "createdAt": BASELINE_TIME,
     "updatedAt": BASELINE_TIME
@@ -32,6 +34,7 @@ export const HUBS: Prisma.HubCreateInput[] = [
     "longitude": 106.80086,
     "address": "Khoảng sân phía bắc lối tiếp cận ga Đại học Quốc gia, hướng khu đô thị ĐHQG-HCM",
     "totalParkingCapacity": 600,
+    "maxHubPowerKw": 45,
     "status": "ACTIVE",
     "createdAt": BASELINE_TIME,
     "updatedAt": BASELINE_TIME
@@ -43,6 +46,7 @@ export const HUBS: Prisma.HubCreateInput[] = [
     "longitude": 106.8064,
     "address": "Sân tiếp cận gần khu nhà A5, KTX A ĐHQG-HCM, trục Tạ Quang Bửu",
     "totalParkingCapacity": 600,
+    "maxHubPowerKw": 45,
     "status": "ACTIVE",
     "createdAt": BASELINE_TIME,
     "updatedAt": BASELINE_TIME
@@ -54,6 +58,7 @@ export const HUBS: Prisma.HubCreateInput[] = [
     "longitude": 106.80288,
     "address": "Bãi xe UIT, đường Hàn Thuyên, khu đô thị ĐHQG-HCM",
     "totalParkingCapacity": 580,
+    "maxHubPowerKw": 30,
     "status": "ACTIVE",
     "createdAt": BASELINE_TIME,
     "updatedAt": BASELINE_TIME
@@ -65,6 +70,7 @@ export const HUBS: Prisma.HubCreateInput[] = [
     "longitude": 106.80203,
     "address": "Bãi xe Đại học Quốc tế, khu Quảng trường Sáng tạo, ĐHQG-HCM",
     "totalParkingCapacity": 550,
+    "maxHubPowerKw": 30,
     "status": "ACTIVE",
     "createdAt": BASELINE_TIME,
     "updatedAt": BASELINE_TIME
@@ -76,6 +82,7 @@ export const HUBS: Prisma.HubCreateInput[] = [
     "longitude": 106.79825,
     "address": "Bãi xe phía tây khuôn viên Đại học KHXH&NV, cơ sở trong khu đô thị ĐHQG-HCM",
     "totalParkingCapacity": 560,
+    "maxHubPowerKw": 30,
     "status": "ACTIVE",
     "createdAt": BASELINE_TIME,
     "updatedAt": BASELINE_TIME
@@ -87,6 +94,7 @@ export const HUBS: Prisma.HubCreateInput[] = [
     "longitude": 106.7984634,
     "address": "Bãi xe Đại học Khoa học Sức khỏe, đường Hải Thượng Lãn Ông, khu đô thị ĐHQG-HCM",
     "totalParkingCapacity": 550,
+    "maxHubPowerKw": 30,
     "status": "ACTIVE",
     "createdAt": BASELINE_TIME,
     "updatedAt": BASELINE_TIME

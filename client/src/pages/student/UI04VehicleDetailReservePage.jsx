@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ReservationErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
+import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import readyCheck from '../../assets/figma/ready-check.svg';
 import StudentTopBar from '../../components/student/StudentTopBar.jsx';
 import VehicleSummary from '../../components/student/VehicleSummary.jsx';
@@ -10,10 +11,10 @@ import Button from '../../components/ui/Button.jsx';
 import Icon from '../../components/ui/Icon.jsx';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
 import Toast from '../../components/ui/Toast.jsx';
+import useSocketRefresh from '../../hooks/useSocketRefresh.js';
 import { getSession } from '../../services/authService.js';
 import {
   distanceMeters,
-  fetchHubParkingChargingDetail,
   fetchHubs,
   fetchVehicleDetail,
   formatDistance,
@@ -64,7 +65,6 @@ export default function UI04VehicleDetailReservePage() {
   const navigate = useNavigate();
   const [vehicle, setVehicle] = useState(null);
   const [hubs, setHubs] = useState([]);
-  const [destDetail, setDestDetail] = useState(null);
   const [status, setStatus] = useState('loading');
   const [sheet, setSheet] = useState(null);
   const [conflictInfo, setConflictInfo] = useState(null);
@@ -90,22 +90,29 @@ export default function UI04VehicleDetailReservePage() {
       setVehicle(vehicleData);
       setActiveHold(hold);
       setActiveTrip(trip);
-      const pickup = hubList.find((h) => h.id === vehicleData?.currentHubId);
-      const destHub =
-        hubList.find((h) => h.id === pickedDropoffId) ?? nearestHub(hubList, destination) ?? pickup;
-      if (destHub?.id) {
-        const detail = await fetchHubParkingChargingDetail(destHub.id).catch(() => null);
-        setDestDetail(detail);
-      }
       setStatus('ready');
     } catch {
       setStatus('error');
     }
-  }, [id, pickedDropoffId, destination]);
+  }, [id, pickedDropoffId]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useSocketRefresh(
+    [
+      SOCKET_EVENTS.VEHICLE_STATUS_CHANGED,
+      SOCKET_EVENTS.HUB_RESOURCES_UPDATED,
+      SOCKET_EVENTS.RESERVATION_CREATED,
+      SOCKET_EVENTS.RESERVATION_CANCELLED,
+      SOCKET_EVENTS.TRIP_STARTED,
+      SOCKET_EVENTS.TRIP_COMPLETED,
+      SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED,
+      SOCKET_EVENTS.CHARGING_POLICY_UPDATED,
+    ],
+    () => load()
+  );
 
   const pickupHub = useMemo(
     () => hubs.find((h) => h.id === vehicle?.currentHubId) ?? null,
@@ -133,9 +140,6 @@ export default function UI04VehicleDetailReservePage() {
           { lat: destinationHub.latitude, lng: destinationHub.longitude }
         )
       : null;
-
-  const freeSpaces = (destDetail?.parkingSpaces ?? []).filter((p) => p.isAvailableInWindow);
-  const destinationChargers = (destDetail?.chargers ?? []).filter((c) => c.isAvailableInWindow);
 
   const confirm = async () => {
     const session = getSession();
@@ -240,14 +244,10 @@ export default function UI04VehicleDetailReservePage() {
             <FactRow label="Hub">{destinationHub?.name ?? '—'}</FactRow>
             <FactRow label="Trip distance">{tripDistance != null ? formatDistance(tripDistance) : '—'}</FactRow>
             {tripEstimate && (
-              <FactRow label="Estimated battery needed">{tripEstimate.requiredBatterySoc}%</FactRow>
+              <FactRow label="Estimated battery needed">
+                {tripEstimate.estimatedBatteryUsedPct ?? tripEstimate.requiredBatterySoc}%
+              </FactRow>
             )}
-            <FactRow label="Parking spaces">
-              {freeSpaces.length ? freeSpaces.slice(0, 4).map((p) => p.slotNumber).join(', ') : 'None free'}
-            </FactRow>
-            <FactRow label="Charging ports">
-              {destinationChargers.length ? destinationChargers.slice(0, 4).map((c) => c.code).join(', ') : 'None available'}
-            </FactRow>
           </div>
           {!destination && <p className="text-xs text-hub-ink-muted">Search a destination on Explore to pick a destination hub.</p>}
         </section>
