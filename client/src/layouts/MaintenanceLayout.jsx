@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { APP_ROUTES } from '../app/routes.js';
 import RoleShell from '../components/operator/RoleShell.jsx';
+// ADDED: Enforce MAINTENANCE_STAFF role guard
+import { getSession, HOME_BY_ROLE } from '../services/authService.js';
 // CHANGED: Read logged-in technician name dynamically and wire top-bar search across tasks
 import { getCurrentTechnicianName, markAllRead, TEAM, useMt } from '../services/mtStore.js';
 
@@ -24,6 +26,14 @@ export default function MaintenanceLayout() {
       })),
     [tasks]
   );
+
+  const session = getSession();
+  if (!session?.token) {
+    return <Navigate to="/login" replace />;
+  }
+  if (session.user?.role && session.user.role !== 'MAINTENANCE_STAFF') {
+    return <Navigate to={HOME_BY_ROLE[session.user.role] ?? '/login'} replace />;
+  }
 
   return (
     <RoleShell

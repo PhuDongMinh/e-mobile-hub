@@ -9,6 +9,8 @@ import { HOME_BY_ROLE, login } from '../../services/authService.js';
 const SUBTITLES = {
   idle: 'Sign in with your university account to reserve, ride and charge.',
   invalid: 'Check your university email and password, then try again.',
+  // ADDED: Dedicated message for 5xx backend/database errors
+  server: 'The server is temporarily unavailable. Please try again in a moment.',
   offline: 'Your account is safe. Reconnect to continue.',
 };
 
@@ -27,7 +29,10 @@ export default function UI01LoginPage() {
       const { user } = await login(email.trim(), password);
       navigate(HOME_BY_ROLE[user.role] ?? '/student/search', { replace: true });
     } catch (error) {
-      setStatus(error.status ? 'invalid' : 'offline');
+      // CHANGED: Distinguish 5xx server/DB errors from 401 invalid credentials
+      if (!error?.status) setStatus('offline');
+      else if (error.status >= 500) setStatus('server');
+      else setStatus('invalid');
     } finally {
       setSubmitting(false);
     }
@@ -38,6 +43,7 @@ export default function UI01LoginPage() {
       <form onSubmit={handleSubmit} className="flex flex-col gap-3">
         <CardEyebrow>SIGN IN</CardEyebrow>
         {status === 'offline' && <Toast>No connection. Check your network and try again.</Toast>}
+        {status === 'server' && <Toast>Server error (500). Please check the database/backend and try again.</Toast>}
         <TextField
           label="UNIVERSITY EMAIL"
           type="email"

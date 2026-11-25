@@ -17,6 +17,7 @@ import { User } from '../../users/user.model.js';
 import { Vehicle, VehicleType } from '../../vehicles/vehicle.model.js';
 import { DispatchOrder, DispatchOrderItem } from '../dispatch.model.js';
 import { IDispatchRepository } from './dispatch.repo.js';
+import { systemClock } from '../../../core/time/system-clock.js';
 
 function toDispatchOrderModel(row: PrismaDispatchOrder): DispatchOrder {
   return {
@@ -86,7 +87,7 @@ export class DispatchPrismaRepository implements IDispatchRepository {
     dispatchOrderId: string,
     vehicleIds: string[]
   ): Promise<DispatchOrderItem[]> {
-    const now = new Date();
+    const now = systemClock.now();
     const created: DispatchOrderItem[] = [];
     for (const vehicleId of vehicleIds) {
       const row = await prisma.dispatchOrderItem.create({
@@ -113,7 +114,7 @@ export class DispatchPrismaRepository implements IDispatchRepository {
   }
 
   async create(data: Partial<DispatchOrder>): Promise<DispatchOrder> {
-    const now = new Date();
+    const now = systemClock.now();
     const row = await prisma.dispatchOrder.create({
       data: {
         id: data.id || crypto.randomUUID(),

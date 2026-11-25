@@ -17,6 +17,8 @@ import {
 } from '../../core/errors/app.error.js';
 import { AuthUserPayload } from '../../core/auth/auth.middleware.js';
 import { eventBus } from '../../core/events/EventBus.js';
+// ADDED: Use shared accelerated systemClock for dispatch order timestamps
+import { systemClock } from '../../core/time/system-clock.js';
 import { normalizeHubId } from '../hubs/repository/hubs.prisma.repo.js';
 import { Vehicle, VehicleType } from '../vehicles/vehicle.model.js';
 import { DispatchOrder } from './dispatch.model.js';
@@ -550,7 +552,7 @@ export class DispatchService {
       );
     }
 
-    let scheduledDate = new Date();
+    let scheduledDate = systemClock.now();
     if (
       dto.scheduledDeparture !== undefined &&
       dto.scheduledDeparture !== null &&
@@ -802,7 +804,7 @@ export class DispatchService {
 
     const updated = await this.dispatchRepo.update(order.id, {
       status: DispatchOrderStatus.IN_TRANSIT,
-      actualDeparture: new Date(),
+      actualDeparture: systemClock.now(),
       ...(dto.notes ? { notes: dto.notes } : {}),
     });
 
@@ -898,7 +900,7 @@ export class DispatchService {
       finalNotes = dto.notes.trim();
     }
 
-    const now = new Date();
+    const now = systemClock.now();
     const updated = await this.dispatchRepo.update(order.id, {
       status: DispatchOrderStatus.COMPLETED,
       actualDeparture: order.actualDeparture ?? now,

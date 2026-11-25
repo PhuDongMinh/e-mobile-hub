@@ -1,6 +1,8 @@
 import { sleep } from 'k6';
 import { ambiguous, ApiError } from '../api/client.ts';
 import { RideApi, type Hold, type Vehicle } from '../api/ride.ts';
+// ADDED: Import SimulatorClock so ride think/travel waits scale with server clock speed
+import { SimulatorClock } from '../clock.ts';
 import { choose, chooseCategory, type Category, type RideConfig } from './ride-config.ts';
 
 export type RideOutcome = 'completed' | 'cancelled' | 'rejected' | 'no_vehicle' |
@@ -20,12 +22,13 @@ export class RideJourney {
   private result: RideResult = { outcome: 'failed', reason: 'NOT_FINISHED', stage: 'initializing',
     vehicleId: null, reservationId: null, tripId: null, pickupHubId: null, destinationHubId: null };
   constructor(private readonly api: RideApi, private readonly config: RideConfig,
-    private readonly remainingMs: () => number, private readonly runId: string, private readonly step?: number) {}
+    private readonly remainingMs: () => number, private readonly runId: string, private readonly step?: number,
+    private readonly clock: SimulatorClock = new SimulatorClock()) {}
 
   private progress(stage: string, extra: Record<string, unknown> = {}): void {
     this.result.stage = stage;
     console.log(JSON.stringify({ event: 'ride.progress', runId: this.runId,
-      accountId: this.api.session.account.id, step: this.step, at: Date.now(), stage, vehicleId: this.result.vehicleId,
+      accountId: this.api.session.account.id, step: this.step, at: this.clock.nowMs(), stage, vehicleId: this.result.vehicleId,
       reservationId: this.result.reservationId, tripId: this.result.tripId,
       pickupHubId: this.result.pickupHubId, destinationHubId: this.result.destinationHubId,
       vehicleCategory: this.result.vehicleCategory, ...extra }));
@@ -35,7 +38,8 @@ export class RideJourney {
   }
   private think(): void {
     const [min, max] = this.config.thinkTimeSeconds;
-    sleep(min + Math.random() * (max - min));
+    // CHANGED: Scale simulated think delay by server clock speed
+    this.clock.sleepSimSeconds(min + Math.random() * (max - min));
   }
   private reconcile<T>(read: () => T | null): T {
     this.progress('reconciling', { operation: this.result.stage });
@@ -92,7 +96,8 @@ export class RideJourney {
       if (this.remainingMs() < this.config.arrivalPollSeconds * 1000 + reserveMs) {
         throw new Stop('blocked_return', 'ARRIVAL_NOT_REPORTED');
       }
-      sleep(this.config.arrivalPollSeconds);
+      // CHANGED: Scale arrival polling interval by accelerated clock speed (floor 0.25s real time)
+      sleep(Math.max(0.25, this.config.arrivalPollSeconds / this.clock.speed));
     }
   }
 
@@ -218,7 +223,8 @@ export class RideJourney {
     const ridingVehicle = this.api.detail(vehicle.id);
     this.assert(ridingVehicle.status === 'IN_USE' && ridingVehicle.currentHubId === null &&
       ridingVehicle.currentParkingSpaceId === null, 'PICKUP_RESOURCE_NOT_RELEASED');
-    this.progress('travelling', { distanceKm: vehicle.distanceKm, travelSeconds });
+    // CHANGED: Preserve origin/dev IoT arrival polling while logging active clockSpeed
+    this.progress('travelling', { distanceKm: vehicle.distanceKm, travelSeconds, clockSpeed: this.clock.speed });
     this.waitForArrival(tripId, requestMs);
     this.think();
     for (let attempt = 0; attempt < this.config.returnAttempts; attempt += 1) {

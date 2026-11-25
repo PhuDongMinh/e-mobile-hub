@@ -12,6 +12,7 @@ import {
   ChargingPolicyStatusDto,
   ChargingPriority,
 } from './charging-policy.dto.js';
+import { systemClock } from '../../core/time/system-clock.js';
 
 export const DEFAULT_POLICY_ID = 'POL-001';
 
@@ -122,7 +123,7 @@ function isPolicyInScheduleWindow(policy: ChargingPolicyDetailDto, now: Date): b
 export function resolveActivePolicyFromList(
   policies: SmartChargingPolicy[],
   hubId?: string,
-  now: Date = new Date()
+  now: Date = systemClock.now()
 ): ChargingPolicyDetailDto {
   const active = policies.filter((p) => p.isActive).map(toDetail);
   const scoped = hubId
@@ -191,7 +192,7 @@ export class ChargingPolicyService {
 
   async createPolicy(input: ChargingPolicyInputDto): Promise<ChargingPolicyDetailDto> {
     validateInput(input, true);
-    const now = new Date();
+    const now = systemClock.now();
     const id = await this.nextPolicyId();
     const policy = await this.repo.createPolicy({
       id,
@@ -229,7 +230,7 @@ export class ChargingPolicyService {
 
   async resolveEffectivePolicy(
     hubId?: string,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ChargingPolicyDetailDto> {
     const policies = await this.repo.findAllPolicies();
     return resolveActivePolicyFromList(policies, hubId, now);

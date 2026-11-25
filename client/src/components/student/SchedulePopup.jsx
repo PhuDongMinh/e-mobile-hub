@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Button from '../ui/Button.jsx';
 import Icon from '../ui/Icon.jsx';
 import { validateParkingWindowClient } from '../../services/parkingService.js';
+// ADDED: Use server-synced simulation clock for schedule validation
+import { simNowMs } from '../../services/clockService.js';
 import {
   APP_TIME_ZONE,
   APP_TZ_OFFSET,
@@ -161,7 +163,7 @@ export default function SchedulePopup({
   onCancel,
   onConfirm,
 }) {
-  const now = useMemo(() => Date.now(), [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = useMemo(() => simNowMs(), [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const [mode, setMode] = useState('start');
   const [start, setStart] = useState(initial.start);
   const [end, setEnd] = useState(initial.end);
@@ -177,7 +179,7 @@ export default function SchedulePopup({
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clientValidation = useMemo(
-    () => validateParkingWindowClient(start, end, { maxWindow, now: Date.now() }),
+    () => validateParkingWindowClient(start, end, { maxWindow, now: simNowMs() }),
     [start, end, maxWindow]
   );
 

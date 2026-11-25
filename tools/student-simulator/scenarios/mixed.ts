@@ -7,6 +7,8 @@ import { incidentTargetAvailable, PrivateEvApi, reportIncident, type IncidentTar
 import { RideApi } from '../src/api/ride.ts';
 import { StudentSession, type ActiveState } from '../src/api/session.ts';
 import { durationMs } from '../src/config.ts';
+// ADDED: Sync simulator clock with server accelerated clock (/api/v1/system/clock)
+import { fetchServerClock, SimulatorClock, type SimClockSnapshot } from '../src/clock.ts';
 import { actions, parseMixedConfig, variants, weighted } from '../src/journeys/mixed-config.ts';
 import { PrivateEvJourney } from '../src/journeys/private-ev.ts';
 import { categories, chooseCategory, parseRideConfig, type Category } from '../src/journeys/ride-config.ts';
@@ -51,13 +53,15 @@ export const options: Options = {
   },
 };
 
-export function setup(): { runId: string } {
+export function setup(): { runId: string; clock: SimClockSnapshot } {
   assertWorkload(config);
   for (const metric of [ready, finished, failed, iterationsStarted, iterationsFinished]) metric.add(0);
   const runId = audit.id ?? 'mixed-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+  const clock = fetchServerClock(config.baseUrl, config.requestTimeout);
   console.log(JSON.stringify({ event: 'run.started', runId, at: Date.now(), phase: profile ? 5 : 4, runtime: 'k6',
-    students: config.students, profile: profile ?? null, accountOffset: config.accountOffset, maxDuration: config.maxDuration, behavior }));
-  return { runId };
+    students: config.students, profile: profile ?? null, accountOffset: config.accountOffset, maxDuration: config.maxDuration,
+    clockSpeed: clock.speed, behavior }));
+  return { runId, clock };
 }
 function activeIds(state: ActiveState): string[] {
   return [...state.vehicleReservations.map((row) => row.id), ...(state.trip ? [state.trip.id] : []),
@@ -68,9 +72,10 @@ let persistentSession: StudentSession | undefined;
 let nextStep = 0;
 let stopped = false;
 let privateCategory: Category | undefined;
-export default function ({ runId }: { runId: string }): void {
+export default function ({ runId, clock }: { runId: string; clock: SimClockSnapshot }): void {
   const account = accounts[config.accountOffset + exec.vu.idInTest - 1];
   if (!account) { exec.test.abort('No exclusive student account for VU.'); return; }
+  const simClock = new SimulatorClock(clock);
   if (!persistentSession) randomSeed(ride.randomSeed + config.accountOffset + exec.vu.idInTest);
   privateCategory ??= chooseCategory(behavior.vehicleCategoryWeights);
   const privateBehavior = {...behavior, vehicleCategory: privateCategory};
@@ -101,7 +106,8 @@ export default function ({ runId }: { runId: string }): void {
     if (audit.id && isFirst) log('audit.student_started', {});
     if (stopped) { if (profile !== 'arrival') sleep(1); iterationsFinished.add(1); return; }
     if (isFirst) {
-      sleep(Math.random() * behavior.startJitterSeconds);
+      // CHANGED: Scale initial jitter wait by accelerated clock speed
+      simClock.sleepSimSeconds(Math.random() * behavior.startJitterSeconds);
       session.login();
       session.readProfile();
       persistentSession = session;
@@ -133,7 +139,7 @@ export default function ({ runId }: { runId: string }): void {
       let outcome: string;
       if (action === 'ride') {
         if (audit.id) log('journey.started', { action });
-        const result = new RideJourney(rideApi, ride, () => deadline - Date.now(), runId, step).run();
+        const result = new RideJourney(rideApi, ride, () => simClock.toSimMs(deadline - Date.now()), runId, step, simClock).run();
         outcome = result.outcome;
         record(action, result, began, {}, result.vehicleCategory);
         if (outcome === 'completed' && result.vehicleId && behavior.issueProbability > 0) {
@@ -145,7 +151,7 @@ export default function ({ runId }: { runId: string }): void {
         const variant = weighted(behavior.variantWeights, choices);
         log('journey.started', { action, variant, vehicleCategory: privateCategory });
         const result = new PrivateEvJourney(new PrivateEvApi(session, action), privateBehavior, deadline,
-          (stage, details = {}) => log('journey.progress', { action, variant, stage, ...details })).run(variant);
+          (stage, details = {}) => log('journey.progress', { action, variant, stage, ...details }), simClock).run(variant);
         outcome = result.outcome;
         record(action, { outcome, reason: result.reason }, began, { variant, booking: result.booking }, privateCategory);
         target = result.target;
@@ -176,7 +182,7 @@ export default function ({ runId }: { runId: string }): void {
         if (studentFailed) break;
       }
       if (!profile && localStep < behavior.journeysPerStudent) {
-        sleep(Math.random() * behavior.thinkSeconds);
+        simClock.sleepSimSeconds(Math.random() * behavior.thinkSeconds);
         state = session.synchronize();
       }
     }

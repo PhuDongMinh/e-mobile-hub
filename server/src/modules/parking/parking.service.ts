@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+// ADDED: Use shared accelerated systemClock for parking windows, grace periods & expiry sweeps
+import { systemClock } from '../../core/time/system-clock.js';
 import {
   ChargingPointStatus,
   ParkingReservationOrigin,
@@ -111,7 +113,7 @@ export class ParkingService {
   private validateTimeWindow(
     startTimeStr: string,
     endTimeStr: string,
-    now: Date = new Date(),
+    now: Date = systemClock.now(),
     maxDurationHours: number = parkingPolicy.maxDurationHours
   ): { startTime: Date; endTime: Date } {
     const startTime = this.parseParkingInstant(startTimeStr, 'startTime');
@@ -408,7 +410,7 @@ export class ParkingService {
    */
   async prepareChargingBooking(
     query: PrepareChargingQueryDto,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<PrepareChargingResponseDto> {
     const hub = await this.parkingRepo.findHubById(query.hubId);
     if (!hub) {
@@ -658,7 +660,7 @@ export class ParkingService {
 
     const { startTime, endTime } = this.validateTimeWindow(dto.startTime, dto.endTime);
 
-    const now = new Date();
+    const now = systemClock.now();
     await this.assertUserNotBlockedByNoShow(userId, now);
 
     const quota = await this.checkAdvanceQuota(hub.id, startTime, endTime);
@@ -796,7 +798,7 @@ export class ParkingService {
   async getReservationDetail(
     bookingCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ParkingReservationDetailDto> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -951,7 +953,7 @@ export class ParkingService {
   async checkIn(
     bookingCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ParkingReservationItemDto> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -1065,7 +1067,7 @@ export class ParkingService {
     bookingCode: string,
     dto: ExtendParkingRequestDto,
     actor?: AuthUserPayload,
-    _now: Date = new Date()
+    _now: Date = systemClock.now()
   ): Promise<{ bookingCode: string; newEndTime: string; message: string }> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -1179,7 +1181,7 @@ export class ParkingService {
     bookingCode: string,
     dto: ChangeParkingTimeRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ParkingReservationItemDto> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -1482,7 +1484,7 @@ export class ParkingService {
   async cancelReservation(
     bookingCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<CancelParkingReservationResponseDto> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -1555,7 +1557,7 @@ export class ParkingService {
   async endParking(
     bookingCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<{ bookingCode: string; checkOutAt: string; message: string }> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -1615,7 +1617,7 @@ export class ParkingService {
   }
 
   async sweepExpiredReservations(
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<SweepExpiredReservationsResponseDto> {
     const graceCutoff = subMinutes(now, parkingPolicy.arriveGraceMinutes);
     const expiredList = await this.parkingRepo.findExpiredReservations(graceCutoff);
@@ -1670,7 +1672,7 @@ export class ParkingService {
   async handleBayFault(
     slotId: string,
     dto?: BayFaultReportRequestDto,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<BayFaultResolutionDto> {
     return executeBayFaultReallocation({
       slotId,

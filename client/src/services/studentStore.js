@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { getSession } from './authService.js';
+// ADDED: Sync student countdowns/elapsed timers with server accelerated simulation clock
+import { getClockSpeed, simNowMs } from './clockService.js';
 
 // The server does not expose trips, parking bookings, charging sessions, incident reports or
 // notifications for students yet (see docs/ui06-ui10.md for the planned endpoints). Until it does,
@@ -93,12 +95,53 @@ export function useStoreVersion() {
   return version;
 }
 
-// Current time, refreshed every `intervalMs` (countdowns, elapsed time, simulated progress).
-export function useNow(intervalMs = 1000) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
+// CHANGED: Single shared clock ticker so ALL mounted timers (UI04ReservationHoldPage, GlobalStatusBar, etc.)
+// read the exact same `now` millisecond in the exact same React render frame — zero drift even at 16x speed!
+let sharedNow = simNowMs();
+let sharedTimer = null;
+let sharedIntervalMs = 250;
+const nowListeners = new Set();
+
+function emitSharedNow() {
+  sharedNow = simNowMs();
+  nowListeners.forEach((fn) => fn());
+}
+
+function restartSharedTimer() {
+  if (sharedTimer) {
+    clearInterval(sharedTimer);
+    sharedTimer = null;
+  }
+  if (nowListeners.size === 0) return;
+  const speed = getClockSpeed();
+  // Tick smoothly (100ms when accelerated, 250ms at 1x) from one shared source
+  sharedIntervalMs = speed > 1 ? 100 : 250;
+  sharedTimer = setInterval(emitSharedNow, sharedIntervalMs);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('emh:clock-change', () => {
+    emitSharedNow();
+    restartSharedTimer();
+  });
+}
+
+function subscribeSharedNow(listener) {
+  nowListeners.add(listener);
+  if (nowListeners.size === 1) {
+    sharedNow = simNowMs();
+    restartSharedTimer();
+  }
+  return () => {
+    nowListeners.delete(listener);
+    if (nowListeners.size === 0 && sharedTimer) {
+      clearInterval(sharedTimer);
+      sharedTimer = null;
+    }
+  };
+}
+
+// Current simulated business time, shared across all subscribers so counters stay 100% in lockstep.
+export function useNow(_intervalMs = 1000) {
+  return useSyncExternalStore(subscribeSharedNow, () => sharedNow, () => sharedNow);
 }

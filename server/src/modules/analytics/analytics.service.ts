@@ -1,4 +1,5 @@
 import { prisma } from '../../core/database/prisma.js';
+import { systemClock } from '../../core/time/system-clock.js';
 import {
   ChargingPointStatus,
   ParkingSpaceStatus,
@@ -115,7 +116,7 @@ export class AnalyticsService {
         durationMinutes: input.durationMinutes ?? (input.outcome === 'ACCEPTED' ? 45 : 0),
         chargeDurationMinutes: input.chargeDurationMinutes ?? 0,
         isSynthetic: Boolean(input.isSynthetic),
-        timestamp: input.timestamp ?? new Date(),
+        timestamp: input.timestamp ?? systemClock.now(),
       },
     });
   }
@@ -142,7 +143,7 @@ export class AnalyticsService {
     const rejected = Math.min(100, Math.max(0, Number(payload.rejectedCount ?? 8)));
     const techErrors = Math.min(50, Math.max(0, Number(payload.technicalErrorCount ?? 2)));
 
-    const now = Date.now();
+    const now = systemClock.nowMs();
     const rows: Array<Record<string, unknown>> = [];
 
     for (let i = 0; i < accepted; i += 1) {
@@ -244,7 +245,7 @@ export class AnalyticsService {
       if (!hubs.length) return;
 
       const rand = deterministicRand(2612026);
-      const now = new Date();
+      const now = systemClock.now();
       const rows: Array<Record<string, unknown>> = [];
 
       // Hub personality profiles matching ĐHQG-HCM campus layout:
@@ -469,7 +470,7 @@ export class AnalyticsService {
       await this.ensureSyntheticHistory(false);
     }
 
-    const now = new Date();
+    const now = systemClock.now();
     const windowMs = rangeToMs(range);
     const currentStart = new Date(now.getTime() - windowMs);
     const prevStart = new Date(currentStart.getTime() - windowMs);
