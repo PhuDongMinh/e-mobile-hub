@@ -79,7 +79,13 @@ $env:K6_WEB_DASHBOARD_EXPORT = 'output/load-dashboard.html'
 npm run students:load
 ```
 
-Mở `http://localhost:5665` khi đang chạy. Đóng trang nếu k6 còn chờ thoát; có thể đặt `K6_WEB_DASHBOARD_PORT=-1` để chỉ xuất HTML. Xem [tài liệu dashboard chính thức](https://grafana.com/docs/k6/latest/results-output/web-dashboard/). Để thu từng sample theo thời gian/operation, thêm `--out json=output/load-samples.json`; file này có thể lớn.
+Dashboard gốc của k6 (v2.4.0) kéo trang lên mỗi lần cập nhật dữ liệu. Để đọc số liệu khi cuộn xuống, mở dashboard qua proxy ở một terminal khác trong lúc k6 đang chạy:
+
+```bash
+npm run students:dashboard
+```
+
+Sau đó mở `http://localhost:5666`. Proxy chuyển tiếp tới `http://127.0.0.1:5665` (đổi bằng `DASHBOARD_TARGET`; đổi cổng proxy bằng `DASHBOARD_PROXY_PORT`) và chèn bản vá giữ vị trí cuộn, xem [scripts/dashboard-proxy.ts](scripts/dashboard-proxy.ts). Vẫn có thể mở trực tiếp `http://localhost:5665` khi đang chạy. Đóng trang nếu k6 còn chờ thoát; có thể đặt `K6_WEB_DASHBOARD_PORT=-1` để chỉ xuất HTML. Xem [tài liệu dashboard chính thức](https://grafana.com/docs/k6/latest/results-output/web-dashboard/). Để thu từng sample theo thời gian/operation, thêm `--out json=output/load-samples.json`; file này có thể lớn.
 
 ## Tăng tải và quan sát máy phát tải
 
