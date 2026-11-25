@@ -41,11 +41,11 @@ export function SocketProvider({ children }) {
       const nextToken = event?.detail?.session?.token ?? getStoredToken();
       setToken(nextToken || null);
     };
+    // The session is per-tab (sessionStorage), so only this tab's own login/logout matters;
+    // other tabs' storage events must not swap this tab's socket identity.
     window.addEventListener(AUTH_SESSION_EVENT, syncToken);
-    window.addEventListener('storage', syncToken);
     return () => {
       window.removeEventListener(AUTH_SESSION_EVENT, syncToken);
-      window.removeEventListener('storage', syncToken);
     };
   }, []);
 
