@@ -30,7 +30,8 @@ Tài liệu này mô tả **phạm vi các luồng nghiệp vụ đã kết nố
 | **Student 1** | `student@hcmut.edu.vn` | `StudentPassword123!` | Đang có sẵn **1 chuyến đi `ONGOING`** (`TRIP-998877`, xe `EM-1022`) và các đơn đỗ mẫu `PK-SEED01`, `PK-SEED02`, `PK-SEED03`. Dùng để test nhanh bước Trả xe (**UI-07**) hoặc Check-in / End Parking (**UI-08**). |
 | **Student 2** | `student2@hcmut.edu.vn` | `StudentPassword123!` | **Tài khoản sạch** (chưa có chuyến đi hay hold đang chạy). Khuyên dùng để test **Full Flow Đặt xe & Đặt chỗ từ đầu**. |
 | **Student No-Show** | `noshow@hcmut.edu.vn` | `StudentPassword123!` | Đang bị khóa (`blockedUntil` +7 ngày). Dùng để kiểm tra chặn đặt chỗ khi vi phạm No-Show. |
-| **System Operator** | `sys@demo.com` | `StaffPassword123!` | Truy cập `/system/charging-policy` (**UI-15**) để quản lý Smart Charging Policy và xem hàng đợi **Queue now**. |
+| **System Operator** | `sys@demo.com` | `StaffPassword123!` | Truy cập `/system/charging-policy` (**UI-15**) để quản lý Smart Charging Policy và xem giám sát hàng đợi **Queue now** (không thao tác vật lý `Plug in`, `Stop`, `Clear bay`). |
+| **Hub Operator (`hub-1`)** | `hub@demo.com` | `StaffPassword123!` | Truy cập `/hub/charging` để thực hiện các thao tác vật lý tại bãi (`Plug in`, `Stop`, `Clear bay`) cho hub được giao. |
 
 ### 1.3 Bản đồ tài nguyên chính sau khi Seed
 

@@ -26,8 +26,7 @@ export function createChargingRoutes(
    */
 
   chargingRoutes.use('/policies', verifyToken);
-  const requireSysOp = requireRole([Role.SYSTEM_OPERATOR]);
-  const requireOpsRead = requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]);
+  const requireOps = requireRole([Role.SYSTEM_OPERATOR, Role.HUB_OPERATOR]);
 
   /**
    * @openapi
@@ -45,7 +44,7 @@ export function createChargingRoutes(
    *       403:
    *         description: Forbidden (Operator role required)
    */
-  chargingRoutes.get('/policies', requireOpsRead, chargingPolicyController.listPolicies);
+  chargingRoutes.get('/policies', requireOps, chargingPolicyController.listPolicies);
 
   /**
    * @openapi
@@ -96,7 +95,7 @@ export function createChargingRoutes(
    *       400:
    *         description: Invalid policy data
    */
-  chargingRoutes.post('/policies', requireSysOp, chargingPolicyController.createPolicy);
+  chargingRoutes.post('/policies', requireOps, chargingPolicyController.createPolicy);
 
   /**
    * @openapi
@@ -119,7 +118,7 @@ export function createChargingRoutes(
    *       404:
    *         description: Policy not found
    */
-  chargingRoutes.get('/policies/:policyId', requireOpsRead, chargingPolicyController.getPolicy);
+  chargingRoutes.get('/policies/:policyId', requireOps, chargingPolicyController.getPolicy);
 
   /**
    * @openapi
@@ -168,8 +167,8 @@ export function createChargingRoutes(
    *       404:
    *         description: Policy not found
    */
-  chargingRoutes.patch('/policies/:policyId', requireSysOp, chargingPolicyController.updatePolicy);
-  chargingRoutes.put('/policies/:policyId', requireSysOp, chargingPolicyController.updatePolicy);
+  chargingRoutes.patch('/policies/:policyId', requireOps, chargingPolicyController.updatePolicy);
+  chargingRoutes.put('/policies/:policyId', requireOps, chargingPolicyController.updatePolicy);
 
   /**
    * @openapi
@@ -194,7 +193,7 @@ export function createChargingRoutes(
    *       404:
    *         description: Policy not found
    */
-  chargingRoutes.delete('/policies/:policyId', requireSysOp, chargingPolicyController.deletePolicy);
+  chargingRoutes.delete('/policies/:policyId', requireOps, chargingPolicyController.deletePolicy);
 
   /**
    * @openapi
@@ -217,7 +216,7 @@ export function createChargingRoutes(
    *       404:
    *         description: Policy not found
    */
-  chargingRoutes.post('/policies/:policyId/activate', requireSysOp, chargingPolicyController.activatePolicy);
+  chargingRoutes.post('/policies/:policyId/activate', requireOps, chargingPolicyController.activatePolicy);
 
   /**
    * @openapi
@@ -240,7 +239,7 @@ export function createChargingRoutes(
    *       404:
    *         description: Policy not found
    */
-  chargingRoutes.post('/policies/:policyId/deactivate', requireSysOp, chargingPolicyController.deactivatePolicy);
+  chargingRoutes.post('/policies/:policyId/deactivate', requireOps, chargingPolicyController.deactivatePolicy);
 
   // ---------------------------------------------------------------------------
   // UI-09: Private Vehicle Charging (MY_EV time-window availability & lifecycle)
@@ -593,7 +592,7 @@ export function createChargingRoutes(
   chargingRoutes.post(
     '/fleet-queue/plug-in/batch',
     verifyToken,
-    requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
+    requireRole([Role.HUB_OPERATOR]),
     chargingController.plugInFleetBatch
   );
 
@@ -630,7 +629,7 @@ export function createChargingRoutes(
    *       401:
    *         description: Unauthorized
    *       403:
-   *         description: Forbidden
+   *         description: Forbidden (HUB_OPERATOR only, assigned hub-scoped)
    *       404:
    *         description: Fleet request or charger not found
    *       409:
@@ -639,7 +638,7 @@ export function createChargingRoutes(
   chargingRoutes.post(
     '/fleet-queue/:id/plug-in',
     verifyToken,
-    requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
+    requireRole([Role.HUB_OPERATOR]),
     chargingController.plugInFleet
   );
 
@@ -676,21 +675,21 @@ export function createChargingRoutes(
    *       401:
    *         description: Unauthorized
    *       403:
-   *         description: Forbidden
+   *         description: Forbidden (HUB_OPERATOR only, assigned hub-scoped)
    *       404:
    *         description: Fleet session not found
    */
   chargingRoutes.post(
     '/fleet-queue/:id/stop',
     verifyToken,
-    requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
+    requireRole([Role.HUB_OPERATOR]),
     chargingController.stopFleet
   );
 
   chargingRoutes.post(
     '/fleet-queue/:id/cancel',
     verifyToken,
-    requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
+    requireRole([Role.HUB_OPERATOR]),
     chargingController.cancelFleet
   );
 
@@ -739,7 +738,7 @@ export function createChargingRoutes(
   chargingRoutes.post(
     '/points/:chargerId/clear-bay',
     verifyToken,
-    requireRole([Role.HUB_OPERATOR, Role.SYSTEM_OPERATOR]),
+    requireRole([Role.HUB_OPERATOR]),
     chargingController.clearBay
   );
 

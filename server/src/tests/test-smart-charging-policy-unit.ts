@@ -202,7 +202,16 @@ async function runUnitTests() {
     updatedAt: new Date('2026-11-16T09:00:00Z'),
   };
 
+  const hubScopedLowerRank: SmartChargingPolicy = {
+    ...hubScoped,
+    priorityRank: 2,
+  };
   assert.equal(resolveActivePolicyFromList([defaultPolicy, wideNetwork, narrowNetwork, hubScoped], 'hub-1', baseDate).id, 'POL-004');
+  assert.equal(
+    resolveActivePolicyFromList([defaultPolicy, wideNetwork, narrowNetwork, hubScopedLowerRank], 'hub-1', baseDate).id,
+    'POL-004',
+    'Option 1: Hub-scoped policy always overrides Global policy in matching schedule window regardless of numeric rank'
+  );
   assert.equal(resolveActivePolicyFromList([defaultPolicy, wideNetwork, narrowNetwork, hubScoped], 'hub-2', baseDate).id, 'POL-003');
   const sundayEff = resolveActivePolicyFromList([defaultPolicy, wideNetwork, narrowNetwork, hubScoped], 'hub-1', new Date('2026-11-15T17:30:00+07:00'));
   assert.equal(sundayEff.id, 'POL-001');
@@ -307,6 +316,66 @@ async function runUnitTests() {
       }),
     (err: any) => err.statusCode === 404
   );
+
+  // 4a-bis. Hub Operator Policy RBAC & Scoped Independent Ranking (Option 1)
+  const unitSysActor = { id: 'sys-1', email: 'sys@demo.com', role: Role.SYSTEM_OPERATOR, fullName: 'Sys', managedHubId: null };
+  const unitHubOp1 = { id: 'ho-1', email: 'hub@demo.com', role: Role.HUB_OPERATOR, fullName: 'Hub1 Op', managedHubId: 'hub-1' };
+
+  const globalInactive = await service.createPolicy(
+    { name: 'Global Draft', hubId: null, startTime: '09:00', endTime: '11:00', days: ['Mon'], priority: 'fifo', minimumVehicleBatteryPercent: 30 },
+    unitSysActor
+  );
+  const hub2Pol = await service.createPolicy(
+    { name: 'Hub 2 Peak', hubId: 'hub-2', startTime: '09:00', endTime: '11:00', days: ['Mon'], priority: 'battery_first', minimumVehicleBatteryPercent: 35 },
+    unitSysActor
+  );
+  await service.activatePolicy(hub2Pol.id, undefined, unitSysActor);
+
+  // Hub Operator 1 creates 2 policies for hub-1; activating each inserts at rank #1 of hub-1 without touching Global ranks
+  const h1PolA = await service.createPolicy(
+    { name: 'Hub 1 Morning', startTime: '07:00', endTime: '10:00', days: ['Mon'], priority: 'battery_first', minimumVehicleBatteryPercent: 35 },
+    unitHubOp1
+  );
+  assert.equal(h1PolA.hubId, 'hub-1');
+  const h1PolB = await service.createPolicy(
+    { name: 'Hub 1 Evening', hubId: 'hub-1', startTime: '17:00', endTime: '20:00', days: ['Mon'], priority: 'departure_first', minimumVehicleBatteryPercent: 40 },
+    unitHubOp1
+  );
+  const actA = await service.activatePolicy(h1PolA.id, undefined, unitHubOp1);
+  assert.equal(actA.priorityRank, 1, 'First active Hub policy gets rank #1 within hub-1');
+  const actB = await service.activatePolicy(h1PolB.id, undefined, unitHubOp1);
+  assert.equal(actB.priorityRank, 1, 'Newly activated Hub policy auto-inserts at rank #1 within hub-1');
+  assert.equal((await service.getPolicy(h1PolA.id, unitHubOp1)).priorityRank, 2, 'Previous hub-1 policy shifts to rank #2');
+  assert.equal((await service.getPolicy('POL-003', unitHubOp1)).priorityRank, 1, 'Global policy rank #1 remains untouched');
+
+  // Hub Operator 1 listPolicies visibility: own hub policies + active global policies ONLY
+  const hoVisibleIds = (await service.listPolicies(unitHubOp1)).map((p) => p.id);
+  assert.ok(hoVisibleIds.includes(h1PolA.id) && hoVisibleIds.includes(h1PolB.id), 'Sees own hub policies');
+  assert.ok(hoVisibleIds.includes('POL-003') && hoVisibleIds.includes('POL-001'), 'Sees active global policies');
+  assert.ok(!hoVisibleIds.includes(globalInactive.id), 'Must NOT see inactive global policy');
+  assert.ok(!hoVisibleIds.includes(hub2Pol.id), 'Must NOT see other hub policy');
+
+  // Hub Operator 1 forbidden from reading/mutating out-of-scope or global policies
+  await assert.rejects(() => service.getPolicy(globalInactive.id, unitHubOp1), (err: any) => err.statusCode === 403);
+  await assert.rejects(() => service.getPolicy(hub2Pol.id, unitHubOp1), (err: any) => err.statusCode === 403);
+  await assert.rejects(
+    () => service.createPolicy({ name: 'Bad Global', hubId: null, startTime: '08:00', endTime: '10:00', days: ['Mon'], priority: 'fifo', minimumVehicleBatteryPercent: 30 }, unitHubOp1),
+    (err: any) => err.statusCode === 403
+  );
+  await assert.rejects(
+    () => service.createPolicy({ name: 'Bad Hub2', hubId: 'hub-2', startTime: '08:00', endTime: '10:00', days: ['Mon'], priority: 'fifo', minimumVehicleBatteryPercent: 30 }, unitHubOp1),
+    (err: any) => err.statusCode === 403
+  );
+  await assert.rejects(() => service.updatePolicy('POL-003', { name: 'Hacked' }, unitHubOp1), (err: any) => err.statusCode === 403);
+  await assert.rejects(() => service.deactivatePolicy('POL-003', unitHubOp1), (err: any) => err.statusCode === 403);
+  await assert.rejects(() => service.deletePolicy(hub2Pol.id, unitHubOp1), (err: any) => err.statusCode === 403);
+  await assert.rejects(() => service.updatePolicy(h1PolA.id, { hubId: null }, unitHubOp1), (err: any) => err.statusCode === 403);
+
+  // Cleanup scoped test policies
+  await service.deletePolicy(h1PolA.id, unitHubOp1);
+  await service.deletePolicy(h1PolB.id, unitHubOp1);
+  await service.deletePolicy(globalInactive.id, unitSysActor);
+  await service.deletePolicy(hub2Pol.id, unitSysActor);
 
   // 4b. Dynamic Power Sharing (4 discrete weights + OCPP 40% OBC safe floor + Priority Hold 0 kW + Piecewise Checkpointing)
   assert.equal(resolveSafeObcFloorKw(3.5, VehicleCategory.E_MOTORCYCLE), 1.4);
@@ -622,6 +691,7 @@ async function runUnitTests() {
 
   const chargingSvc = new ChargingService(mockChargingRepo, mockParkingRepo, servicePolicyRepo);
   const sysActor = { id: 'sys-1', email: 'sys@demo.com', role: Role.SYSTEM_OPERATOR, fullName: 'Sys', managedHubId: null };
+  const hubOpActor = { id: 'hub-op-1', email: 'hub@demo.com', role: Role.HUB_OPERATOR, fullName: 'Hub Op', managedHubId: 'hub-1' };
 
   // veh-a is RELOCATING in DispatchOrder(PENDING) with 28% (force: true), veh-b is 15%, veh-c is 45% (force: true)
   const reqB = await chargingSvc.createFleetChargingRequest({ vehicleId: 'veh-b', hubId: 'hub-1' }, sysActor, baseDate);
@@ -657,14 +727,36 @@ async function runUnitTests() {
     createdAt: baseDate,
     updatedAt: baseDate,
   });
+  // RBAC: SYSTEM_OPERATOR is forbidden from physical bay actions (plug-in, batch plug-in, stop, clear bay)
   await assert.rejects(
-    () => chargingSvc.plugInFleetSession(reqA.sessionId, { chargerId: 'cp-ebike' }, sysActor, new Date(baseDate.getTime() + 125_000)),
+    () => chargingSvc.plugInFleetSession(reqA.sessionId, undefined, sysActor, new Date(baseDate.getTime() + 125_000)),
+    (err: any) => err.statusCode === 403
+  );
+  await assert.rejects(
+    () => chargingSvc.plugInFleetSessionsBatch({ hubId: 'hub-1', sessionIds: [reqA.sessionId] }, sysActor, new Date(baseDate.getTime() + 125_000)),
+    (err: any) => err.statusCode === 403
+  );
+  await assert.rejects(
+    () => chargingSvc.stopFleetSession(reqA.sessionId, { finalBattery: 85 }, sysActor, new Date(baseDate.getTime() + 125_000)),
+    (err: any) => err.statusCode === 403
+  );
+  await assert.rejects(
+    () => chargingSvc.clearChargingBay('cp-2', sysActor, new Date(baseDate.getTime() + 125_000)),
+    (err: any) => err.statusCode === 403
+  );
+  await assert.rejects(
+    () => chargingSvc.cancelFleetQueueItem(reqA.sessionId, sysActor, new Date(baseDate.getTime() + 125_000)),
+    (err: any) => err.statusCode === 403
+  );
+
+  await assert.rejects(
+    () => chargingSvc.plugInFleetSession(reqA.sessionId, { chargerId: 'cp-ebike' }, hubOpActor, new Date(baseDate.getTime() + 125_000)),
     (err: any) => err.statusCode === 409 && /incompatible/i.test(err.message)
   );
 
   // Plug in veh-a -> stop -> Phase 1 keeps bay OCCUPIED & restores RELOCATING status because DispatchOrder still PENDING!
-  await chargingSvc.plugInFleetSession(reqA.sessionId, undefined, sysActor, new Date(baseDate.getTime() + 130_000));
-  const stopResA = await chargingSvc.stopFleetSession(reqA.sessionId, { finalBattery: 85 }, sysActor, new Date(baseDate.getTime() + 300_000));
+  await chargingSvc.plugInFleetSession(reqA.sessionId, undefined, hubOpActor, new Date(baseDate.getTime() + 130_000));
+  const stopResA = await chargingSvc.stopFleetSession(reqA.sessionId, { finalBattery: 85 }, hubOpActor, new Date(baseDate.getTime() + 300_000));
   assert.equal(stopResA.parkingReleased, false);
   assert.equal(vehicles.get('veh-a')!.status, VehicleStatus.RELOCATING);
   assert.equal(vehicles.get('veh-a')!.currentParkingSpaceId, 'sp-flex');
@@ -676,13 +768,13 @@ async function runUnitTests() {
   assert.equal(qAfterStop.baysAwaitingClear?.length, 1);
   assert.equal(qAfterStop.recommendedNextSessionId, reqC.sessionId);
 
-  await chargingSvc.plugInFleetSession(reqC.sessionId, undefined, sysActor, new Date(baseDate.getTime() + 320_000));
+  await chargingSvc.plugInFleetSession(reqC.sessionId, undefined, hubOpActor, new Date(baseDate.getTime() + 320_000));
   assert.equal(vehicles.get('veh-a')!.currentParkingSpaceId, null, 'Auto-swap moves completed occupant to hub pool');
   assert.equal(vehicles.get('veh-c')!.currentParkingSpaceId, 'sp-flex');
 
   // Stop veh-c -> Explicit clearChargingBay releases sp-flex & cp-2 cleanly
-  await chargingSvc.stopFleetSession(reqC.sessionId, { finalBattery: 82 }, sysActor, new Date(baseDate.getTime() + 500_000));
-  const cleared = await chargingSvc.clearChargingBay('cp-2', sysActor, new Date(baseDate.getTime() + 510_000));
+  await chargingSvc.stopFleetSession(reqC.sessionId, { finalBattery: 82 }, hubOpActor, new Date(baseDate.getTime() + 500_000));
+  const cleared = await chargingSvc.clearChargingBay('cp-2', hubOpActor, new Date(baseDate.getTime() + 510_000));
   assert.equal(cleared.nextParkingStatus, ParkingSpaceStatus.AVAILABLE);
   assert.equal(cleared.nextChargerStatus, ChargingPointStatus.AVAILABLE);
   assert.equal(vehicles.get('veh-c')!.currentParkingSpaceId, null);

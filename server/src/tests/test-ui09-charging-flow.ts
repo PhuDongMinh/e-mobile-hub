@@ -721,16 +721,26 @@ async function runChargingTests() {
       assert.equal(ch2Occupied.status, ChargingPointStatus.OCCUPIED);
       assert.equal(sp2Occupied.status, ParkingSpaceStatus.OCCUPIED);
 
+      // SYSTEM_OPERATOR must be blocked (403) from physical bay operations
+      await assert.rejects(
+        () => chargingService.plugInFleetSession(q5.sessionId, { chargerId: 'charging-H01-016' }, sysOp, stopNow7),
+        (err: any) => err.statusCode === 403
+      );
+
       // Phase 2 Auto-Swap: plugging in vehicle-H01-013 automatically moves vehicle-H01-019 out of parking-H01-private-016!
-      await chargingService.plugInFleetSession(q5.sessionId, { chargerId: 'charging-H01-016' }, sysOp, stopNow7);
+      await chargingService.plugInFleetSession(q5.sessionId, { chargerId: 'charging-H01-016' }, hubOp1, stopNow7);
       const veh7Swapped = await prisma.vehicle.findUniqueOrThrow({ where: { id: 'vehicle-H01-019' } });
       assert.equal(veh7Swapped.currentParkingSpaceId, null);
 
       const stopNow5 = new Date(stopNow7.getTime() + 15 * 60_000);
+      await assert.rejects(
+        () => chargingService.stopFleetSession(q5.sessionId, { finalBattery: 85 }, sysOp, stopNow5),
+        (err: any) => err.statusCode === 403
+      );
       const stopped5 = await chargingService.stopFleetSession(
         q5.sessionId,
         { finalBattery: 85 },
-        sysOp,
+        hubOp1,
         stopNow5
       );
       assert.equal(stopped5.status, 'COMPLETED');
@@ -739,6 +749,11 @@ async function runChargingTests() {
       const veh5After = await prisma.vehicle.findUniqueOrThrow({ where: { id: 'vehicle-H01-013' } });
       assert.equal(veh5After.status, VehicleStatus.AVAILABLE);
       assert.equal(veh5After.currentBatterySoc, 85);
+
+      await assert.rejects(
+        () => chargingService.clearChargingBay('charging-H01-016', sysOp, stopNow5),
+        (err: any) => err.statusCode === 403
+      );
 
       // Explicit Operator Clear Bay releases charging-H01-016 & parking-H01-private-016 back to AVAILABLE
       const clearedBay = await chargingService.clearChargingBay('charging-H01-016', hubOp1, stopNow5);
