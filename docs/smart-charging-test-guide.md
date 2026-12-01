@@ -39,8 +39,8 @@ Tài liệu này tổng hợp kiến trúc thực thi thực tế của module *
 
 | Vai trò | Email | Mật khẩu | Trang chính |
 |---|---|---|---|
-| **System Operator** | `sys@demo.com` | `StaffPassword123!` | `/system/charging-policy` |
-| **Hub Operator (`hub-1`)** | `hub@demo.com` | `StaffPassword123!` | `/hub/charging` |
+| **System Operator** | `sys@demo.com` | `StaffPassword123!` | `/system/charging-policy` (Quản trị Policy & giám sát Queue; **không** thao tác vật lý `Plug in`, `Stop`, `Clear bay`) |
+| **Hub Operator (`hub-1`)** | `hub@demo.com` | `StaffPassword123!` | `/hub/charging` (Thao tác vật lý `Plug in`, `Stop`, `Clear bay` tại hub được giao) |
 | **Student** | `student@hcmut.edu.vn` | `StudentPassword123!` | `/student/search` |
 
 ---
@@ -53,18 +53,18 @@ Tài liệu này tổng hợp kiến trúc thực thi thực tế của module *
    npm run dev:server
    npm run dev:client
    ```
-2. Đăng nhập `sys@demo.com` trên trình duyệt, mở **`/system/charging-policy`** và chọn **`hub-7` (Hub ĐH KHXH&NV – CS2, trần 30.0 kW)**.
+2. Đăng nhập `sys@demo.com` trên trình duyệt, mở **`/system/charging-policy`** và chọn **`hub-1` (trần 45.0 kW)** để giám sát Policy & Queue, hoặc đăng nhập `hub@demo.com` tại **`/hub/charging`** để thực hiện các thao tác vật lý (`Plug in`, `Stop`, `Clear bay`).
 
 ### 3.2. Lệnh chạy
 ```powershell
-# Chế độ tương tác từng bước (khuyến nghị khi demo cùng Web UI):
-npm run sim:charging -- --hub=hub-7
+# Chế độ tương tác từng bước (khuyến nghị khi demo cùng Web UI, mặc định --hub=hub-1):
+npm run sim:charging -- --hub=hub-1
 
 # Chế độ chạy tự động toàn bộ 6 pha (nghỉ 4 giây mỗi pha):
-npm run sim:charging -- --hub=hub-7 --auto --delay=4000
+npm run sim:charging -- --hub=hub-1 --auto --delay=4000
 
-# Dọn sạch toàn bộ dữ liệu mô phỏng trên hub-7 (< 1 giây):
-npm run sim:charging -- --hub=hub-7 --step=reset
+# Dọn sạch toàn bộ dữ liệu mô phỏng trên hub-1 (< 1 giây):
+npm run sim:charging -- --hub=hub-1 --step=reset
 ```
 
 ### 3.3. 6 Pha Mô Phỏng Liên Hoàn

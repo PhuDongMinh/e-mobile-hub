@@ -105,6 +105,15 @@ export function sortPoliciesByPriorityRank<T extends PolicyScheduleCandidate>(po
     if (aActive) {
       if (a.id === DEFAULT_POLICY_ID && b.id !== DEFAULT_POLICY_ID) return 1;
       if (b.id === DEFAULT_POLICY_ID && a.id !== DEFAULT_POLICY_ID) return -1;
+
+      const aIsHub = Boolean(a.hubId);
+      const bIsHub = Boolean(b.hubId);
+      if (aIsHub !== bIsHub) return aIsHub ? -1 : 1;
+
+      if (aIsHub && bIsHub && a.hubId !== b.hubId) {
+        return String(a.hubId).localeCompare(String(b.hubId));
+      }
+
       const rankA = a.priorityRank ?? DEFAULT_POLICY_PRIORITY_RANK - 1;
       const rankB = b.priorityRank ?? DEFAULT_POLICY_PRIORITY_RANK - 1;
       if (rankA !== rankB) return rankA - rankB;
@@ -115,42 +124,47 @@ export function sortPoliciesByPriorityRank<T extends PolicyScheduleCandidate>(po
   });
 }
 
+function compareWithinScope<T extends PolicyScheduleCandidate>(a: T, b: T): number {
+  const rankA = a.priorityRank ?? DEFAULT_POLICY_PRIORITY_RANK - 1;
+  const rankB = b.priorityRank ?? DEFAULT_POLICY_PRIORITY_RANK - 1;
+  if (rankA !== rankB) return rankA - rankB;
+
+  const durA = getPolicyWindowDurationMinutes(a.startTime, a.endTime);
+  const durB = getPolicyWindowDurationMinutes(b.startTime, b.endTime);
+  if (durA !== durB) return durA - durB;
+
+  const tsA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+  const tsB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+  return tsB - tsA;
+}
+
 /**
- * Resolves the effective SmartChargingPolicy using strict manual index priority (`priorityRank` ASC):
- *   1. Active custom policies matching hub scope + Vietnam schedule window:
- *      - Lowest `priorityRank` wins strictly (1 > 2 > 3...)
- *      - Tie-breakers if equal rank: Hub-scoped > Network-wide -> narrower window -> updatedAt DESC
- *   2. Default Policy POL-001 (bottom priorityRank 999).
+ * Resolves the effective SmartChargingPolicy using 2-tier scoped priority (Option 1):
+ *   1. Tier 1 — Active Hub-scoped policies matching `hubId` + Vietnam schedule window (lowest `priorityRank` wins).
+ *   2. Tier 2 — Active Global policies (`hubId === null`, excluding POL-001) matching schedule window (lowest `priorityRank` wins).
+ *   3. Tier 3 — Default Policy POL-001 (bottom priorityRank 999).
  */
 export function resolveEffectivePolicyFromList<T extends PolicyScheduleCandidate>(
   policies: T[],
   hubId?: string,
   now: Date = new Date()
 ): T | null {
-  const matchingCustom = policies
+  const activeCustomInWindow = policies
     .filter((p) => p.id !== DEFAULT_POLICY_ID && p.isActive)
-    .filter((p) => !p.hubId || (hubId !== undefined && hubId !== '' && p.hubId === hubId))
     .filter((p) => isPolicyInScheduleWindow(p, now));
 
-  if (matchingCustom.length > 0) {
-    matchingCustom.sort((a, b) => {
-      const rankA = a.priorityRank ?? DEFAULT_POLICY_PRIORITY_RANK - 1;
-      const rankB = b.priorityRank ?? DEFAULT_POLICY_PRIORITY_RANK - 1;
-      if (rankA !== rankB) return rankA - rankB;
+  if (hubId !== undefined && hubId !== '') {
+    const hubMatching = activeCustomInWindow.filter((p) => p.hubId === hubId);
+    if (hubMatching.length > 0) {
+      hubMatching.sort(compareWithinScope);
+      return hubMatching[0]!;
+    }
+  }
 
-      const scopeA = a.hubId ? 1 : 0;
-      const scopeB = b.hubId ? 1 : 0;
-      if (scopeB !== scopeA) return scopeB - scopeA;
-
-      const durA = getPolicyWindowDurationMinutes(a.startTime, a.endTime);
-      const durB = getPolicyWindowDurationMinutes(b.startTime, b.endTime);
-      if (durA !== durB) return durA - durB;
-
-      const tsA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
-      const tsB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
-      return tsB - tsA;
-    });
-    return matchingCustom[0]!;
+  const globalMatching = activeCustomInWindow.filter((p) => !p.hubId);
+  if (globalMatching.length > 0) {
+    globalMatching.sort(compareWithinScope);
+    return globalMatching[0]!;
   }
 
   return policies.find((p) => p.id === DEFAULT_POLICY_ID) ?? null;

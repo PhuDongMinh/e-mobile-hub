@@ -21,7 +21,7 @@ interface CliOptions {
 
 function parseCliArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
-    hubId: 'hub-7',
+    hubId: 'hub-1',
     sourceHubId: 'hub-2',
     apiBaseUrl: process.env.SIM_API_URL || 'http://localhost:4000/api/v1',
     auto: false,
@@ -293,8 +293,10 @@ async function main() {
 
     // Verify API server is up
     let sysToken: string;
+    let hubOpToken: string;
     try {
       sysToken = await login(opts.apiBaseUrl, 'sys@demo.com', 'StaffPassword123!');
+      hubOpToken = await login(opts.apiBaseUrl, 'hub@demo.com', 'StaffPassword123!');
     } catch (err: any) {
       console.error(`\n❌ Không kết nối được API server tại ${opts.apiBaseUrl}.`);
       console.error(`   Hãy chạy 'npm run dev:server' trước rồi chạy lại lệnh này.`);
@@ -451,7 +453,7 @@ async function main() {
           const target = fillChargers.splice(matchIdx, 1)[0]!;
           await apiRequest(opts.apiBaseUrl, `/charging/fleet-queue/${item.sessionId}/plug-in`, {
             method: 'POST',
-            token: sysToken,
+            token: hubOpToken,
             body: { chargerId: target.id },
           });
         }
@@ -511,7 +513,7 @@ async function main() {
           const matched = batchItems.find((b) => b.vehicleId === item.vehicleId);
           await apiRequest(opts.apiBaseUrl, `/charging/fleet-queue/${item.sessionId}/plug-in`, {
             method: 'POST',
-            token: sysToken,
+            token: hubOpToken,
             body: matched ? { chargerId: matched.chargerId } : {},
           });
         }
@@ -589,7 +591,7 @@ async function main() {
 
       const plugRes = await apiRequest<any>(opts.apiBaseUrl, '/charging/fleet-queue/plug-in/batch', {
         method: 'POST',
-        token: sysToken,
+        token: hubOpToken,
         body: { hubId: opts.hubId },
       });
       console.log(`✅ Đã cắm ${plugRes.pluggedCount ?? 2} xe đầu bảng vào 2 trụ cuối.`);
@@ -611,7 +613,7 @@ async function main() {
       for (const item of activeToStop) {
         await apiRequest(opts.apiBaseUrl, `/charging/fleet-queue/${item.sessionId}/stop`, {
           method: 'POST',
-          token: sysToken,
+          token: hubOpToken,
           body: { finalBattery: 88 },
         });
       }
@@ -628,7 +630,7 @@ async function main() {
       if (nextReady) {
         await apiRequest(opts.apiBaseUrl, `/charging/fleet-queue/${nextReady.sessionId}/plug-in`, {
           method: 'POST',
-          token: sysToken,
+          token: hubOpToken,
           body: {},
         });
         console.log(`🔁 Đã Auto-Swap cắm ngay ${nextReady.vehicleCode} (${nextReady.batteryStart}%) vào chuồng vừa sạc xong!`);
@@ -644,7 +646,7 @@ async function main() {
       for (const bay of qAfterSwap.baysAwaitingClear ?? []) {
         await apiRequest(opts.apiBaseUrl, `/charging/points/${bay.chargerId}/clear-bay`, {
           method: 'POST',
-          token: sysToken,
+          token: hubOpToken,
           body: {},
         });
       }

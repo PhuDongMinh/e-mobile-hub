@@ -258,6 +258,12 @@ async function runHttpAndSwaggerTests() {
       fullName: 'Hub Operator Demo',
       managedHubId: 'hub-1',
     });
+    const sysOpToken = signTestToken({
+      id: 'user-system-operator-1',
+      email: 'sys@demo.com',
+      role: Role.SYSTEM_OPERATOR,
+      fullName: 'System Operator Demo',
+    });
 
     const stuFleetDenied = await requestJson(baseUrl, '/api/v1/charging/fleet-queue?hubId=hub-1', {
       token: student1Token,
@@ -293,6 +299,35 @@ async function runHttpAndSwaggerTests() {
     assert.equal(fleetQueue.body.data.hubId, 'hub-1');
     assert.ok(fleetQueue.body.data.items.some((i: any) => i.sessionId === fleetSessionCode));
 
+    // SYSTEM_OPERATOR must receive 403 on all physical bay operations (direct + session bypass routes)
+    const sysPlugDenied = await requestJson(
+      baseUrl,
+      `/api/v1/charging/fleet-queue/${fleetSessionCode}/plug-in`,
+      { method: 'POST', token: sysOpToken, body: { chargerId: 'charging-H01-016' } }
+    );
+    assert.equal(sysPlugDenied.status, 403);
+
+    const sysBatchPlugDenied = await requestJson(
+      baseUrl,
+      '/api/v1/charging/fleet-queue/plug-in/batch',
+      { method: 'POST', token: sysOpToken, body: { hubId: 'hub-1', sessionIds: [fleetSessionCode] } }
+    );
+    assert.equal(sysBatchPlugDenied.status, 403);
+
+    const sysBypassPlugDenied = await requestJson(
+      baseUrl,
+      `/api/v1/charging/sessions/${fleetSessionCode}/plug-in`,
+      { method: 'POST', token: sysOpToken }
+    );
+    assert.equal(sysBypassPlugDenied.status, 403);
+
+    const sysCancelDenied = await requestJson(
+      baseUrl,
+      `/api/v1/charging/fleet-queue/${fleetSessionCode}/cancel`,
+      { method: 'POST', token: sysOpToken }
+    );
+    assert.equal(sysCancelDenied.status, 403);
+
     const fleetPlug = await requestJson(
       baseUrl,
       `/api/v1/charging/fleet-queue/${fleetSessionCode}/plug-in`,
@@ -302,6 +337,20 @@ async function runHttpAndSwaggerTests() {
     assert.equal(fleetPlug.body.data.status, 'CHARGING');
     assert.equal(fleetPlug.body.data.chargerId, 'charging-H01-016');
 
+    const sysStopDenied = await requestJson(
+      baseUrl,
+      `/api/v1/charging/fleet-queue/${fleetSessionCode}/stop`,
+      { method: 'POST', token: sysOpToken, body: { finalBattery: 85 } }
+    );
+    assert.equal(sysStopDenied.status, 403);
+
+    const sysBypassStopDenied = await requestJson(
+      baseUrl,
+      `/api/v1/charging/sessions/${fleetSessionCode}/stop`,
+      { method: 'POST', token: sysOpToken }
+    );
+    assert.equal(sysBypassStopDenied.status, 403);
+
     const fleetStop = await requestJson(
       baseUrl,
       `/api/v1/charging/fleet-queue/${fleetSessionCode}/stop`,
@@ -310,6 +359,63 @@ async function runHttpAndSwaggerTests() {
     assert.equal(fleetStop.status, 200);
     assert.equal(fleetStop.body.data.status, 'COMPLETED');
     assert.equal(fleetStop.body.data.finalBattery, 85);
+
+    const sysClearDenied = await requestJson(
+      baseUrl,
+      '/api/v1/charging/points/charging-H01-016/clear-bay',
+      { method: 'POST', token: sysOpToken }
+    );
+    assert.equal(sysClearDenied.status, 403);
+
+    const hubClearOk = await requestJson(
+      baseUrl,
+      '/api/v1/charging/points/charging-H01-016/clear-bay',
+      { method: 'POST', token: hubOpToken }
+    );
+    assert.equal(hubClearOk.status, 200);
+
+    // Hub Operator Policy RBAC HTTP verification
+    const hubGlobalCreateDenied = await requestJson(baseUrl, '/api/v1/charging/policies', {
+      method: 'POST',
+      token: hubOpToken,
+      body: { name: 'Forbidden Global', hubId: null, startTime: '08:00', endTime: '10:00', days: ['Mon'], priority: 'fifo', minimumVehicleBatteryPercent: 30 },
+    });
+    assert.equal(hubGlobalCreateDenied.status, 403);
+
+    const hubOtherCreateDenied = await requestJson(baseUrl, '/api/v1/charging/policies', {
+      method: 'POST',
+      token: hubOpToken,
+      body: { name: 'Forbidden Hub2', hubId: 'hub-2', startTime: '08:00', endTime: '10:00', days: ['Mon'], priority: 'fifo', minimumVehicleBatteryPercent: 30 },
+    });
+    assert.equal(hubOtherCreateDenied.status, 403);
+
+    const hubOwnCreate = await requestJson(baseUrl, '/api/v1/charging/policies', {
+      method: 'POST',
+      token: hubOpToken,
+      body: { name: 'Hub1 HTTP Test Policy', hubId: 'hub-1', startTime: '08:00', endTime: '10:00', days: ['Mon'], priority: 'battery_first', minimumVehicleBatteryPercent: 35 },
+    });
+    assert.equal(hubOwnCreate.status, 201);
+    const hubPolId = hubOwnCreate.body.data.id;
+    try {
+      const hubOwnActivate = await requestJson(baseUrl, `/api/v1/charging/policies/${hubPolId}/activate`, {
+        method: 'POST',
+        token: hubOpToken,
+      });
+      assert.equal(hubOwnActivate.status, 200);
+      assert.equal(hubOwnActivate.body.data.priorityRank, 1);
+
+      const hubOwnDeactivate = await requestJson(baseUrl, `/api/v1/charging/policies/${hubPolId}/deactivate`, {
+        method: 'POST',
+        token: hubOpToken,
+      });
+      assert.equal(hubOwnDeactivate.status, 200);
+    } finally {
+      const hubOwnDelete = await requestJson(baseUrl, `/api/v1/charging/policies/${hubPolId}`, {
+        method: 'DELETE',
+        token: hubOpToken,
+      });
+      assert.equal(hubOwnDelete.status, 200);
+    }
 
     console.log('✅ Step 5: HUB_VEHICLE Fleet Queue HTTP & Hub-Scoped RBAC flow passed on PostgreSQL');
 

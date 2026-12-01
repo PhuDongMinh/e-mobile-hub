@@ -2189,6 +2189,18 @@ export class ChargingService {
     this.emitFleetQueueEvent(hubId, SOCKET_EVENTS.HUB_RESOURCES_UPDATED, payload);
   }
 
+  private assertHubOperatorPhysicalAction(
+    actor: AuthUserPayload | undefined,
+    action: string
+  ): void {
+    if (actor && actor.role !== Role.HUB_OPERATOR) {
+      throw new ForbiddenError(
+        `Only Hub Operators can ${action} at their assigned hub.`,
+        SystemErrorCode.FORBIDDEN
+      );
+    }
+  }
+
   private resolveHubScope(requestedHubId?: string, actor?: AuthUserPayload): string {
     const trimmed = requestedHubId?.trim();
     if (actor?.role === Role.HUB_OPERATOR) {
@@ -3319,6 +3331,7 @@ export class ChargingService {
     actor?: AuthUserPayload,
     now: Date = systemClock.now()
   ): Promise<ChargingSessionDetailDto> {
+    this.assertHubOperatorPhysicalAction(actor, 'plug in fleet vehicles');
     const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation || reservation.source !== 'HUB_VEHICLE') {
       throw new NotFoundError(
@@ -3343,6 +3356,7 @@ export class ChargingService {
     actor?: AuthUserPayload,
     now: Date = systemClock.now()
   ): Promise<BatchFleetPlugInResponseDto> {
+    this.assertHubOperatorPhysicalAction(actor, 'plug in fleet vehicles');
     const hubId = this.resolveHubScope(dto.hubId, actor);
     const queueView = await this.projectFleetQueueForHub(hubId, now);
     const pendingItems = queueView.items.filter((i) => i.status === 'PENDING');
@@ -3424,6 +3438,7 @@ export class ChargingService {
     actor?: AuthUserPayload,
     now: Date = systemClock.now()
   ): Promise<StopChargingResponseDto> {
+    this.assertHubOperatorPhysicalAction(actor, 'stop fleet charging sessions');
     const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation || reservation.source !== 'HUB_VEHICLE') {
       throw new NotFoundError(
@@ -3558,6 +3573,7 @@ export class ChargingService {
     actor?: AuthUserPayload,
     now: Date = systemClock.now()
   ): Promise<ClearBayResponseDto> {
+    this.assertHubOperatorPhysicalAction(actor, 'clear charging bays');
     const charger = await this.chargingRepo.findChargerById(chargerId);
     if (!charger) {
       throw new NotFoundError(
@@ -3648,6 +3664,7 @@ export class ChargingService {
     actor?: AuthUserPayload,
     now: Date = systemClock.now()
   ): Promise<CancelFleetQueueResponseDto> {
+    this.assertHubOperatorPhysicalAction(actor, 'remove queued fleet vehicles');
     const reservation = await this.chargingRepo.findReservationByIdOrCode(idOrCode);
     if (!reservation || reservation.source !== 'HUB_VEHICLE') {
       throw new NotFoundError(

@@ -11,12 +11,14 @@ import {
 } from '@e-mobile-hub/shared/charging/policy';
 import {
   ChargingPolicyPriority,
+  Role,
   SmartChargingPolicyStatus,
 } from '@e-mobile-hub/shared/domain/enum';
-import { ChargingErrorCode, HubErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
+import { ChargingErrorCode, HubErrorCode, SystemErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
+import type { AuthUserPayload } from '../../core/auth/auth.middleware.js';
 import { isPrismaUniqueConstraint } from '../../core/database/prisma-errors.js';
-import { BadRequestError, NotFoundError } from '../../core/errors/app.error.js';
+import { BadRequestError, ForbiddenError, NotFoundError } from '../../core/errors/app.error.js';
 import { eventBus } from '../../core/events/EventBus.js';
 import { formatPolicyId, parsePolicyNumber } from '../../core/utils/code-generator.util.js';
 import { formatIsoWithOffset } from '../../core/utils/time.util.js';
@@ -319,10 +321,52 @@ export class ChargingPolicyService {
     eventBus?.emit?.(SOCKET_EVENTS.CHARGING_POLICY_UPDATED, payload);
   }
 
-  private async getOrderedActiveCustom(excludeId?: string): Promise<SmartChargingPolicy[]> {
+  private getHubOperatorManagedHubId(actor?: AuthUserPayload): string | null {
+    if (!actor || actor.role !== Role.HUB_OPERATOR) return null;
+    const managed = actor.managedHubId?.trim();
+    if (!managed) {
+      throw new ForbiddenError(
+        'Hub Operator account is not assigned to a managed hub.',
+        HubErrorCode.HUB_ACCESS_FORBIDDEN
+      );
+    }
+    return normalizeHubId(managed);
+  }
+
+  private canActorViewPolicy(policy: SmartChargingPolicy, actor?: AuthUserPayload): boolean {
+    const managedHubId = this.getHubOperatorManagedHubId(actor);
+    if (!managedHubId) return true;
+    const policyHubId = policy.hubId ?? null;
+    if (policyHubId === managedHubId) return true;
+    if (policyHubId === null && (policy.isActive || policy.id === DEFAULT_POLICY_ID)) return true;
+    return false;
+  }
+
+  private assertActorCanMutatePolicy(policy: SmartChargingPolicy, actor?: AuthUserPayload): void {
+    const managedHubId = this.getHubOperatorManagedHubId(actor);
+    if (!managedHubId) return;
+    if ((policy.hubId ?? null) !== managedHubId) {
+      throw new ForbiddenError(
+        `Hub Operator can only modify charging policies belonging to assigned hub '${managedHubId}'.`,
+        SystemErrorCode.FORBIDDEN
+      );
+    }
+  }
+
+  private async getOrderedActiveCustom(
+    excludeId?: string,
+    scopeHubId: string | null = null
+  ): Promise<SmartChargingPolicy[]> {
     const all = await this.repo.findAllPolicies();
+    const targetScope = scopeHubId ?? null;
     return all
-      .filter((p) => p.id !== DEFAULT_POLICY_ID && p.isActive && p.id !== excludeId)
+      .filter(
+        (p) =>
+          p.id !== DEFAULT_POLICY_ID &&
+          p.isActive &&
+          p.id !== excludeId &&
+          (p.hubId ?? null) === targetScope
+      )
       .sort((a, b) => {
         const ra = a.priorityRank ?? DEFAULT_POLICY_PRIORITY_RANK - 1;
         const rb = b.priorityRank ?? DEFAULT_POLICY_PRIORITY_RANK - 1;
@@ -340,9 +384,10 @@ export class ChargingPolicyService {
     return max + 1;
   }
 
-  async listPolicies(): Promise<ChargingPolicyListItemDto[]> {
+  async listPolicies(actor?: AuthUserPayload): Promise<ChargingPolicyListItemDto[]> {
     const policies = await this.repo.findAllPolicies();
-    const mapped: ChargingPolicyListItemDto[] = policies.map((p) => {
+    const visible = policies.filter((p) => this.canActorViewPolicy(p, actor));
+    const mapped: ChargingPolicyListItemDto[] = visible.map((p) => {
       const detail = toDetail(p);
       return {
         ...detail,
@@ -352,14 +397,43 @@ export class ChargingPolicyService {
     return sortPoliciesByPriorityRank(mapped);
   }
 
-  async getPolicy(id: string): Promise<ChargingPolicyDetailDto> {
-    return toDetail(await this.getPolicyOrThrow(id));
+  async getPolicy(id: string, actor?: AuthUserPayload): Promise<ChargingPolicyDetailDto> {
+    const policy = await this.getPolicyOrThrow(id);
+    if (!this.canActorViewPolicy(policy, actor)) {
+      throw new ForbiddenError(
+        'You do not have permission to view this charging policy.',
+        SystemErrorCode.FORBIDDEN
+      );
+    }
+    return toDetail(policy);
   }
 
-  async createPolicy(input: ChargingPolicyInputDto): Promise<ChargingPolicyDetailDto> {
+  async createPolicy(
+    input: ChargingPolicyInputDto,
+    actor?: AuthUserPayload
+  ): Promise<ChargingPolicyDetailDto> {
     validateInput(input, true);
     const now = systemClock.now();
-    const normalizedHubId = await this.validateHubScope(input.hubId);
+    const managedHubId = this.getHubOperatorManagedHubId(actor);
+    let normalizedHubId: string | null;
+    if (managedHubId) {
+      if (input.hubId === null) {
+        throw new ForbiddenError(
+          'Hub Operator cannot create global charging policies.',
+          SystemErrorCode.FORBIDDEN
+        );
+      }
+      const requested = await this.validateHubScope(input.hubId ?? managedHubId);
+      if (requested !== managedHubId) {
+        throw new ForbiddenError(
+          `Hub Operator can only create charging policies for assigned hub '${managedHubId}'.`,
+          SystemErrorCode.FORBIDDEN
+        );
+      }
+      normalizedHubId = managedHubId;
+    } else {
+      normalizedHubId = await this.validateHubScope(input.hubId);
+    }
     const params = pickParameters(input) as ChargingPolicyParameters;
 
     let nextNum = await this.nextPolicyNumber();
@@ -393,9 +467,14 @@ export class ChargingPolicyService {
     );
   }
 
-  async updatePolicy(id: string, input: ChargingPolicyInputDto): Promise<ChargingPolicyDetailDto> {
+  async updatePolicy(
+    id: string,
+    input: ChargingPolicyInputDto,
+    actor?: AuthUserPayload
+  ): Promise<ChargingPolicyDetailDto> {
     assertMutablePolicy(id);
     const policy = await this.getPolicyOrThrow(id);
+    this.assertActorCanMutatePolicy(policy, actor);
     validateInput(input, false);
 
     const nextStart = input.startTime ?? policy.parameters.startTime;
@@ -404,8 +483,20 @@ export class ChargingPolicyService {
       invalid('Start time and end time cannot be identical (use 00:00-23:59 for all-day).');
     }
 
+    const managedHubId = this.getHubOperatorManagedHubId(actor);
     const normalizedHubId =
       input.hubId === undefined ? undefined : await this.validateHubScope(input.hubId);
+
+    if (managedHubId && normalizedHubId !== undefined && normalizedHubId !== managedHubId) {
+      throw new ForbiddenError(
+        `Hub Operator cannot change policy scope outside assigned hub '${managedHubId}'.`,
+        SystemErrorCode.FORBIDDEN
+      );
+    }
+
+    const oldScope = policy.hubId ?? null;
+    const newScope = normalizedHubId !== undefined ? normalizedHubId : oldScope;
+    const scopeChanged = policy.isActive && oldScope !== newScope;
 
     const nextChanges: Partial<SmartChargingPolicy> = {
       ...(normalizedHubId !== undefined ? { hubId: normalizedHubId } : {}),
@@ -416,25 +507,52 @@ export class ChargingPolicyService {
       } as ChargingPolicyParameters,
     };
 
-    if (input.priorityRank !== undefined) {
-      if (!policy.isActive && input.priorityRank !== null) {
-        invalid('Inactive policies cannot be ranked until activated.');
-      }
-      if (policy.isActive && input.priorityRank !== null) {
-        const siblings = await this.getOrderedActiveCustom(id);
-        const clampedIndex = Math.max(0, Math.min(siblings.length, input.priorityRank - 1));
-        const reordered = [...siblings];
-        reordered.splice(clampedIndex, 0, policy);
+    if (input.priorityRank !== undefined && !policy.isActive && input.priorityRank !== null) {
+      invalid('Inactive policies cannot be ranked until activated.');
+    }
 
-        const mutations: PolicyRankMutation[] = reordered.map((item, idx) => ({
+    if (scopeChanged) {
+      const oldSiblings = await this.getOrderedActiveCustom(id, oldScope);
+      const newSiblings = await this.getOrderedActiveCustom(id, newScope);
+      const defaultIdx = newScope !== null ? 0 : newSiblings.length;
+      const targetIdx =
+        input.priorityRank !== undefined && input.priorityRank !== null
+          ? Math.max(0, Math.min(newSiblings.length, input.priorityRank - 1))
+          : defaultIdx;
+      const reorderedNew = [...newSiblings];
+      reorderedNew.splice(targetIdx, 0, policy);
+
+      const mutations: PolicyRankMutation[] = [
+        ...oldSiblings.map((item, idx) => ({
+          id: item.id,
+          changes: { priorityRank: idx + 1 },
+        })),
+        ...reorderedNew.map((item, idx) => ({
           id: item.id,
           changes: item.id === id ? { ...nextChanges, priorityRank: idx + 1 } : { priorityRank: idx + 1 },
-        }));
-        await this.commitRankMutations(mutations);
-        const refreshed = await this.getPolicyOrThrow(id);
-        this.emitPolicyChanged(refreshed.hubId, refreshed.id, 'updated');
-        return toDetail(refreshed);
-      }
+        })),
+      ];
+      await this.commitRankMutations(mutations);
+      const refreshed = await this.getPolicyOrThrow(id);
+      this.emitPolicyChanged(oldScope, refreshed.id, 'updated');
+      this.emitPolicyChanged(refreshed.hubId, refreshed.id, 'updated');
+      return toDetail(refreshed);
+    }
+
+    if (input.priorityRank !== undefined && policy.isActive && input.priorityRank !== null) {
+      const siblings = await this.getOrderedActiveCustom(id, newScope);
+      const clampedIndex = Math.max(0, Math.min(siblings.length, input.priorityRank - 1));
+      const reordered = [...siblings];
+      reordered.splice(clampedIndex, 0, policy);
+
+      const mutations: PolicyRankMutation[] = reordered.map((item, idx) => ({
+        id: item.id,
+        changes: item.id === id ? { ...nextChanges, priorityRank: idx + 1 } : { priorityRank: idx + 1 },
+      }));
+      await this.commitRankMutations(mutations);
+      const refreshed = await this.getPolicyOrThrow(id);
+      this.emitPolicyChanged(refreshed.hubId, refreshed.id, 'updated');
+      return toDetail(refreshed);
     }
 
     const updated = await this.repo.updatePolicy(id, nextChanges);
@@ -443,8 +561,13 @@ export class ChargingPolicyService {
     return toDetail(finalPolicy);
   }
 
-  async activatePolicy(id: string, requestedRank?: number): Promise<ChargingPolicyStatusDto> {
+  async activatePolicy(
+    id: string,
+    requestedRank?: number,
+    actor?: AuthUserPayload
+  ): Promise<ChargingPolicyStatusDto> {
     const existing = await this.getPolicyOrThrow(id);
+    this.assertActorCanMutatePolicy(existing, actor);
     if (existing.id === DEFAULT_POLICY_ID) {
       return {
         id: DEFAULT_POLICY_ID,
@@ -458,13 +581,15 @@ export class ChargingPolicyService {
       invalid(`priorityRank must be an integer from 1 to ${DEFAULT_POLICY_PRIORITY_RANK - 1}`);
     }
 
-    const siblings = await this.getOrderedActiveCustom(id);
+    const scopeHubId = existing.hubId ?? null;
+    const siblings = await this.getOrderedActiveCustom(id, scopeHubId);
+    const defaultNewIdx = scopeHubId !== null ? 0 : siblings.length;
     const targetIdx =
       requestedRank !== undefined
         ? Math.max(0, Math.min(siblings.length, requestedRank - 1))
         : existing.isActive && existing.priorityRank != null
           ? Math.max(0, Math.min(siblings.length, existing.priorityRank - 1))
-          : siblings.length; // Default: append to end of active custom list (K + 1, right above POL-001)
+          : defaultNewIdx;
 
     const nextActiveList = [...siblings];
     nextActiveList.splice(targetIdx, 0, existing);
@@ -485,10 +610,11 @@ export class ChargingPolicyService {
     };
   }
 
-  async deactivatePolicy(id: string): Promise<ChargingPolicyStatusDto> {
+  async deactivatePolicy(id: string, actor?: AuthUserPayload): Promise<ChargingPolicyStatusDto> {
     assertMutablePolicy(id);
     const existing = await this.getPolicyOrThrow(id);
-    const remainingActive = await this.getOrderedActiveCustom(id);
+    this.assertActorCanMutatePolicy(existing, actor);
+    const remainingActive = await this.getOrderedActiveCustom(id, existing.hubId ?? null);
 
     const mutations: PolicyRankMutation[] = [
       { id, changes: { isActive: false, priorityRank: null } },
@@ -508,10 +634,11 @@ export class ChargingPolicyService {
     };
   }
 
-  async deletePolicy(id: string): Promise<{ id: string; deleted: true }> {
+  async deletePolicy(id: string, actor?: AuthUserPayload): Promise<{ id: string; deleted: true }> {
     assertMutablePolicy(id);
     const existing = await this.getPolicyOrThrow(id);
-    const remainingActive = await this.getOrderedActiveCustom(id);
+    this.assertActorCanMutatePolicy(existing, actor);
+    const remainingActive = await this.getOrderedActiveCustom(id, existing.hubId ?? null);
     const mutations: PolicyRankMutation[] = remainingActive.map((item, idx) => ({
       id: item.id,
       changes: { priorityRank: idx + 1 },
