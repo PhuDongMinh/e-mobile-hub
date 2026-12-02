@@ -1,9 +1,10 @@
 import crypto from 'crypto';
-import { isChargerOnline } from '@e-mobile-hub/shared/charging/policy';
+import { isChargerOnline, normalizePolicyPriority } from '@e-mobile-hub/shared/charging/policy';
 // ADDED: Use shared accelerated systemClock for charging reservations, holds & session sweeps
 import { systemClock } from '../../core/time/system-clock.js';
 import {
   ChargingPointStatus,
+  ChargingPolicyPriority,
   ChargingSessionStatus,
   ParkingReservationOrigin,
   ParkingSessionStatus,
@@ -2435,7 +2436,17 @@ export class ChargingService {
       return { raw: r, startBat, depTime, isForced, score };
     });
 
+    const isFifoPolicy = normalizePolicyPriority(policy.priority) === ChargingPolicyPriority.FIFO;
     scoredPending.sort((a, b) => {
+      if (isFifoPolicy) {
+        if (a.isForced !== b.isForced) return a.isForced ? -1 : 1;
+        if (a.score.isBelowThreshold !== b.score.isBelowThreshold) {
+          return a.score.isBelowThreshold ? -1 : 1;
+        }
+        const timeDiff = new Date(a.raw.createdAt).getTime() - new Date(b.raw.createdAt).getTime();
+        if (timeDiff !== 0) return timeDiff;
+        return a.startBat - b.startBat;
+      }
       if (b.score.priorityScore !== a.score.priorityScore) {
         return b.score.priorityScore - a.score.priorityScore;
       }

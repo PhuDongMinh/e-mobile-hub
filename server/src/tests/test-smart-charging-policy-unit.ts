@@ -252,6 +252,32 @@ async function runUnitTests() {
     'Tier 0 Force [70..100] strictly outranks non-forced below-threshold vehicles [0..70)'
   );
 
+  // 3b. FIFO strict ordering: Force > Normal; within same tier, earlier arrival strictly beats lower battery
+  const fifoPolicy = { priority: ChargingPolicyPriority.FIFO, minimumVehicleBatteryPercent: 60 };
+  const fifoEarlierHigherBat = computeFleetQueuePriority(
+    { batteryPercent: 45, createdAt: new Date(baseDate.getTime() - 5 * 60_000), isForced: false },
+    fifoPolicy,
+    baseDate
+  );
+  const fifoLaterLowerBat = computeFleetQueuePriority(
+    { batteryPercent: 20, createdAt: new Date(baseDate.getTime() - 1 * 60_000), isForced: false },
+    fifoPolicy,
+    baseDate
+  );
+  const fifoForcedLater = computeFleetQueuePriority(
+    { batteryPercent: 55, createdAt: baseDate, isForced: true },
+    fifoPolicy,
+    baseDate
+  );
+  assert.ok(
+    fifoEarlierHigherBat.priorityScore > fifoLaterLowerBat.priorityScore,
+    'FIFO: earlier arrival must outrank later arrival even with higher battery SoC'
+  );
+  assert.ok(
+    fifoForcedLater.priorityScore >= 70 && fifoForcedLater.priorityScore > fifoEarlierHigherBat.priorityScore,
+    'FIFO: Force vehicle still strictly outranks non-forced vehicles'
+  );
+
   // 4. ChargingPolicyService: No RAM fallback when POL-001 absent; numeric ID sort
   const emptyService = new ChargingPolicyService(createInMemoryPolicyRepo([]));
   await assert.rejects(

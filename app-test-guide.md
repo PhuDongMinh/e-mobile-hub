@@ -14,14 +14,29 @@ Tài liệu này mô tả **phạm vi các luồng nghiệp vụ đã kết nố
 
 ### 1.1 Khởi chạy App với dữ liệu chuẩn
 1. Đảm bảo PostgreSQL container đang chạy (`docker compose up -d`), rồi nạp lại dữ liệu chuẩn từ `server/prisma/seed.ts`:
-   ```powershell
+```bash
+   npm exec --workspace=server -- prisma migrate reset --force
    npm run db:seed --workspace=server
-   ```
+```
 2. Chạy song song Client (`http://localhost:5173`) và Server (`http://localhost:4000`):
-   ```powershell
+```bash
    npm run dev
-   ```
-3. Mở trình duyệt truy cập: **`http://localhost:5173/login`** (hoặc tự tạo tài khoản sinh viên mới `@hcmut.edu.vn` tại `/register`).
+```
+3. Chạy clock
+```bash
+# Tăng tốc 6x (thay 6 bằng bất kỳ số >= 1 nào)
+npm run clock -- 6
+
+# (Tùy chọn) Nhảy cóc tiến tới N phút mô phỏng (vd: 15 phút)
+npm run clock -- advance 15
+
+# Xem tốc độ & giờ mô phỏng hiện tại
+npm run clock
+
+# Trả về thời gian thực 1x sau khi demo
+npm run clock:reset
+```
+4. Mở trình duyệt truy cập: **`http://localhost:5173/login`** (hoặc tự tạo tài khoản sinh viên mới `@hcmut.edu.vn` tại `/register`).
 
 ### 1.2 Tài khoản test sẵn có (`server/prisma/seed.ts`)
 
