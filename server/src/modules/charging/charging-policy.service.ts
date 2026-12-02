@@ -244,9 +244,9 @@ export function computeFleetQueuePriority(
       ? `Departure ${depLabel} · ${roundedBat}% SoC`
       : `No departure · ${roundedBat}% SoC`;
   } else {
-    tier2 = 40 * sFifo;
-    tier3 = 8 * sBattery;
-    tier4 = 2 * sDeparture;
+    tier2 = 50 * sFifo;
+    tier3 = 0;
+    tier4 = 0;
     priorityReason = isBelowThreshold
       ? `Low <${policy.minimumVehicleBatteryPercent}% · FIFO (${roundedBat}%)`
       : `FIFO · ${roundedBat}% SoC`;
