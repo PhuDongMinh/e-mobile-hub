@@ -215,6 +215,21 @@ export class DispatchPrismaRepository implements IDispatchRepository {
     return rows.map(toVehicleModel);
   }
 
+  async findVehiclesByHubIds(hubIds: string[]): Promise<Map<string, Vehicle[]>> {
+    const resolved = hubIds.map((id) => [id, normalizeHubId(id)] as const);
+    const rows = await prisma.vehicle.findMany({
+      where: { currentHubId: { in: [...new Set(resolved.map(([, r]) => r))] } },
+      orderBy: { code: 'asc' },
+    });
+    const byResolved = new Map<string, Vehicle[]>();
+    for (const row of rows) {
+      const list = byResolved.get(row.currentHubId!) ?? [];
+      list.push(toVehicleModel(row));
+      byResolved.set(row.currentHubId!, list);
+    }
+    return new Map(resolved.map(([id, r]) => [id, byResolved.get(r) ?? []]));
+  }
+
   async getVehicleTypes(): Promise<VehicleType[]> {
     const rows = await prisma.vehicleType.findMany({ orderBy: { id: 'asc' } });
     return rows.map(toVehicleTypeModel);

@@ -14,6 +14,8 @@ export interface IDispatchRepository extends IBaseRepository<DispatchOrder> {
   findAllHubs(): Promise<Hub[]>;
   findVehicleByIdOrCode(idOrCode: string): Promise<Vehicle | null>;
   findVehiclesByHubId(hubId: string): Promise<Vehicle[]>;
+  /** Xe của nhiều hub trong một lần truy vấn; key là hubId như truyền vào, xe xếp theo code. */
+  findVehiclesByHubIds(hubIds: string[]): Promise<Map<string, Vehicle[]>>;
   getVehicleTypes(): Promise<VehicleType[]>;
   updateVehicle(vehicleId: string, data: Partial<Vehicle>): Promise<Vehicle | null>;
   findUserById(userId: string): Promise<User | null>;

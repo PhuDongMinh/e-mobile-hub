@@ -271,6 +271,7 @@ model Vehicle {
   incidents            Incident[]
   telemetryLogs        VehicleTelemetryLog[]
 
+  @@index([currentHubId, status])
   @@map("vehicles")
 }
 
@@ -341,6 +342,8 @@ model VehicleReservation {
   destinationHub Hub     @relation("DestinationHubReservations", fields: [destinationHubId], references: [id])
   trip           Trip?
 
+  @@index([userId, status])
+  @@index([vehicleId, status])
   @@map("vehicle_reservations")
 }
 
@@ -457,6 +460,8 @@ model Trip {
   startParkingSpace ParkingSpace       @relation("StartParkingSpaceTrips", fields: [startParkingSpaceId], references: [id])
   endParkingSpace   ParkingSpace?      @relation("EndParkingSpaceTrips", fields: [endParkingSpaceId], references: [id])
 
+  @@index([userId, status])
+  @@index([vehicleId, status])
   @@map("trips")
 }
 

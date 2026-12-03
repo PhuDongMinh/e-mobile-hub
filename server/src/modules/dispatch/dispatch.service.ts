@@ -307,8 +307,12 @@ export class DispatchService {
     const hubBalances: HubBalanceSummaryDto[] = [];
     const availableVehicleMap = new Map<string, Vehicle[]>();
 
+    const vehiclesByHub = await this.dispatchRepo.findVehiclesByHubIds(
+      hubs.map((h) => h.id)
+    );
+
     for (const hub of hubs) {
-      const vehicles = await this.dispatchRepo.findVehiclesByHubId(hub.id);
+      const vehicles = vehiclesByHub.get(hub.id) ?? [];
       const available = vehicles
         .filter((v) => v.status === VehicleStatus.AVAILABLE)
         .sort((a, b) => b.currentBatterySoc - a.currentBatterySoc);

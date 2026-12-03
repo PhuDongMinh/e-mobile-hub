@@ -1,7 +1,9 @@
 import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
+import cluster from 'node:cluster';
 import { Server } from 'socket.io';
+import { createAdapter } from '@socket.io/cluster-adapter';
 import { API_ROUTES } from '@e-mobile-hub/shared/routes';
 import { initializeState } from './state/initializeState.js';
 import { configureSocket } from './realtime/socket.js';
@@ -135,6 +137,10 @@ export function createApp() {
       origin: '*',
     },
   });
+  // Khi chạy cluster, broadcast của worker này được chuyển (qua primary) tới client nối vào worker khác
+  if (cluster.isWorker) {
+    io.adapter(createAdapter());
+  }
 
   // CHANGED:Removed duplicate initializeState() call since it is already assigned above
   globalThis.__EMH_EVENT_BUS__ = eventBus;

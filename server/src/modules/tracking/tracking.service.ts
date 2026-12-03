@@ -1,4 +1,5 @@
 import { config } from '../../core/configs/config.js';
+import { publishToPeers } from '../../core/cluster/peer-bus.js';
 import { createIotSimulatorClient, IotSimulatorClient, LatLng } from './iot.client.js';
 import { TelemetryRow, TrackingRepository, trackingRepository } from './tracking.repository.js';
 
@@ -51,7 +52,12 @@ export interface IngestResult {
 interface TrackingDeps {
   repo?: TrackingRepository;
   iot?: IotSimulatorClient;
+  /** Gửi lô event đã ingest sang các worker khác; mặc định dùng peer-bus của cluster. */
+  publish?: (events: unknown[]) => void;
 }
+
+/** Kênh peer-bus đồng bộ event tracking giữa các worker. */
+export const TRACKING_PEER_CHANNEL = 'tracking.ingest';
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -67,10 +73,12 @@ export class TrackingService {
   private readonly arrived = new Map<string, string>();
   private readonly repo: TrackingRepository;
   private readonly iot: IotSimulatorClient;
+  private readonly publish: (events: unknown[]) => void;
 
   constructor(deps: TrackingDeps = {}) {
     this.repo = deps.repo ?? trackingRepository;
     this.iot = deps.iot ?? createIotSimulatorClient(config.tracking.iotSimulatorUrl);
+    this.publish = deps.publish ?? ((events) => publishToPeers(TRACKING_PEER_CHANNEL, events));
   }
 
   async dispatch(input: StartTrackingInput): Promise<void> {
@@ -86,8 +94,24 @@ export class TrackingService {
     await this.iot.pickedUp({ ...input, from, to, batterySoc: vehicle.batterySoc, maxRangeKm: vehicle.maxRangeKm });
   }
 
-  /** Xử lý một lô event theo đúng thứ tự; event sai định dạng bị bỏ qua và được đếm vào `rejected`. */
+  /**
+   * Xử lý một lô event theo đúng thứ tự; event sai định dạng bị bỏ qua và được đếm vào `rejected`.
+   * Khi chạy cluster, lô event được gửi sang các worker khác để trạng thái trong RAM giống nhau;
+   * chỉ worker nhận request mới ghi DB.
+   */
   async ingest(events: unknown[]): Promise<IngestResult> {
+    const { rows, rejected } = this.applyEvents(events);
+    if (events.length > rejected) this.publish(events);
+    await this.repo.insertTelemetry(rows);
+    return { accepted: events.length - rejected, rejected };
+  }
+
+  /** Nhận lô event do worker khác đã ingest: chỉ cập nhật trạng thái trong RAM, không ghi DB. */
+  applyPeerEvents(events: unknown): void {
+    if (Array.isArray(events)) this.applyEvents(events);
+  }
+
+  private applyEvents(events: unknown[]): { rows: TelemetryRow[]; rejected: number } {
     const rows: TelemetryRow[] = [];
     let rejected = 0;
 
@@ -145,8 +169,7 @@ export class TrackingService {
       }
     }
 
-    await this.repo.insertTelemetry(rows);
-    return { accepted: events.length - rejected, rejected };
+    return { rows, rejected };
   }
 
   list(): TrackedTripDto[] {

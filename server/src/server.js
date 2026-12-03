@@ -3,9 +3,14 @@ import { createApp } from './app.js';
 import { chargingWorker, parkingSweeperWorker } from './composition-root.js';
 import prisma from './core/database/prisma.js';
 
-const { app, httpServer } = createApp();
+const { app, httpServer, io } = createApp();
 
 const PORT = Number(process.env.PORT || 4000);
+
+// Cắt request treo quá lâu để không giữ worker và kết nối DB khi hệ thống quá tải
+httpServer.requestTimeout = Number(process.env.HTTP_REQUEST_TIMEOUT_MS || 30_000);
+httpServer.headersTimeout = Math.max(httpServer.requestTimeout + 5_000, 35_000);
+httpServer.keepAliveTimeout = Number(process.env.HTTP_KEEP_ALIVE_TIMEOUT_MS || 5_000);
 
 httpServer.listen(PORT, () => {
   console.log(`E-Mobile Hub server listening on http://localhost:${PORT}`);
@@ -16,14 +21,24 @@ httpServer.listen(PORT, () => {
   }
 });
 
+const SHUTDOWN_CLOSE_TIMEOUT_MS = 8_000;
+
 let isShuttingDown = false;
 async function shutdown(signal) {
   if (isShuttingDown) return;
   isShuttingDown = true;
-  console.log(`[Server] Received ${signal}. Stopping workers and closing server...`);
+  const who = process.env.WORKER_ID ? `[${process.env.WORKER_ID}]` : '[Server]';
+  console.log(`${who} Received ${signal}. Stopping workers and closing server...`);
   parkingSweeperWorker.stop();
   chargingWorker.stop();
-  await new Promise((resolve) => httpServer.close(() => resolve()));
+
+  // io.close() ngắt socket và đóng httpServer; request đang chạy được hoàn tất trong thời hạn, sau đó bị cắt
+  const closed = new Promise((resolve) => io.close(() => resolve()));
+  httpServer.closeIdleConnections();
+  const forceClose = setTimeout(() => httpServer.closeAllConnections(), SHUTDOWN_CLOSE_TIMEOUT_MS);
+  await closed;
+  clearTimeout(forceClose);
+
   await prisma.$disconnect();
   process.exit(0);
 }
@@ -33,6 +48,10 @@ process.on('SIGINT', () => {
 });
 process.on('SIGTERM', () => {
   void shutdown('SIGTERM');
+});
+// Chạy trong cluster: primary yêu cầu tắt qua IPC
+process.on('message', (msg) => {
+  if (msg?.type === 'shutdown') void shutdown('cluster shutdown');
 });
 
 export { app };
