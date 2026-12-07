@@ -33,6 +33,10 @@ import {
   loadBalancerTelemetryMiddleware,
   singleflightGetMiddleware,
 } from './core/middlewares/load-balancer.middleware.js';
+import {
+  requestLoggerMiddleware,
+  requestLoggingEnabled,
+} from './core/middlewares/request-logger.middleware.js';
 import trackingRoutes from './modules/tracking/tracking.routes.js';
 import { registerTrackingListener } from './modules/tracking/tracking.listener.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
@@ -43,6 +47,9 @@ export function createApp() {
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
+  if (requestLoggingEnabled) {
+    app.use(requestLoggerMiddleware);
+  }
 
   app.get('/health', (_req, res) => {
     res.set('Cache-Control', 'no-store').json({ status: 'ok' });
