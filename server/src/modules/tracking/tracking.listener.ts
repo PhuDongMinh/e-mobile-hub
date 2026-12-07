@@ -1,6 +1,6 @@
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import { eventBus } from '../../core/events/EventBus.js';
-import { onPeerMessage } from '../../core/cluster/peer-bus.js';
+import { onPeerMessage } from '../../core/redis/peer-bus.js';
 import { TRACKING_PEER_CHANNEL, TrackingService, trackingService } from './tracking.service.js';
 
 interface StartedTrip {
@@ -15,7 +15,7 @@ type TripStartedEnvelope = { payload?: { trip?: StartedTrip } } & { trip?: Start
 
 /**
  * Lắng nghe TRIP_STARTED (phát khi check-in xe thành công) và báo iot-simulator xe đã được lấy.
- * Đồng thời nhận lô event tracking do worker khác ingest để trạng thái trong RAM khớp nhau khi chạy cluster.
+ * Đồng thời nhận lô event tracking do backend khác ingest (qua Redis) để trạng thái trong RAM khớp nhau.
  */
 export function registerTrackingListener(service: TrackingService = trackingService): () => void {
   const offPeer = onPeerMessage(TRACKING_PEER_CHANNEL, (events) => service.applyPeerEvents(events));

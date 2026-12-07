@@ -6,7 +6,14 @@
   "scripts": {
     "dev": "tsx watch src/server.js",
     "start": "tsx src/server.js",
-    "start:cluster": "tsx src/cluster.ts",
+    "dev:1": "cross-env PORT=4001 WORKER_ID=backend-1 ENABLE_WORKERS=true BACKEND_COUNT=3 tsx watch src/server.js",
+    "dev:2": "cross-env PORT=4002 WORKER_ID=backend-2 ENABLE_WORKERS=false BACKEND_COUNT=3 tsx watch src/server.js",
+    "dev:3": "cross-env PORT=4003 WORKER_ID=backend-3 ENABLE_WORKERS=false BACKEND_COUNT=3 tsx watch src/server.js",
+    "dev:lb": "concurrently -n b1,b2,b3 -c magenta,yellow,red \"npm:dev:1\" \"npm:dev:2\" \"npm:dev:3\"",
+    "start:1": "cross-env PORT=4001 WORKER_ID=backend-1 ENABLE_WORKERS=true BACKEND_COUNT=3 tsx src/server.js",
+    "start:2": "cross-env PORT=4002 WORKER_ID=backend-2 ENABLE_WORKERS=false BACKEND_COUNT=3 tsx src/server.js",
+    "start:3": "cross-env PORT=4003 WORKER_ID=backend-3 ENABLE_WORKERS=false BACKEND_COUNT=3 tsx src/server.js",
+    "start:lb": "concurrently -n b1,b2,b3 -c magenta,yellow,red --restart-tries -1 --restart-after 2000 \"npm:start:1\" \"npm:start:2\" \"npm:start:3\"",
     "db:seed": "prisma db seed"
   },
   "prisma": {
@@ -15,13 +22,14 @@
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
-    "@socket.io/cluster-adapter": "^0.3.0",
+    "@socket.io/redis-adapter": "^8.3.0",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.5",
     "dotenv": "^18.0.4",
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1",
+    "redis": "^6.4.0",
     "socket.io": "^4.8.1",
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1"
@@ -31,6 +39,7 @@
     "@types/pg": "^8.23.1",
     "@types/swagger-jsdoc": "^6.0.4",
     "@types/swagger-ui-express": "^4.1.8",
+    "cross-env": "^10.1.0",
     "nodemon": "^3.1.10",
     "prisma": "^7.10.1"
   }

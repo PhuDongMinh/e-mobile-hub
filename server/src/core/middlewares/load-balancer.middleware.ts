@@ -23,7 +23,7 @@ export interface LoadBalancerMetricsDto {
   timestamp: string;
 }
 
-const WORKER_ID = process.env.WORKER_ID || `worker-1`;
+const WORKER_ID = process.env.WORKER_ID || 'backend';
 const STARTED_AT = Date.now();
 const WINDOW_MS = 10_000;
 

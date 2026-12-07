@@ -1,10 +1,11 @@
 import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
-import cluster from 'node:cluster';
 import { Server } from 'socket.io';
-import { createAdapter } from '@socket.io/cluster-adapter';
+import { createAdapter } from '@socket.io/redis-adapter';
 import { API_ROUTES } from '@e-mobile-hub/shared/routes';
+import prisma from './core/database/prisma.js';
+import { pingRedis, pubClient, subClient } from './core/redis/redis.js';
 import { initializeState } from './state/initializeState.js';
 import { configureSocket } from './realtime/socket.js';
 import { registerRealtimeHandlers } from './realtime/registerHandlers.js';
@@ -42,6 +43,28 @@ export function createApp() {
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
+
+  app.get('/health', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ status: 'ok' });
+  });
+
+  app.get('/health/liveness', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ status: 'alive' });
+  });
+
+  app.get('/health/readiness', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const [db, redis] = await Promise.all([
+      prisma.$queryRaw`SELECT 1`.then(() => true, () => false),
+      pingRedis().catch(() => false),
+    ]);
+    const checks = { database: db ? 'up' : 'down', redis: redis ? 'up' : 'down' };
+    if (db && redis) {
+      res.json({ status: 'ready', checks });
+    } else {
+      res.status(503).json({ status: 'not_ready', checks });
+    }
+  });
 
   // ADDED: Track worker RAM/traffic telemetry and coalesce concurrent identical in-flight GET requests
   app.use(loadBalancerTelemetryMiddleware);
@@ -137,9 +160,10 @@ export function createApp() {
       origin: '*',
     },
   });
-  // Khi chạy cluster, broadcast của worker này được chuyển (qua primary) tới client nối vào worker khác
-  if (cluster.isWorker) {
-    io.adapter(createAdapter());
+  // Broadcast của backend này đi qua Redis tới client nối vào backend khác.
+  // Chưa kết nối Redis (vd. test gọi createApp trực tiếp) thì giữ adapter trong RAM của một tiến trình.
+  if (pubClient.isReady) {
+    io.adapter(createAdapter(pubClient, subClient));
   }
 
   // CHANGED:Removed duplicate initializeState() call since it is already assigned above

@@ -1,5 +1,5 @@
 import { config } from '../../core/configs/config.js';
-import { publishToPeers } from '../../core/cluster/peer-bus.js';
+import { publishToPeers } from '../../core/redis/peer-bus.js';
 import { createIotSimulatorClient, IotSimulatorClient, LatLng } from './iot.client.js';
 import { TelemetryRow, TrackingRepository, trackingRepository } from './tracking.repository.js';
 
@@ -52,11 +52,11 @@ export interface IngestResult {
 interface TrackingDeps {
   repo?: TrackingRepository;
   iot?: IotSimulatorClient;
-  /** Gửi lô event đã ingest sang các worker khác; mặc định dùng peer-bus của cluster. */
+  /** Gửi lô event đã ingest sang các backend khác; mặc định dùng peer-bus qua Redis Pub/Sub. */
   publish?: (events: unknown[]) => void;
 }
 
-/** Kênh peer-bus đồng bộ event tracking giữa các worker. */
+/** Kênh peer-bus đồng bộ event tracking giữa các backend. */
 export const TRACKING_PEER_CHANNEL = 'tracking.ingest';
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
@@ -96,8 +96,8 @@ export class TrackingService {
 
   /**
    * Xử lý một lô event theo đúng thứ tự; event sai định dạng bị bỏ qua và được đếm vào `rejected`.
-   * Khi chạy cluster, lô event được gửi sang các worker khác để trạng thái trong RAM giống nhau;
-   * chỉ worker nhận request mới ghi DB.
+   * Lô event được gửi sang các backend khác (qua Redis) để trạng thái trong RAM giống nhau;
+   * chỉ backend nhận request mới ghi DB.
    */
   async ingest(events: unknown[]): Promise<IngestResult> {
     const { rows, rejected } = this.applyEvents(events);
@@ -106,7 +106,7 @@ export class TrackingService {
     return { accepted: events.length - rejected, rejected };
   }
 
-  /** Nhận lô event do worker khác đã ingest: chỉ cập nhật trạng thái trong RAM, không ghi DB. */
+  /** Nhận lô event do backend khác đã ingest: chỉ cập nhật trạng thái trong RAM, không ghi DB. */
   applyPeerEvents(events: unknown): void {
     if (Array.isArray(events)) this.applyEvents(events);
   }

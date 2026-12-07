@@ -81,7 +81,7 @@ test('getStatus goes PENDING → MOVING → ARRIVED so the student agent knows w
   assert.deepEqual(service.getStatus('trip-1'), { tripId: 'trip-1', state: 'ARRIVED', progress: 1, arrivedAt: at });
 });
 
-test('cluster: events ingested by one worker update the other worker in memory without a second DB write', async () => {
+test('peer: events ingested by one backend update the other backend in memory without a second DB write', async () => {
   const peerRepo = fakeRepo();
   const peer = new TrackingService({ repo: peerRepo, iot: { pickedUp: async () => {} }, publish: () => {} });
   const repo = fakeRepo();

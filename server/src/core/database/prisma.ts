@@ -6,18 +6,18 @@ import { config } from '../configs/config.js';
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
 /**
- * Mỗi worker của cluster có pool riêng, nên tổng kết nối = pool × số worker.
+ * Mỗi backend có pool riêng, nên tổng kết nối = pool × số backend (BACKEND_COUNT).
  * Mặc định chia ngân sách DB_TOTAL_CONNECTIONS (60, chừa chỗ dưới max_connections=100 của Postgres)
- * cho các worker; đặt DB_POOL_MAX để ghi đè.
+ * cho các backend; đặt DB_POOL_MAX để ghi đè.
  */
 function resolvePoolMax(): number {
-  const workers = Math.max(1, Number(process.env.CLUSTER_WORKER_COUNT || 1));
+  const workers = Math.max(1, Number(process.env.BACKEND_COUNT || 1));
   const budget = Math.max(1, Number(process.env.DB_TOTAL_CONNECTIONS || 60));
   const explicit = Number(process.env.DB_POOL_MAX);
   if (explicit > 0) {
     if (explicit * workers > budget) {
       console.warn(
-        `[DB] DB_POOL_MAX=${explicit} × ${workers} workers = ${explicit * workers} connections, above DB_TOTAL_CONNECTIONS=${budget}`
+        `[DB] DB_POOL_MAX=${explicit} × ${workers} backends = ${explicit * workers} connections, above DB_TOTAL_CONNECTIONS=${budget}`
       );
     }
     return explicit;

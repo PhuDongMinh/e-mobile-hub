@@ -2,6 +2,18 @@ import 'dotenv/config';
 import { createApp } from './app.js';
 import { chargingWorker, parkingSweeperWorker } from './composition-root.js';
 import prisma from './core/database/prisma.js';
+import { closeRedis, connectRedis } from './core/redis/redis.js';
+import { config } from './core/configs/config.js';
+
+// Thiếu Redis thì các backend không đồng bộ được với nhau, nên dừng hẳn thay vì chạy lệch
+try {
+  await connectRedis();
+  console.log(`[redis] connected to ${config.redis.url}`);
+} catch (err) {
+  console.error(`[redis] cannot connect to ${config.redis.url}: ${err instanceof Error ? err.message : err}`);
+  await closeRedis();
+  process.exit(1);
+}
 
 const { app, httpServer, io } = createApp();
 
@@ -39,6 +51,7 @@ async function shutdown(signal) {
   await closed;
   clearTimeout(forceClose);
 
+  await closeRedis();
   await prisma.$disconnect();
   process.exit(0);
 }
@@ -48,10 +61,6 @@ process.on('SIGINT', () => {
 });
 process.on('SIGTERM', () => {
   void shutdown('SIGTERM');
-});
-// Chạy trong cluster: primary yêu cầu tắt qua IPC
-process.on('message', (msg) => {
-  if (msg?.type === 'shutdown') void shutdown('cluster shutdown');
 });
 
 export { app };

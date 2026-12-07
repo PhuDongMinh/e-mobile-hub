@@ -41,6 +41,9 @@ export const config = {
     type: process.env.DATABASE_TYPE || 'mock',
     url: process.env.DATABASE_URL,
   },
+  redis: {
+    url: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
+  },
   parkingPolicy: {
     minDurationMinutes: 30,
     maxDurationHours: 4,
