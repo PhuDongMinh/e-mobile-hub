@@ -139,7 +139,12 @@ function computeVehicleBreakdown(
   };
 }
 
+/** Thời gian cache danh sách hub (GET /hubs không có search); đặt HUBS_CACHE_MS=0 để tắt. */
+const ACTIVE_HUBS_CACHE_MS = Math.max(0, Number(process.env.HUBS_CACHE_MS ?? 10_000));
+
 export class HubsService {
+  private activeHubsCache: { data: Promise<HubSummaryDto[]>; expiresAt: number } | null = null;
+
   constructor(
     private readonly hubRepo: IHubRepository,
     private readonly policyRepo?: IChargingPolicyRepository
@@ -376,10 +381,26 @@ export class HubsService {
    * GET /api/v1/hubs — lightweight active hubs directory for dropdowns/selectors
    */
   async listActiveHubs(search?: string): Promise<HubSummaryDto[]> {
-    const hubs = await this.hubRepo.findActiveHubs(search);
-    return hubs
-      .filter((h) => h.status === HubStatus.ACTIVE && isWithinUniversityVillage(h.latitude, h.longitude))
-      .map((h) => toHubSummaryDto(h));
+    // Danh sách hub gần như không đổi nhưng mỗi hành trình thuê xe đều gọi: cache ngắn cho lượt không tìm kiếm.
+    // Worker khác thấy thay đổi sau tối đa ACTIVE_HUBS_CACHE_MS.
+    const cacheable = !search?.trim();
+    if (cacheable && this.activeHubsCache && this.activeHubsCache.expiresAt > Date.now()) {
+      return this.activeHubsCache.data.then((list) => list.map((h) => ({ ...h })));
+    }
+
+    const data = this.hubRepo.findActiveHubs(search).then((hubs) =>
+      hubs
+        .filter((h) => h.status === HubStatus.ACTIVE && isWithinUniversityVillage(h.latitude, h.longitude))
+        .map((h) => toHubSummaryDto(h))
+    );
+    if (!cacheable) return data;
+
+    const entry = { data, expiresAt: Date.now() + ACTIVE_HUBS_CACHE_MS };
+    this.activeHubsCache = entry;
+    data.catch(() => {
+      if (this.activeHubsCache === entry) this.activeHubsCache = null;
+    });
+    return data.then((list) => list.map((h) => ({ ...h })));
   }
 
   /**
@@ -1030,6 +1051,7 @@ export class HubsService {
       status,
     });
 
+    this.activeHubsCache = null;
     eventBus?.emit?.('hub.resourcesUpdated', { hubId: created.id });
     return created;
   }
@@ -1100,6 +1122,7 @@ export class HubsService {
     }
 
     const updated = await this.hubRepo.update(hub.id, updates);
+    this.activeHubsCache = null;
     eventBus?.emit?.('hub.resourcesUpdated', { hubId: hub.id });
     return updated;
   }

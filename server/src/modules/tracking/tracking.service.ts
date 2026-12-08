@@ -1,4 +1,5 @@
 import { config } from '../../core/configs/config.js';
+import { publishToPeers } from '../../core/redis/peer-bus.js';
 import { createIotSimulatorClient, IotSimulatorClient, LatLng } from './iot.client.js';
 import { TelemetryRow, TrackingRepository, trackingRepository } from './tracking.repository.js';
 
@@ -51,7 +52,12 @@ export interface IngestResult {
 interface TrackingDeps {
   repo?: TrackingRepository;
   iot?: IotSimulatorClient;
+  /** Gửi lô event đã ingest sang các backend khác; mặc định dùng peer-bus qua Redis Pub/Sub. */
+  publish?: (events: unknown[]) => void;
 }
+
+/** Kênh peer-bus đồng bộ event tracking giữa các backend. */
+export const TRACKING_PEER_CHANNEL = 'tracking.ingest';
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -67,10 +73,12 @@ export class TrackingService {
   private readonly arrived = new Map<string, string>();
   private readonly repo: TrackingRepository;
   private readonly iot: IotSimulatorClient;
+  private readonly publish: (events: unknown[]) => void;
 
   constructor(deps: TrackingDeps = {}) {
     this.repo = deps.repo ?? trackingRepository;
     this.iot = deps.iot ?? createIotSimulatorClient(config.tracking.iotSimulatorUrl);
+    this.publish = deps.publish ?? ((events) => publishToPeers(TRACKING_PEER_CHANNEL, events));
   }
 
   async dispatch(input: StartTrackingInput): Promise<void> {
@@ -89,8 +97,39 @@ export class TrackingService {
   /**
    * Xử lý một lô event theo đúng thứ tự; event sai định dạng bị bỏ qua và được đếm vào `rejected`.
    * ARRIVED chỉ được công bố sau khi telemetry và trạng thái khóa của cả lô đã lưu xong.
+   * Lô event được gửi sang các backend khác (qua Redis) sau khi đã lưu, để trạng thái trong RAM giống nhau;
+   * chỉ backend nhận request mới ghi DB.
    */
   async ingest(events: unknown[]): Promise<IngestResult> {
+    const { rows, locks, arrivals, rejected } = this.applyEvents(events);
+    await this.repo.insertTelemetry(rows);
+    // Khóa/mở khóa áp dụng tuần tự theo đúng thứ tự trong lô
+    for (const lock of locks) await this.repo.setVehicleLock(lock.vehicleId, lock.isLocked);
+    // Chỉ sau khi đã lưu: student agent thấy ARRIVED (ở bất kỳ backend nào) thì vị trí cuối và trạng thái khóa đã có trong DB
+    this.markArrived(arrivals);
+    if (events.length > rejected) this.publish(events);
+    return { accepted: events.length - rejected, rejected };
+  }
+
+  /** Nhận lô event do backend khác đã ingest: chỉ cập nhật trạng thái trong RAM, không ghi DB. */
+  applyPeerEvents(events: unknown): void {
+    if (Array.isArray(events)) this.markArrived(this.applyEvents(events).arrivals);
+  }
+
+  private markArrived(arrivals: { tripId: string; at: string }[]): void {
+    for (const { tripId, at } of arrivals) {
+      this.active.delete(tripId);
+      this.arrived.set(tripId, at);
+      if (this.arrived.size > MAX_ARRIVED) this.arrived.delete(this.arrived.keys().next().value!);
+    }
+  }
+
+  private applyEvents(events: unknown[]): {
+    rows: TelemetryRow[];
+    locks: { vehicleId: string; isLocked: boolean }[];
+    arrivals: { tripId: string; at: string }[];
+    rejected: number;
+  } {
     const rows: TelemetryRow[] = [];
     const locks: { vehicleId: string; isLocked: boolean }[] = [];
     const arrivals: { tripId: string; at: string }[] = [];
@@ -150,16 +189,7 @@ export class TrackingService {
       }
     }
 
-    await this.repo.insertTelemetry(rows);
-    // Khóa/mở khóa áp dụng tuần tự theo đúng thứ tự trong lô
-    for (const lock of locks) await this.repo.setVehicleLock(lock.vehicleId, lock.isLocked);
-    // Chỉ sau khi đã lưu: student agent thấy ARRIVED thì vị trí cuối và trạng thái khóa đã có trong DB
-    for (const { tripId, at: arrivedAt } of arrivals) {
-      this.active.delete(tripId);
-      this.arrived.set(tripId, arrivedAt);
-      if (this.arrived.size > MAX_ARRIVED) this.arrived.delete(this.arrived.keys().next().value!);
-    }
-    return { accepted: events.length - rejected, rejected };
+    return { rows, locks, arrivals, rejected };
   }
 
   list(): TrackedTripDto[] {

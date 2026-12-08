@@ -1,103 +1,52 @@
-# E-Mobile Hub
+﻿# E-Mobile Hub
 
-Monorepo for the **E-Mobile Hub** campus electric micro-mobility & smart parking/charging platform. The backend is organized by domain modules (`routes -> controller -> service -> Prisma repository`) backed by **PostgreSQL 18** + **Prisma ORM**.
+Ứng dụng quản lý xe điện dùng chung, chỗ đỗ và điểm sạc trong khu vực đại học. Hệ thống phục vụ sinh viên, nhân viên vận hành hub, điều phối hệ thống và nhân viên bảo trì.
 
-## Architecture
+## Yêu cầu
 
-- `client/` — React + Vite + Tailwind CSS v4 frontend
-- `server/` — Express + Socket.IO + Swagger UI (`/api/docs`) backend
-- `shared/` — Shared TypeScript domain enums, error codes, routes, and socket event contracts
-- `server/prisma/` — PostgreSQL schema (`schema.prisma`), migrations, and deterministic seeder (`seed.ts`)
-- `docs/` — Architecture notes, screen specs, and realtime design docs
-- `tools/student-simulator/` — k6 student simulator for shared rides, private parking, charging and equipment reports, with VU/arrival-rate load profiles. See [commands and configuration](tools/student-simulator/README.md) and [performance testing](tools/student-simulator/LOAD_TESTING.md).
+- Node.js và npm; Docker với Docker Compose để chạy PostgreSQL.
+- Cổng `5432`, `4000` và `5173` khả dụng.
 
----
+## Cài đặt và chạy
 
-## Quickstart
+Thực hiện tại thư mục gốc của dự án:
 
-### 1. Install Dependencies & Generate Prisma Client
+1. Sao chép `.env.example` thành `.env` và `server/.env.server.example` thành `server/.env.server`. Điền mật khẩu cơ sở dữ liệu, tên database, `JWT_SECRET` và mật khẩu quản trị. Khi dùng Docker Compose có sẵn, đặt `POSTGRES_USERNAME=postgres`, `POSTGRES_HOST=localhost` và `POSTGRES_PORT=5432` trong `.env`.
+2. Cài đặt và khởi tạo dữ liệu:
 
-```bash
-npm install
-```
-
-`postinstall` automatically runs `npm run db:generate` to generate Prisma Client into `server/src/generated/prisma/` (gitignored). Re-run `npm run db:generate` whenever `server/prisma/schema.prisma` changes.
-
-### 2. Start PostgreSQL & Seed Demo Data
-
-1. Ensure **PostgreSQL** is running (Docker Engine in WSL or Docker Desktop both work).
-2. Create local environment files from the templates:
-```bash
-   cp .env.example .env
-   cp server/.env.server.example server/.env.server
-```
-3. Start the PostgreSQL 18 container and apply schema + seed:
-```bash
+   ```bash
+   npm install
    docker compose up -d
-   cd server
-   npx prisma migrate dev
-   npm run db:seed
-```
-The default seed contains **8 university-village hubs, 4,000 vehicles, 4,620 parking spaces, and 320 charging points**. Site coordinates, inventory settings, source maps, and reseeding behavior are documented in [the seed guide](server/prisma/README.md).
+   npm exec --workspace=server -- prisma migrate deploy
+   npm run db:seed --workspace server
+   ```
 
-4. *(Optional)* Inspect data in Prisma Studio (`http://localhost:51212`):
-```bash
-   cd server && npx prisma studio
-```
-Or reset the database cleanly from scratch:
-```bash
-   docker compose down -v && docker compose up -d
-   cd server && npx prisma migrate dev && npm run db:seed
-```
+   Chờ PostgreSQL sẵn sàng trước khi chạy migration. Seed tạo dữ liệu demo; chạy lại seed có thể cập nhật trạng thái các bản ghi mẫu. Chi tiết tại [hướng dẫn seed](server/prisma/README.md).
 
-### 3. Run Development Servers
+3. Khởi động ứng dụng:
 
-```bash
-npm run dev
-```
+   ```bash
+   npm run dev
+   ```
 
-- Client: `http://localhost:5173`
-- Server API: `http://localhost:4000`
-- Swagger UI: `http://localhost:4000/api/docs` (OpenAPI JSON: `/api/docs.json`)
+   Mở [http://localhost:5173](http://localhost:5173). API chạy tại `http://localhost:4000`, tài liệu API tại [http://localhost:4000/api/docs](http://localhost:4000/api/docs). Lệnh trên cũng chạy các dịch vụ giả lập IoT.
 
-### 4. Typecheck, Build & E2E Verification
+## Tài khoản demo
 
-```bash
-npm run typecheck:client
-npm run typecheck:shared
-npm run build
-```
+Sau khi seed, đăng nhập bằng một trong các tài khoản sau:
 
-Run PostgreSQL integration / E2E suites from `server/`:
+| Vai trò | Email | Mật khẩu |
+| --- | --- | --- |
+| Sinh viên | `student@hcmut.edu.vn` | `StudentPassword123!` |
+| Điều phối hệ thống | `sys@demo.com` | `StaffPassword123!` |
+| Vận hành hub | `hub@demo.com` | `StaffPassword123!` |
+| Bảo trì | `maint@demo.com` | `StaffPassword123!` |
 
-```bash
-npx tsx src/tests/test-plan1-student-full-flow.ts
-npx tsx src/tests/test-wave2a-core-mobility.ts
-npx tsx src/tests/test-ui08-09-http-swagger.ts
-npx tsx src/tests/test-ui09-charging-flow.ts
-npx tsx src/tests/test-ui08-parking-service.ts
-npx tsx src/tests/test-auth-users-postgres.ts
-npx tsx src/tests/test-muc9-query-hardening.ts
-```
+Sinh viên có thể tìm hub, đặt xe, đặt chỗ đỗ hoặc sạc và báo sự cố. Các vai trò vận hành và bảo trì sử dụng những màn hình tương ứng để theo dõi, điều phối và xử lý công việc.
 
----
+## Cấu trúc dự án
 
-## Project Layout
-
-- `client/src/app` — router, permissions, and app providers
-- `client/src/pages` & `client/src/features` — UI-01..UI-18 screens, API hooks, and modals
-- `client/src/services` — HTTP (`apiClient`) and Socket.IO clients
-- `server/src/composition-root.ts` — Pure DI wiring for PostgreSQL repositories, services, workers, and routers
-- `server/src/modules` — Domain modules (`auth`, `users`, `hubs`, `vehicles`, `bookings/trips`, `parking`, `charging`, `incidents`, etc.)
-- `server/src/core` — Prisma client, shared Prisma-to-model mappers, auth middleware, errors, Swagger config
-- `server/prisma` — `schema.prisma`, SQL migrations, `seed.ts`, and `test-scenario.md`
-- `shared/src` — Shared enums, error codes, and route/event definitions
-
-## Key Entry Points
-
-1. `server/src/app.js` — Express router mount (`/api/v1`), Swagger UI, and Socket.IO bootstrap
-2. `server/src/composition-root.ts` — Dependency injection wiring for PostgreSQL modules
-3. `server/prisma/schema.prisma` & `server/prisma/seed.ts` — Database schema and seeded test fixtures
-4. `server/prisma/test-scenario.md` — Seeded IDs and step-by-step Swagger test scenarios
-5. `client/src/app/router.jsx` — Frontend routes and RBAC guards
-6. `docs/architecture.md` & `docs/api-structure.md` — System design & API structure notes
+- `client/`: giao diện React.
+- `server/`: API Express, Prisma và dữ liệu mẫu.
+- `shared/`: kiểu dữ liệu và hợp đồng dùng chung.
+- `tools/`: các công cụ mô phỏng; `docs/`: tài liệu thiết kế.
