@@ -1,6 +1,6 @@
 import { check, randomSeed, sleep } from 'k6';
 import exec from 'k6/execution';
-import { Counter, Trend } from 'k6/metrics';
+import { Counter, Rate, Trend } from 'k6/metrics';
 import type { Options } from 'k6/options';
 import { ApiClient, ApiError } from '../src/api/client.ts';
 import { incidentTargetAvailable, PrivateEvApi, reportIncident, type IncidentTarget } from '../src/api/private-ev.ts';
@@ -16,7 +16,7 @@ import { RideJourney } from '../src/journeys/ride.ts';
 import { assertWorkload, loadRuntime, workload } from '../src/runtime.ts';
 import { auditMetadata, snapshotEvidence } from '../src/audit/evidence.ts';
 import { journeySummary, performanceSummary } from '../src/performance.ts';
-import {ladderSummary} from '../src/load.ts';
+import {isStepped, ladderPlan, ladderSummary, ladderTags} from '../src/load.ts';
 
 const { config, accounts } = loadRuntime(import.meta.resolve('./mixed.ts'), '../config/mixed.json');
 const profile = __ENV.SIM_PROFILE;
@@ -30,6 +30,12 @@ const outcomes = new Counter('journey_outcomes');
 const duration = new Trend('journey_duration', true);
 const iterationsStarted = new Counter('student_iterations_started');
 const iterationsFinished = new Counter('student_iterations_finished');
+// One sample per iteration that did work: true when the student failed. Stepped profiles stop on this rate
+// (load.maxFailureRate), overall and per held level, instead of on the first failed student.
+const studentFailureRate = new Rate('student_failure_rate');
+// Open model (arrival, breakpoint): k6 starts iterations on a schedule, so iterations must not pad themselves with sleeps.
+const openModel = profile === 'arrival' || profile === 'breakpoint';
+const stepPlan = isStepped(profile) ? ladderPlan(config, profile) : [];
 const causesFailure = new Set(['failed', 'uncertain', 'unfinished', 'blocked_return']);
 const outcomeNames = ['completed', 'cancelled', 'no_show', 'unavailable', 'rejected', 'no_vehicle',
   'insufficient_time', 'unfinished', 'uncertain', 'failed', 'blocked_return', 'skipped_busy', 'reported'];
@@ -104,7 +110,7 @@ export default function ({ runId, clock }: { runId: string; clock: SimClockSnaps
   try {
     iterationsStarted.add(1);
     if (audit.id && isFirst) log('audit.student_started', {});
-    if (stopped) { if (profile !== 'arrival') sleep(1); iterationsFinished.add(1); return; }
+    if (stopped) { if (!openModel) sleep(1); iterationsFinished.add(1); return; }
     if (isFirst) {
       // CHANGED: Scale initial jitter wait by accelerated clock speed
       simClock.sleepSimSeconds(Math.random() * behavior.startJitterSeconds);
@@ -124,12 +130,12 @@ export default function ({ runId, clock }: { runId: string; clock: SimClockSnaps
       const began = Date.now();
       if (activeIds(state).length) {
         record('state', { outcome: 'skipped_busy', reason: 'EXISTING_SESSION_PRESERVED' }, began, { activeIds: activeIds(state) });
-        if (profile && profile !== 'arrival') sleep(1);
+        if (profile && !openModel) sleep(1);
         break;
       }
       if (Date.now() + session.requestTimeoutMs >= deadline) {
         record('state', { outcome: 'insufficient_time', reason: 'TIME_BUDGET' }, began, {});
-        if (profile && profile !== 'arrival') sleep(1);
+        if (profile && !openModel) sleep(1);
         break;
       }
       if (profile === 'login') break;
@@ -158,7 +164,7 @@ export default function ({ runId, clock }: { runId: string; clock: SimClockSnaps
         targetHub = result.booking?.hubId;
       }
       if (studentFailed || outcome === 'insufficient_time') {
-        if (profile && profile !== 'arrival' && outcome === 'insufficient_time') sleep(1);
+        if (profile && !openModel && outcome === 'insufficient_time') sleep(1);
         break;
       }
       if (target && targetHub && Math.random() < behavior.issueProbability &&
@@ -204,11 +210,15 @@ export default function ({ runId, clock }: { runId: string; clock: SimClockSnaps
     }
   }
   if (audit.id) log('audit.student_finished', { failed: studentFailed });
-  stopped ||= studentFailed;
+  // breakpoint keeps a failed VU in play: under an arrival-rate executor an idle VU would take scheduled
+  // iterations and finish them instantly, so the offered load would silently not be sent. Its next iteration
+  // synchronizes first and skips (skipped_busy) if the failed journey left a hold or trip behind.
+  if (profile !== 'breakpoint') stopped ||= studentFailed;
   if (studentFailed) failed.add(1);
+  studentFailureRate.add(studentFailed, stepPlan.length ? ladderTags(stepPlan, Date.now() - exec.scenario.startTime) : {});
   finished.add(1);
   iterationsFinished.add(1);
-  if (profile && profile !== 'arrival') sleep(Math.max(0.1, Math.random() * behavior.thinkSeconds));
+  if (profile && !openModel) sleep(Math.max(0.1, Math.random() * behavior.thinkSeconds));
 }
 
 interface Summary {
@@ -240,7 +250,7 @@ export function handleSummary(data: Summary): Record<string, string> {
     interruptedIterations: Math.max(0, count('student_iterations_started') - count('iterations')),
     uniqueStudentsReady: count('students_ready'),
     ...performanceSummary(data.metrics),
-    ...(profile === 'ladder' ? {scale: ladderSummary(config, data.metrics, data.state?.testRunDurationMs ?? 0)} : {}),
+    ...(isStepped(profile) ? {scale: ladderSummary(config, data.metrics, data.state?.testRunDurationMs ?? 0, profile)} : {}),
     workload: workload(config).scenarios,
     droppedIterations: count('dropped_iterations'), httpRps: data.metrics.http_reqs?.values.rate ?? 0,
     thresholdsPassed: Object.values(data.metrics).every((metric) =>

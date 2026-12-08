@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {parseConfig} from '../src/config.ts';
-import {ladderPlan, ladderSummary, ladderTags, loadOptions, profiles, scaleLevels} from '../src/load.ts';
+import {isStepped, ladderPlan, ladderSummary, ladderTags, loadOptions, profiles, scaleLevels} from '../src/load.ts';
 import {failureClass, journeySummary, performanceSummary} from '../src/performance.ts';
 const raw = JSON.parse(await readFile(new URL('../config/mixed.json',import.meta.url),'utf8'));
 test('load profiles cap allocation at the account pool and reject invalid thresholds', () => {
   const config=parseConfig(raw,{});
-  for(const profile of profiles.filter((name)=>name!=='ladder')) assert.ok(loadOptions(config,profile).scenarios?.students);
+  for(const profile of profiles.filter((name)=>!isStepped(name))) assert.ok(loadOptions(config,profile).scenarios?.students);
   assert.throws(()=>loadOptions({...config,load:{preAllocatedVUs:6}},'arrival'));
   assert.throws(()=>loadOptions({...config,load:{maxFailureRate:2}},'baseline'));
   assert.throws(()=>loadOptions(config,'unknown'));
@@ -50,6 +50,62 @@ test('ladder rejects invalid budgets and targets and reports an unvisited level 
     .levels[0]?.status, 'INCONCLUSIVE');
 });
 
+test('stepped profiles stop on a student failure rate, not on the first failed student', () => {
+  const base = parseConfig(raw, {});
+  const ladder = {...base, students: 2, maxDuration: '8s',
+    load: {levels: [1, 2], rampDuration: '1s', holdDuration: '3s', stopOnThreshold: true, abortAfter: '1s', maxFailureRate: 0.05}};
+  const t = loadOptions(ladder, 'ladder').thresholds!;
+  assert.deepEqual(t.students_failed, ['count>=0']);
+  assert.deepEqual(t.checks, [{threshold: 'rate>=0.95', abortOnFail: true, delayAbortEval: '1000ms'}]);
+  assert.deepEqual(t.student_failure_rate, [{threshold: 'rate<=0.05', abortOnFail: true, delayAbortEval: '1000ms'}]);
+  assert.deepEqual(t['student_failure_rate{load_level:2,load_phase:hold}'],
+    [{threshold: 'rate<=0.05', abortOnFail: true, delayAbortEval: '6000ms'}]);
+  // Non-stepped profiles keep the strict rule.
+  const baseline = loadOptions({...base, load: {stopOnThreshold: true, abortAfter: '1s'}}, 'baseline').thresholds!;
+  assert.deepEqual(baseline.students_failed, [{threshold: 'count==0', abortOnFail: true, delayAbortEval: '1000ms'}]);
+  assert.equal(baseline.student_failure_rate, undefined);
+  // A level that failed only on the student failure rate is reported as the failed level.
+  const result = ladderSummary(ladder, {
+    'http_reqs{load_level:1,load_phase:hold}': {values: {count: 5}},
+    'http_req_duration{load_level:1,load_phase:hold}': {values: {'p(95)': 10}, thresholds: {'p(95)<2000': {ok: true}}},
+    'api_technical_failed{load_level:1,load_phase:hold}': {values: {rate: 0}, thresholds: {'rate<=0.05': {ok: true}}},
+    'student_failure_rate{load_level:1,load_phase:hold}': {values: {rate: 0.5}, thresholds: {'rate<=0.05': {ok: false}}},
+  }, 3000);
+  assert.equal(result.firstFailedLevel, 1);
+  assert.equal(result.levels[0]?.studentFailureRate, 0.5);
+});
+
+test('breakpoint ramps journeys per minute on an arrival-rate executor capped at the account pool', () => {
+  const config = {...parseConfig(raw, {}), students: 3, maxDuration: '8s',
+    load: {levels: [60, 600], rampDuration: '1s', holdDuration: '3s', stopOnThreshold: true, abortAfter: '1s'}};
+  // Rates are not bounded by students, and the last level need not equal students.
+  assert.deepEqual(ladderPlan(config, 'breakpoint').map((step) => step.target), [60, 600]);
+  assert.throws(() => ladderPlan(config, 'ladder'));
+  assert.throws(() => ladderPlan({...config, load: {...config.load, levels: [600, 60]}}, 'breakpoint'));
+  const options = loadOptions(config, 'breakpoint');
+  const scenario = options.scenarios?.students as unknown as Record<string, unknown>;
+  assert.equal(scenario.executor, 'ramping-arrival-rate');
+  assert.equal(scenario.timeUnit, '1m');
+  assert.equal(scenario.maxVUs, 3);
+  assert.equal(scenario.preAllocatedVUs, 3);
+  assert.deepEqual(scenario.stages, [{duration: '1000ms', target: 60}, {duration: '3000ms', target: 60},
+    {duration: '1000ms', target: 600}, {duration: '3000ms', target: 600}]);
+  const t = options.thresholds!;
+  assert.ok(t.dropped_iterations && t.student_failure_rate && t.api_technical_failed);
+  assert.equal(t.students_ready, undefined);
+  const summary = ladderSummary(config, {
+    'http_reqs{load_level:60,load_phase:hold}': {values: {count: 4}},
+    'http_req_duration{load_level:60,load_phase:hold}': {values: {'p(95)': 10}, thresholds: {'p(95)<2000': {ok: true}}},
+    'api_technical_failed{load_level:60,load_phase:hold}': {values: {rate: 0}, thresholds: {'rate<=0.01': {ok: true}}},
+    dropped_iterations: {values: {count: 2}},
+  }, 4500, 'breakpoint');
+  assert.equal(summary.unit, 'journeys per minute');
+  assert.equal(summary.lastPassedLevel, 60);
+  assert.equal(summary.levels[0] && 'targetJourneysPerMinute' in summary.levels[0], true);
+  assert.equal(summary.levels[1]?.status, 'NOT EXECUTED');
+  assert.equal(summary.vuPoolExhausted, true);
+});
+
 test('performance summary preserves per-operation percentiles and separates failures from business outcomes', () => {
   assert.equal(failureClass('http', 401), 'auth');
   assert.equal(failureClass('http', 429), 'rate_limit');
@@ -76,5 +132,6 @@ test('all bundled load configs compile to bounded native k6 workloads', async ()
     if (scenario.executor === 'ramping-vus') {
       assert.ok(scenario.stages.every((stage) => stage.target <= config.students));
     }
+    if (scenario.executor === 'ramping-arrival-rate') assert.ok((scenario.maxVUs ?? 0) <= config.students);
   }
 });

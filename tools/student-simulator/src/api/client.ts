@@ -4,7 +4,7 @@ import { sleep } from 'k6';
 import { Counter, Rate, Trend } from 'k6/metrics';
 import { durationMs, isRecord, type SimulatorConfig } from '../config.ts';
 import { failureClass, failureClasses, metricSuffix, operations } from '../performance.ts';
-import {ladderPlan, ladderTags} from '../load.ts';
+import {isStepped, ladderPlan, ladderTags} from '../load.ts';
 
 export type ErrorKind = 'http' | 'network' | 'timeout' | 'contract' | 'identity';
 export class ApiError extends Error {
@@ -37,7 +37,8 @@ const operationMetrics = Object.fromEntries(operations.map((operation) => [opera
 export class ApiClient {
   private readonly ladder;
   constructor(private readonly config: SimulatorConfig) {
-    this.ladder = __ENV.SIM_PROFILE === 'ladder' ? ladderPlan(config) : [];
+    const profile = __ENV.SIM_PROFILE;
+    this.ladder = isStepped(profile) ? ladderPlan(config, profile) : [];
   }
   get timeoutMs(): number { return durationMs(this.config.requestTimeout, 'requestTimeout', 120_000); }
 

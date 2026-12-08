@@ -47,13 +47,13 @@ npm run students:ladder
 
 K6 ramping-vus chuẩn bị VU cho trần của scenario từ đầu. Vì vậy bài ladder có thể tiêu thụ RAM của máy phát tải đáng kể ngay ở mốc demo; RAM k6 trong bài này không đại diện cho chi phí khởi tạo riêng của 5 user. Dùng các preset riêng để so RAM của từng quy mô. Backend chỉ nhận hành vi từ VU đã được kích hoạt theo các stage.
 
-Mặc định dừng sớm nếu vượt ngưỡng: p95 HTTP 2 giây, tỷ lệ lỗi kỹ thuật API 5%, student failure > 0 hoặc check thất bại. Lỗi kỹ thuật gồm timeout/network/5xx/429/auth/contract/identity. Từ chối nghiệp vụ hợp lệ vẫn được ghi riêng trong outcomes và HTTP failure rate; chúng không tự làm tăng `api_technical_failed`. Từ chối không nhận diện được vẫn làm student/journey thất bại. Với profile ladder, `load.maxFailureRate` áp dụng cho lỗi kỹ thuật; các profile cũ vẫn giữ ngưỡng HTTP failure rate như trước.
+Mặc định dừng sớm nếu vượt ngưỡng: p95 HTTP 2 giây, tỷ lệ lỗi kỹ thuật API 5%, **tỷ lệ sinh viên thất bại** (`student_failure_rate`) 5%, hoặc tỷ lệ check đạt dưới 95%. Cả ba tỷ lệ dùng chung `load.maxFailureRate`, được xét cho toàn run và cho phần giữ tải của từng mốc. Một sinh viên thất bại lẻ **không** dừng run như trước nữa: `students_failed` vẫn được đếm và báo cáo nhưng không còn là điều kiện dừng. Mục đích là để ladder chỉ dừng vì tải, không dừng vì một lỗi nghiệp vụ lẻ ở mốc nhỏ. Các profile không tăng bậc (baseline, normal, …) vẫn giữ luật cũ: một sinh viên thất bại là dừng. Lỗi kỹ thuật gồm timeout/network/5xx/429/auth/contract/identity. Từ chối nghiệp vụ hợp lệ vẫn được ghi riêng trong outcomes và HTTP failure rate; chúng không tự làm tăng `api_technical_failed`. Từ chối không nhận diện được vẫn làm student/journey thất bại. Với profile ladder, `load.maxFailureRate` áp dụng cho lỗi kỹ thuật; các profile cũ vẫn giữ ngưỡng HTTP failure rate như trước.
 
 `load.stopOnThreshold` bật cơ chế `abortOnFail`, `load.abortAfter` mặc định 30 giây để tránh đánh giá quá sớm. Có ngưỡng latency/lỗi kỹ thuật riêng cho **phần giữ tải của từng mốc**, tránh để các request nhanh ở mốc nhỏ che khuất mốc lớn. Đồng thời ngưỡng tổng run vẫn áp dụng, kể cả ramp/login. K6 kiểm tra threshold định kỳ, không dừng tức thì theo từng request. Xem [tài liệu thresholds](https://grafana.com/docs/k6/latest/using-k6/thresholds/).
 
 Từng mốc cũng có ngưỡng số account ready tối thiểu bằng mục tiêu, bắt đầu đánh giá dừng sớm sau 30 giây giữ tải. Account ready nghĩa là đã login và đồng bộ; số ready tích lũy không chứng minh tất cả đang gửi request hoặc đã hoàn tất hành trình.
 
-Khi bị abort, hành trình có thể dang dở; chạy report và giữ các ID để đối chiếu. Tool không reset database hoặc tự hủy tất cả booking/trip. `scale.lastPassedLevel` là mốc giữ tải đã chạy đủ thời gian và đạt ngưỡng HTTP; `firstFailedLevel` là mốc đã có mẫu HTTP giữ tải vượt ngưỡng. Mốc chưa có mẫu là `NOT EXECUTED`; giữ chưa đủ thời gian là `INCOMPLETE`. Ngưỡng tổng có thể dừng ngay trong ramp trước khi có mốc failed. Các trạng thái này chưa chứng minh toàn bộ sinh viên login thành công hoặc nghiệp vụ/correctness đã đạt: xem thêm ready/failed, journey outcomes và audit. Không có request khi giữ tải cũng không được tính là PASS.
+Khi bị abort, hành trình có thể dang dở; chạy report và giữ các ID để đối chiếu. Tool không reset database hoặc tự hủy tất cả booking/trip. `scale.lastPassedLevel` là mốc giữ tải đã chạy đủ thời gian và đạt ngưỡng HTTP; `firstFailedLevel` là mốc có latency, lỗi kỹ thuật hoặc tỷ lệ sinh viên thất bại ở phần giữ tải vượt ngưỡng. Mốc chưa có mẫu là `NOT EXECUTED`; giữ chưa đủ thời gian là `INCOMPLETE`. Ngưỡng tổng có thể dừng ngay trong ramp trước khi có mốc failed. Các trạng thái này chưa chứng minh toàn bộ sinh viên login thành công hoặc nghiệp vụ/correctness đã đạt: xem thêm ready/failed, journey outcomes và audit. Không có request khi giữ tải cũng không được tính là PASS.
 
 Đây là tăng tải theo lịch cố định và dừng theo ngưỡng API. Nó **chưa tự chờ CPU/RAM ổn định rồi mới tăng mốc**. CPU/RAM được người chạy quan sát; nhấn Ctrl+C khi cần dừng. Khi sửa số mức/thời gian trong JSON: `students` bằng mốc cuối, `maxDuration` bằng tổng số mức × (rampDuration + holdDuration), `abortAfter` ngắn hơn holdDuration. Không dùng SIM_STUDENTS/SIM_MAX_DURATION riêng lẻ làm lệch lịch này.
 
@@ -72,3 +72,45 @@ Chỉ tăng tiếp khi số user ready/hoạt động phù hợp mục tiêu, kh
 Mốc đầu tiên không đạt là vùng bắt đầu suy giảm theo workload đã chọn. Sau khi phục hồi hệ thống, thử thêm các mốc giữa hai mức để tìm ranh giới, chẳng hạn giữa 700 và 1.000: 800, 900. Nếu 2.000 vẫn đạt, kết luận **đã đạt 2.000 theo bài test này**, chưa tìm thấy điểm quá tải. Muốn vượt 2.000 cần mở rộng seed/manifest và giới hạn config; không cho nhiều VU dùng chung account.
 
 Kiểm tra triển khai: 75 test và typecheck đạt. HTTP fixture xác nhận ladder giữ session, dừng khi latency vượt ngưỡng, ghi mốc lỗi và không dừng nhầm vì conflict hết chỗ. `k6 inspect --execution-requirements` xác nhận lịch 20 stage, trần 2.000 VU, tổng tối đa 57 phút gồm gracefulStop. Chưa chạy workload 2.000 user trên backend thật; đây là cấu hình sẵn để benchmark trên môi trường của người chạy.
+
+## 4. Tìm điểm quá tải theo số hành trình mỗi phút (breakpoint)
+
+```bash
+npm run students:breakpoint
+```
+
+Ladder tăng **số người dùng**, nên bị chặn ở 2.000 account; nếu 2.000 vẫn đạt thì chưa tìm được điểm quá tải. Breakpoint giữ trần 2.000 account nhưng tăng **số hành trình bắt đầu mỗi phút** (executor `ramping-arrival-rate`, mô hình mở): k6 khởi động hành trình theo lịch, không chờ hành trình trước xong, và không chèn thời gian nghỉ giữa các lượt. Mỗi lượt vẫn là một hành trình đầy đủ như `mixed` (xe 4 : đỗ 3 : sạc 3).
+
+Đọc [load-breakpoint.json](config/load-breakpoint.json): các mốc **60 → 120 → 240 → 480 → 960 → 1.500 → 2.000 → 3.000 → 4.000 hành trình/phút**, mỗi mốc tăng 30 giây rồi giữ 3 phút, tổng **31 phút 30 giây** cộng gracefulStop. Các mốc này là giá trị khởi đầu, **chưa đo trên backend thật**; chỉnh `load.levels` theo kết quả lần chạy đầu. Ngưỡng dừng giống ladder (p95, lỗi kỹ thuật, tỷ lệ sinh viên thất bại, tỷ lệ check), cộng thêm `dropped_iterations`.
+
+Cách đọc kết quả `scale`:
+
+- `unit` là `journeys per minute`; mỗi mốc có `targetJourneysPerMinute`.
+- `firstFailedLevel`: mốc đầu tiên mà backend vượt ngưỡng. Đây là **điểm quá tải theo bài test này**.
+- `vuPoolExhausted: true` (có `droppedIterations` > 0): k6 hết account rảnh để bắt đầu hành trình đúng lịch. Nghĩa là **hết 2.000 account trước**, chưa chứng minh backend quá tải. Số hành trình mỗi phút tối đa mà 2.000 account phục vụ được xấp xỉ 2.000 × 60 / (độ dài trung bình một hành trình, giây); xem `journey_duration` trong summary. Khi gặp trường hợp này, mốc cuối đạt là giới hạn của bài test, không phải của hệ thống.
+
+Khác ladder ở hai điểm:
+
+- Toàn bộ 2.000 VU được khởi tạo sẵn ngay từ đầu (`preAllocatedVUs` mặc định bằng `students`). Nếu để k6 khởi tạo VU giữa chừng, k6 bỏ lượt trong lúc chờ và run bị dừng nhầm vì `dropped_iterations`. Cần đủ RAM cho 2.000 VU trên máy chạy k6.
+- Sinh viên thất bại **không** bị cho nghỉ hẳn như ở ladder. Ở mô hình mở, VU nghỉ sẽ nhận lượt rồi kết thúc ngay mà không gửi request, khiến tải thật thấp hơn tải ghi trên lịch. Lượt sau của VU đó sẽ đồng bộ trước, và ghi `skipped_busy` nếu hành trình hỏng còn để lại hold hoặc trip.
+
+Khi sửa lịch: `maxDuration` bằng số mốc × (rampDuration + holdDuration), `abortAfter` ngắn hơn holdDuration. Các mốc là số nguyên tăng dần, không bị giới hạn bởi `students`.
+
+Kiểm tra triển khai (breakpoint và đổi ngưỡng ladder): typecheck đạt; 90 test, 89 đạt. Test còn lại là `load: native arrival and ramping executors…`, hỏng ở profile `arrival` (`http_req_failed` vượt ngưỡng) **từ trước khi sửa**. Phần normal/login/ladder của test đó đã chạy riêng và đạt. Fixture HTTP xác nhận breakpoint chạy theo lịch, giữ một lần đăng nhập và báo mốc theo hành trình/phút. `k6 inspect --execution-requirements` xác nhận `ramping-arrival-rate`, 2.000 VU khởi tạo sẵn, tổng 33 phút 30 giây gồm gracefulStop. Chưa chạy trên backend thật.
+
+### Breakpoint 5.000 và 10.000 account
+
+Pool seed hiện có 10.000 account (`user-sim-student-0001` đến `user-sim-student-10000`). Có thêm hai cấu hình: [load-breakpoint-5k.json](config/load-breakpoint-5k.json) (5.000 VU) và [load-breakpoint-10k.json](config/load-breakpoint-10k.json) (10.000 VU). Hai cấu hình dùng cùng ngưỡng với bản 2.000; các mốc hành trình/phút là giá trị khởi đầu, chưa đo.
+
+```bash
+npm run students:breakpoint:5k      # chạy qua scripts/run-with-memory-guard.sh
+```
+
+**RAM của k6 là giới hạn chính khi chạy chung máy với backend.** Số đo trên WSL: 2.000 VU tốn 2,98 GB sau khởi tạo và 3,96 GB lúc cao nhất; 5.000 VU tốn 7,1 GB chỉ để khởi tạo (~1,4 MB/VU khởi tạo, ~2 MB/VU khi chạy). Thử khởi tạo 10.000 VU trên WSL 11,8 GB đã làm máy ảo WSL khởi động lại. Vì vậy:
+
+- 5.000 VU cần khoảng 10 GB cho k6, cộng backend cluster và PostgreSQL. Nâng RAM của WSL lên khoảng 16 GB bằng `C:\Users\<user>\.wslconfig` (`[wsl2]` / `memory=16GB`), rồi `wsl --shutdown` trước khi chạy.
+- 10.000 VU (~20 GB cho k6) không chạy được trên máy 24 GB nếu k6 chung máy với backend; cần chạy k6 trên máy khác.
+
+`scripts/run-with-memory-guard.sh` chạy k6 với các tham số truyền vào và theo dõi `MemAvailable`. Khi RAM trống xuống dưới `MEMORY_GUARD_MB` (mặc định 1024 MB), script gửi SIGINT để k6 dừng như Ctrl+C và vẫn ghi summary, rồi thoát với mã 98. Đặt `MEMORY_GUARD_LOG=<file>` để ghi CPU/RSS của k6, node và PostgreSQL mỗi 15 giây. Script dùng biến không có tiền tố `SIM_`, vì simulator từ chối mọi biến `SIM_*` lạ.
+
+Hành trình xe chờ IoT simulator báo xe tới nơi. Khi test cluster, chạy `npm run start:cluster --workspace server` cùng `npm run dev:iot`, nếu không chuyến đi sẽ không kết thúc.

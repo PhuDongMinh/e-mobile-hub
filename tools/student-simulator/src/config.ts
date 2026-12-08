@@ -85,7 +85,7 @@ export function parseConfig(raw: unknown, env: Record<string, string | undefined
   durationMs(gracefulStop, 'gracefulStop', 120_000, true);
   durationMs(requestTimeout, 'requestTimeout', 120_000);
   return {
-    baseUrl, students: integer('students', 1, 2000), accountOffset: integer('accountOffset', 0, 1999),
+    baseUrl, students: integer('students', 1, 10000), accountOffset: integer('accountOffset', 0, 9999),
     accountsFile: string('accountsFile'), maxDuration, gracefulStop, requestTimeout,
     readRetries: integer('readRetries', 0, 2), maxPages: integer('maxPages', 1, 1000),
     ...(values.ride === undefined ? {} : { ride: values.ride }),
