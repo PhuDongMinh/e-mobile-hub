@@ -2,7 +2,10 @@ import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
+import { createAdapter } from '@socket.io/redis-adapter';
 import { API_ROUTES } from '@e-mobile-hub/shared/routes';
+import prisma from './core/database/prisma.js';
+import { pingRedis, pubClient, subClient } from './core/redis/redis.js';
 import { initializeState } from './state/initializeState.js';
 import { configureSocket } from './realtime/socket.js';
 import { registerRealtimeHandlers } from './realtime/registerHandlers.js';
@@ -30,10 +33,15 @@ import {
   loadBalancerTelemetryMiddleware,
   singleflightGetMiddleware,
 } from './core/middlewares/load-balancer.middleware.js';
+import {
+  requestLoggerMiddleware,
+  requestLoggingEnabled,
+} from './core/middlewares/request-logger.middleware.js';
 import trackingRoutes from './modules/tracking/tracking.routes.js';
 import { registerTrackingListener } from './modules/tracking/tracking.listener.js';
 // ADDED: Mount system simulation clock control routes (/api/v1/system/clock)
 import clockRoutes from './modules/system/clock.routes.js';
+import { registerClockSync } from './core/time/clock-sync.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -42,6 +50,31 @@ export function createApp() {
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
+  if (requestLoggingEnabled) {
+    app.use(requestLoggerMiddleware);
+  }
+
+  app.get('/health', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ status: 'ok' });
+  });
+
+  app.get('/health/liveness', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ status: 'alive' });
+  });
+
+  app.get('/health/readiness', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const [db, redis] = await Promise.all([
+      prisma.$queryRaw`SELECT 1`.then(() => true, () => false),
+      pingRedis().catch(() => false),
+    ]);
+    const checks = { database: db ? 'up' : 'down', redis: redis ? 'up' : 'down' };
+    if (db && redis) {
+      res.json({ status: 'ready', checks });
+    } else {
+      res.status(503).json({ status: 'not_ready', checks });
+    }
+  });
 
   // ADDED: Track worker RAM/traffic telemetry and coalesce concurrent identical in-flight GET requests
   app.use(loadBalancerTelemetryMiddleware);
@@ -139,6 +172,11 @@ export function createApp() {
       origin: '*',
     },
   });
+  // Broadcast của backend này đi qua Redis tới client nối vào backend khác.
+  // Chưa kết nối Redis (vd. test gọi createApp trực tiếp) thì giữ adapter trong RAM của một tiến trình.
+  if (pubClient.isReady) {
+    io.adapter(createAdapter(pubClient, subClient));
+  }
 
   // CHANGED:Removed duplicate initializeState() call since it is already assigned above
   globalThis.__EMH_EVENT_BUS__ = eventBus;
@@ -147,6 +185,8 @@ export function createApp() {
   const cleanupRealtime = registerRealtimeHandlers(io, eventBus);
   httpServer.on('close', cleanupRealtime);
   registerTrackingListener();
+  // Clock mô phỏng chạy trong RAM từng backend: đồng bộ qua Redis để mọi backend cùng tốc độ
+  registerClockSync();
 
   return { app, httpServer, io };
 }

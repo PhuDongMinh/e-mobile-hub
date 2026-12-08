@@ -11,6 +11,7 @@ import {
   systemClock,
   validateClockSpeed,
 } from '../../core/time/system-clock.js';
+import { shareClockState } from '../../core/time/clock-sync.js';
 
 /**
  * Changing the clock is a debug/test feature: disabled in production unless
@@ -72,6 +73,7 @@ export function createClockRoutes(): Router {
 
         const state = systemClock.setSpeed(speed);
         eventBus?.emit?.(SOCKET_EVENTS.CLOCK_UPDATED, { payload: state });
+        shareClockState(state);
 
         res.status(200).json({
           success: true,
@@ -113,6 +115,7 @@ export function createClockRoutes(): Router {
 
         const state = systemClock.advanceBy(deltaMs);
         eventBus?.emit?.(SOCKET_EVENTS.CLOCK_UPDATED, { payload: state });
+        shareClockState(state);
 
         res.status(200).json({
           success: true,
@@ -142,6 +145,7 @@ export function createClockRoutes(): Router {
     (_req: Request, res: Response) => {
       const state = systemClock.reset();
       eventBus?.emit?.(SOCKET_EVENTS.CLOCK_UPDATED, { payload: state });
+      shareClockState(state);
 
       res.status(200).json({
         success: true,

@@ -125,6 +125,13 @@ export class DispatchMockRepository implements IDispatchRepository {
     return state.vehicles.filter((v) => v.currentHubId === resolvedId);
   }
 
+  async findVehiclesByHubIds(hubIds: string[]): Promise<Map<string, Vehicle[]>> {
+    const entries = await Promise.all(
+      hubIds.map(async (id) => [id, await this.findVehiclesByHubId(id)] as const)
+    );
+    return new Map(entries);
+  }
+
   async getVehicleTypes(): Promise<VehicleType[]> {
     return state.vehicleTypes || [];
   }

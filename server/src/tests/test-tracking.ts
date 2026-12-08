@@ -87,6 +87,27 @@ test('getStatus goes PENDING → MOVING → ARRIVED so the student agent knows w
   assert.deepEqual(service.getStatus('trip-1'), { tripId: 'trip-1', state: 'ARRIVED', progress: 1, arrivedAt: at });
 });
 
+test('peer: events ingested by one backend update the other backend in memory without a second DB write', async () => {
+  const peerRepo = fakeRepo();
+  const peer = new TrackingService({ repo: peerRepo, iot: { pickedUp: async () => {} }, publish: () => {} });
+  const repo = fakeRepo();
+  const service = new TrackingService({
+    repo,
+    iot: { pickedUp: async () => {} },
+    publish: (events) => peer.applyPeerEvents(events),
+  });
+
+  await service.ingest([started, telemetry(10.7771, 0.5)]);
+  assert.deepEqual(peer.getStatus('trip-1'), { tripId: 'trip-1', state: 'MOVING', progress: 0.5, arrivedAt: null });
+
+  await service.ingest([{ type: 'trip.arrived', tripId: 'trip-1', vehicleId: 'vehicle-1', at }]);
+  assert.deepEqual(peer.getStatus('trip-1'), { tripId: 'trip-1', state: 'ARRIVED', progress: 1, arrivedAt: at });
+  assert.equal(repo.rows.length, 1);
+  assert.equal(peerRepo.rows.length, 0);
+
+  peer.applyPeerEvents('not-an-array');
+});
+
 test('ingest rejects malformed events but keeps the valid ones', async () => {
   const { repo, service } = setup();
   const result = await service.ingest([
