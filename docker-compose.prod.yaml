@@ -1,0 +1,130 @@
+# Compose cho VPS: chỉ kéo image dựng sẵn từ GHCR, không cần mã nguồn.
+# GitHub Actions copy file này vào /opt/e-mobile-hub trên VPS mỗi lần deploy.
+# Trên VPS cần có cạnh file này: .env (POSTGRES_*, IMAGE_PREFIX, TELEMETRY_INGEST_KEY) và server/.env.server.
+# Caddy trên VPS giữ cổng 80/443 và chuyển tiếp vào nginx ở 127.0.0.1:8080.
+x-backend: &backend
+  image: ${IMAGE_PREFIX:?Cần đặt IMAGE_PREFIX trong .env}-server:${IMAGE_TAG:-latest}
+  init: true
+  restart: unless-stopped
+  env_file:
+    - path: server/.env.server
+      required: false
+  environment: &backend-env
+    PORT: '4000'
+    BACKEND_COUNT: '3'
+    DATABASE_URL: postgresql://${POSTGRES_USERNAME}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB}?schema=public
+    REDIS_URL: redis://redis:6379
+    IOT_SIMULATOR_URL: http://iot-simulator:7081
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  nginx:
+    image: ${IMAGE_PREFIX}-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:8080:80'
+    depends_on:
+      - backend-1
+      - backend-2
+      - backend-3
+
+  migrate:
+    image: ${IMAGE_PREFIX}-server:${IMAGE_TAG:-latest}
+    command: ['npx', 'prisma', 'migrate', 'deploy']
+    env_file:
+      - path: server/.env.server
+        required: false
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USERNAME}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB}?schema=public
+    depends_on:
+      database:
+        condition: service_healthy
+
+  backend-1:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_ID: backend-1
+      ENABLE_WORKERS: 'true'
+
+  backend-2:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_ID: backend-2
+      ENABLE_WORKERS: 'false'
+
+  backend-3:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_ID: backend-3
+      ENABLE_WORKERS: 'false'
+
+  fake-azure:
+    image: ${IMAGE_PREFIX}-fake-azure:${IMAGE_TAG:-latest}
+    init: true
+    restart: unless-stopped
+    environment:
+      BACKEND_INGEST_URL: http://nginx/api/v1/tracking/ingest
+      TELEMETRY_INGEST_KEY: ${TELEMETRY_INGEST_KEY:?Cần đặt TELEMETRY_INGEST_KEY trong .env}
+    depends_on:
+      - nginx
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7080/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  iot-simulator:
+    image: ${IMAGE_PREFIX}-iot-simulator:${IMAGE_TAG:-latest}
+    init: true
+    restart: unless-stopped
+    environment:
+      FAKE_AZURE_URL: http://fake-azure:7080
+      SERVER_URL: http://nginx
+      OSRM_URL: ${OSRM_URL:-https://router.project-osrm.org}
+    depends_on:
+      fake-azure:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7081/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Không mở cổng Postgres/Redis ra ngoài; các container gọi nhau qua mạng nội bộ của Docker
+  database:
+    image: postgres:18-alpine
+    container_name: pg-18-alpine
+    restart: always
+    environment:
+      POSTGRES_USERNAME: ${POSTGRES_USERNAME}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USERNAME}", "-d", "${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  redis_data:
