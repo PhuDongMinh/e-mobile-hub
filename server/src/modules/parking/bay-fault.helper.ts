@@ -21,6 +21,7 @@ export interface BayFaultExecutionInput {
   now: Date;
   parkingRepo: IParkingRepository;
   chargingRepo: IChargingRepository;
+  minimumVehicleBatteryPercent?: number | undefined;
   onFleetInterrupted?: ((hubId: string, payload: unknown) => void) | undefined;
 }
 
@@ -41,7 +42,17 @@ function isChargerUsable(charger: ChargingPoint | null): charger is ChargingPoin
 export async function executeBayFaultReallocation(
   input: BayFaultExecutionInput
 ): Promise<BayFaultResolutionDto> {
-  const { slotId, chargerId, reason, now, parkingRepo, chargingRepo, onFleetInterrupted } = input;
+  const {
+    slotId,
+    chargerId,
+    reason,
+    now,
+    parkingRepo,
+    chargingRepo,
+    minimumVehicleBatteryPercent,
+    onFleetInterrupted,
+  } = input;
+  const thresholdPercent = minimumVehicleBatteryPercent ?? chargingPolicy.priorityBattery;
 
   let slot: ParkingSpace | null = null;
   let mountedCharger: ChargingPoint | null = null;
@@ -116,7 +127,7 @@ export async function executeBayFaultReallocation(
         finalBattery: currentSoc,
         totalEnergyKwh,
         nextVehicleStatus:
-          currentSoc >= chargingPolicy.priorityBattery
+          currentSoc >= thresholdPercent
             ? VehicleStatus.AVAILABLE
             : VehicleStatus.UNAVAILABLE,
         nextVehicleParkingSpaceId: null,

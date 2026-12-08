@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { isChargerOnline } from '@e-mobile-hub/shared/charging/policy';
 import { API_V1_ROUTES } from '@e-mobile-hub/shared/routes';
 import apiClient from './apiClient.js';
 import { fetchHubResources } from './hubService.js';
@@ -60,7 +61,7 @@ function demoResources() {
       const code = `CP-${pad(n)}-${pad(i + 1)}`;
       // Offline ports are planned works, except those an incident points at (all of HUB-07, CP-05-07).
       const faulted = h.id === 'HUB-07' || DEMO_INCIDENTS.some((x) => x.targetCode === code);
-      charging.push({ id: code, code, hubId: h.id, power: 22, connector: 'Type 2', status: online && !faulted ? 'OPERATIONAL' : faulted ? 'FAULTED' : 'MAINTENANCE', busy: online && i % 3 !== 2 });
+      charging.push({ id: code, code, hubId: h.id, power: 22, connector: 'Type 2', status: online && !faulted ? 'AVAILABLE' : faulted ? 'FAULTED' : 'MAINTENANCE', busy: online && i % 3 !== 2 });
     }
   });
   const incidents = DEMO_INCIDENTS.map((i) => ({ ...i, status: 'REPORTED' }));
@@ -141,7 +142,7 @@ export function buildNetwork(base, store) {
       parkingTotal: parking.length,
       parkingUsed: parking.filter((p) => p.status === 'OCCUPIED' || p.status === 'RESERVED').length,
       portsTotal: points.length,
-      portsOnline: points.filter((c) => c.status === 'OPERATIONAL').length,
+      portsOnline: points.filter((c) => isChargerOnline(c.status)).length,
       openIncidents: open.length,
     };
     return { ...summary, health: hubHealth(summary) };

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+// ADDED: Anchor default schedule window to accelerated simulation clock
+import { simNowMs } from '../../services/clockService.js';
 import { HubServiceMode } from '@e-mobile-hub/shared/domain/enum';
+import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import SearchBar from '../../components/SearchBar';
 import HubCard from '../../components/student/HubCard.jsx';
 import HubMap from '../../components/student/HubMap.jsx';
@@ -10,6 +13,7 @@ import Button from '../../components/ui/Button.jsx';
 import FilterChip from '../../components/ui/FilterChip.jsx';
 import Icon from '../../components/ui/Icon.jsx';
 import Toast from '../../components/ui/Toast.jsx';
+import useSocketRefresh from '../../hooks/useSocketRefresh.js';
 import {
   countLabel,
   distanceMeters,
@@ -39,7 +43,7 @@ const ROUTE_TABS = {
   dropoff: { label: 'Hubs near destination', missing: 'Search a destination to see drop-off hubs near it.' },
 };
 
-function defaultScheduleWindow(now = Date.now()) {
+function defaultScheduleWindow(now = simNowMs()) {
   const start = ceilTo(now + 10 * MINUTE, 15).getTime();
   return { start, end: start + 2 * HOUR };
 }
@@ -217,9 +221,9 @@ export default function UI03SearchVehicleHubPage() {
 
   // Fetch hubs only on mode change (vehicle uses now) or park/charge schedule change;
   // all point-to-hub distance calculations happen instantaneously on the client via Haversine.
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ silent = false } = {}) => {
     const id = ++requestId.current;
-    setStatus('loading');
+    if (!silent) setStatus('loading');
     try {
       const result = isVehicle
         ? await searchVehicleHubs()
@@ -228,13 +232,30 @@ export default function UI03SearchVehicleHubPage() {
       setHubs(result.hubs ?? []);
       setStatus('ready');
     } catch {
-      if (id === requestId.current) setStatus('error');
+      if (id === requestId.current && !silent) setStatus('error');
     }
   }, [isVehicle, mode, parkChargeWindow]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useSocketRefresh(
+    [
+      SOCKET_EVENTS.VEHICLE_STATUS_CHANGED,
+      SOCKET_EVENTS.HUB_RESOURCES_UPDATED,
+      SOCKET_EVENTS.RESERVATION_CREATED,
+      SOCKET_EVENTS.RESERVATION_CANCELLED,
+      SOCKET_EVENTS.TRIP_STARTED,
+      SOCKET_EVENTS.TRIP_COMPLETED,
+      SOCKET_EVENTS.PARKING_UPDATED,
+      SOCKET_EVENTS.CHARGING_UPDATED,
+      SOCKET_EVENTS.CHARGING_STATION_STATUS_CHANGED,
+      SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED,
+      SOCKET_EVENTS.CHARGING_POLICY_UPDATED,
+    ],
+    () => load({ silent: true })
+  );
 
   const hubsNearStart = useMemo(() => sortHubsByPoint(hubs, start), [hubs, start]);
   const hubsNearDest = useMemo(() => sortHubsByPoint(hubs, destination), [hubs, destination]);

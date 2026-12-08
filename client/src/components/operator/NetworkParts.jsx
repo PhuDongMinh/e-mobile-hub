@@ -2,8 +2,12 @@
 import { createPortal } from 'react-dom';
 import SoIcon from './SoIcon.jsx';
 
-export function Card({ className = '', children }) {
-  return <section className={`rounded-so-lg border border-so-border bg-white ${className}`}>{children}</section>;
+export function Card({ className = '', children, ...props }) {
+  return (
+    <section className={`rounded-so-lg border border-so-border bg-white ${className}`} {...props}>
+      {children}
+    </section>
+  );
 }
 
 // Button · Style × State: height 32, padding 12, radius md.
@@ -90,26 +94,37 @@ export function KpiStrip({ items }) {
   return (
     // CHANGED: responsive 2-col -> 4-col grid to prevent horizontal frame overflow
     <Card className="grid grid-cols-2 divide-x divide-y divide-so-border overflow-hidden lg:grid-cols-4 lg:divide-y-0">
-      {items.map((kpi) => (
-        <div key={kpi.label} className="flex min-w-0 items-center gap-3 px-4 py-2.5 xl:gap-4 xl:px-[18px]">
-          <p className="shrink-0 font-display text-[26px] leading-8 font-bold tracking-[-0.4px] tabular-nums xl:text-[28px]">
-            {kpi.value}
-            {kpi.of != null && <span className="ml-1 font-body text-xs font-normal tracking-normal text-so-text-secondary">{kpi.of}</span>}
-          </p>
-          <div className="min-w-0 text-[13px] leading-5">
-            <p className="truncate">{kpi.label}</p>
-            <p className={`truncate text-xs ${toneText(kpi.tone)}`}>{kpi.hint}</p>
-          </div>
-        </div>
-      ))}
+      {items.map((kpi) => {
+        // CHANGED: Support interactive KPI tiles (e.g. "Open incidents · see Incidents")
+        const Cell = kpi.onClick ? 'button' : 'div';
+        return (
+          <Cell
+            key={kpi.label}
+            type={kpi.onClick ? 'button' : undefined}
+            onClick={kpi.onClick}
+            className={`flex min-w-0 items-center gap-3 px-4 py-2.5 text-left xl:gap-4 xl:px-[18px] ${
+              kpi.onClick ? 'cursor-pointer transition-colors hover:bg-so-base' : ''
+            }`}
+          >
+            <p className="shrink-0 font-display text-[26px] leading-8 font-bold tracking-[-0.4px] tabular-nums xl:text-[28px]">
+              {kpi.value}
+              {kpi.of != null && <span className="ml-1 font-body text-xs font-normal tracking-normal text-so-text-secondary">{kpi.of}</span>}
+            </p>
+            <div className="min-w-0 text-[13px] leading-5">
+              <p className="truncate">{kpi.label}</p>
+              <p className={`truncate text-xs ${toneText(kpi.tone)} ${kpi.onClick ? 'underline-offset-2 hover:underline' : ''}`}>{kpi.hint}</p>
+            </div>
+          </Cell>
+        );
+      })}
     </Card>
   );
 }
 
 export function Tabs({ tabs, value, onChange, children }) {
   return (
-    // CHANGED: overflow-x-auto so tab bars never clip or widen the parent card
-    <div className="flex items-center gap-5 overflow-x-auto border-b border-so-border pr-3 pl-4">
+    // CHANGED: Use flex-wrap shrink-0 instead of overflow-x-auto so `-mb-px` never spawns a phantom vertical scrollbar on Windows
+    <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-b border-so-border pr-3 pl-4">
       {tabs.map((t) => {
         const active = t.id === value;
         return (

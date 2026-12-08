@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+// ADDED: Use shared accelerated systemClock for parking windows, grace periods & expiry sweeps
+import { systemClock } from '../../core/time/system-clock.js';
 import {
   ChargingPointStatus,
   ParkingReservationOrigin,
@@ -28,6 +30,7 @@ import {
   buildPaginationMeta,
   PaginatedResultDto,
 } from '../../core/utils/pagination.util.js';
+import { generateUniqueEntityCode } from '../../core/utils/code-generator.util.js';
 import {
   addMinutes,
   diffInMinutes,
@@ -40,6 +43,8 @@ import {
   subMinutes,
 } from '../../core/utils/time.util.js';
 import type { ChargingPoint } from '../charging/charging.model.js';
+import { resolveActivePolicyFromList } from '../charging/charging-policy.service.js';
+import type { IChargingPolicyRepository } from '../charging/repository/charging-policy.repo.js';
 import type { IChargingRepository } from '../charging/repository/charging.repo.js';
 import { executeBayFaultReallocation } from './bay-fault.helper.js';
 import {
@@ -68,7 +73,8 @@ import type { IParkingRepository } from './repository/parking.repo.js';
 export class ParkingService {
   constructor(
     private readonly parkingRepo: IParkingRepository,
-    private readonly chargingRepo: IChargingRepository
+    private readonly chargingRepo: IChargingRepository,
+    private readonly policyRepo?: IChargingPolicyRepository
   ) {}
 
   async listAllSpaces(hubId?: string): Promise<ParkingSpace[]> {
@@ -111,7 +117,7 @@ export class ParkingService {
   private validateTimeWindow(
     startTimeStr: string,
     endTimeStr: string,
-    now: Date = new Date(),
+    now: Date = systemClock.now(),
     maxDurationHours: number = parkingPolicy.maxDurationHours
   ): { startTime: Date; endTime: Date } {
     const startTime = this.parseParkingInstant(startTimeStr, 'startTime');
@@ -152,28 +158,11 @@ export class ParkingService {
   }
 
   private async generateUniqueBookingCode(): Promise<string> {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let code = '';
-    let isUnique = false;
-    let attempts = 0;
-
-    while (!isUnique && attempts < 10) {
-      attempts++;
-      let suffix = '';
-      const randomBytes = crypto.randomBytes(6);
-      for (let i = 0; i < 6; i++) {
-        const byte = randomBytes[i] ?? 0;
-        suffix += chars.charAt(byte % chars.length);
-      }
-      code = `PK-${suffix}`;
-
-      const existing = await this.parkingRepo.findReservationByCode(code);
-      if (!existing) {
-        isUnique = true;
-      }
-    }
-
-    return code;
+    return generateUniqueEntityCode({
+      prefix: 'PK',
+      length: 6,
+      exists: async (candidate) => Boolean(await this.parkingRepo.findReservationByCode(candidate)),
+    });
   }
 
   private async assertUserNotBlockedByNoShow(userId: string, now: Date): Promise<void> {
@@ -408,7 +397,7 @@ export class ParkingService {
    */
   async prepareChargingBooking(
     query: PrepareChargingQueryDto,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<PrepareChargingResponseDto> {
     const hub = await this.parkingRepo.findHubById(query.hubId);
     if (!hub) {
@@ -658,7 +647,7 @@ export class ParkingService {
 
     const { startTime, endTime } = this.validateTimeWindow(dto.startTime, dto.endTime);
 
-    const now = new Date();
+    const now = systemClock.now();
     await this.assertUserNotBlockedByNoShow(userId, now);
 
     const quota = await this.checkAdvanceQuota(hub.id, startTime, endTime);
@@ -796,7 +785,7 @@ export class ParkingService {
   async getReservationDetail(
     bookingCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ParkingReservationDetailDto> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -951,7 +940,7 @@ export class ParkingService {
   async checkIn(
     bookingCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ParkingReservationItemDto> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -1065,7 +1054,7 @@ export class ParkingService {
     bookingCode: string,
     dto: ExtendParkingRequestDto,
     actor?: AuthUserPayload,
-    _now: Date = new Date()
+    _now: Date = systemClock.now()
   ): Promise<{ bookingCode: string; newEndTime: string; message: string }> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -1179,7 +1168,7 @@ export class ParkingService {
     bookingCode: string,
     dto: ChangeParkingTimeRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<ParkingReservationItemDto> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -1482,7 +1471,7 @@ export class ParkingService {
   async cancelReservation(
     bookingCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<CancelParkingReservationResponseDto> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -1555,7 +1544,7 @@ export class ParkingService {
   async endParking(
     bookingCode: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<{ bookingCode: string; checkOutAt: string; message: string }> {
     const reservation = await this.parkingRepo.findReservationByCode(bookingCode);
     if (!reservation) {
@@ -1615,7 +1604,7 @@ export class ParkingService {
   }
 
   async sweepExpiredReservations(
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<SweepExpiredReservationsResponseDto> {
     const graceCutoff = subMinutes(now, parkingPolicy.arriveGraceMinutes);
     const expiredList = await this.parkingRepo.findExpiredReservations(graceCutoff);
@@ -1670,14 +1659,30 @@ export class ParkingService {
   async handleBayFault(
     slotId: string,
     dto?: BayFaultReportRequestDto,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<BayFaultResolutionDto> {
+    let minimumVehicleBatteryPercent: number | undefined;
+    if (this.policyRepo) {
+      const slot = await this.parkingRepo.findParkingSpaceById(slotId);
+      if (slot) {
+        const policies = await this.policyRepo.findAllPolicies();
+        if (policies.length > 0) {
+          minimumVehicleBatteryPercent = resolveActivePolicyFromList(
+            policies,
+            slot.hubId,
+            now
+          ).minimumVehicleBatteryPercent;
+        }
+      }
+    }
+
     return executeBayFaultReallocation({
       slotId,
       reason: dto?.reason,
       now,
       parkingRepo: this.parkingRepo,
       chargingRepo: this.chargingRepo,
+      minimumVehicleBatteryPercent,
       onFleetInterrupted: (hubId, payload) => {
         try {
           const bus = (globalThis as any).__EMH_EVENT_BUS__;

@@ -18,6 +18,8 @@ import {
 } from '../../core/errors/app.error.js';
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import { eventBus } from '../../core/events/EventBus.js';
+// ADDED: Use shared accelerated systemClock for incident timestamps
+import { systemClock } from '../../core/time/system-clock.js';
 import {
   CreateIncidentRequestDto,
   IncidentResponseDto,
@@ -90,7 +92,7 @@ export class IncidentService {
   async reportIncident(
     dto: CreateIncidentRequestDto,
     actor: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<IncidentResponseDto> {
     const normalizedType = String(dto.targetType || '').trim().toUpperCase();
     if (!SUPPORTED_STUDENT_TARGET_TYPES.has(normalizedType)) {
@@ -238,7 +240,7 @@ export class IncidentService {
     idOrCode: string,
     dto: UpdateIncidentRequestDto,
     actor: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<IncidentResponseDto> {
     if (
       actor.role !== Role.SYSTEM_OPERATOR &&

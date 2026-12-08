@@ -1,5 +1,5 @@
 import type { FetchRoute } from './osrm.client.ts';
-import type { IotEvent, Publish, VehicleTelemetryEvent } from './events.ts';
+import type { IotEvent, Publish, VehicleLockEvent, VehicleTelemetryEvent } from './events.ts';
 import { type LatLng, pointAt, type Route } from './geo.ts';
 
 /** Lệnh "picked up" backend gửi sang: xe nào, đi từ đâu tới đâu, pin đang bao nhiêu. */
@@ -102,6 +102,7 @@ export class VehicleSimulator {
           durationS: Math.round(route.durationS),
           path: route.points.map((p) => [p.lat, p.lng]),
         },
+        this.lockOf(trip, at, false),
         this.telemetryOf(trip, at),
       ]);
       this.active.set(tripId, trip);
@@ -134,6 +135,8 @@ export class VehicleSimulator {
 
       events.push(this.telemetryOf(trip, at));
       if (fraction >= 1) {
+        // Khóa xe trước khi báo tới nơi để backend lưu trạng thái khóa trước khi công bố ARRIVED
+        events.push(this.lockOf(trip, at, true));
         events.push({ type: 'trip.arrived', tripId: trip.input.tripId, vehicleId: trip.input.vehicleId, at });
         arrived.push(trip.input.tripId);
       }
@@ -181,6 +184,10 @@ export class VehicleSimulator {
       batterySoc: trip.batterySoc,
       progress: this.progressOf(trip),
     };
+  }
+
+  private lockOf(trip: ActiveTrip, at: string, isLocked: boolean): VehicleLockEvent {
+    return { type: 'vehicle.lock', tripId: trip.input.tripId, vehicleId: trip.input.vehicleId, at, isLocked };
   }
 
   private progressOf(trip: ActiveTrip): number {

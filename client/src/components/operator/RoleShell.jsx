@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-// ADDED: Import logout helper so Hub Operator & Maintenance can sign out from the sidebar
+// ADDED: Use real Socket.IO connection state & accelerated clock badge instead of static "synced 4s ago"
+import { useSocketConnected } from '../../app/providers/SocketProvider.jsx';
 import { logout } from '../../services/authService.js';
+import { useSimClock } from '../../services/clockService.js';
 import SoIcon from './SoIcon.jsx';
 
 function LogoutSvg() {
@@ -22,6 +24,8 @@ function LogoutSvg() {
 export default function RoleShell({ role, identity, nav, scope, searchPlaceholder, searchItems = [], user, notifications }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const socketConnected = useSocketConnected();
+  const simClock = useSimClock(1000);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -144,10 +148,16 @@ export default function RoleShell({ role, identity, nav, scope, searchPlaceholde
           </span>
           <h1 className="text-sm leading-5 font-semibold">{title}</h1>
           <span className="flex-1" />
+          {/* CHANGED: Show real Socket.IO status + live simulation clock badge when speed > 1x */}
           <span className="flex items-center gap-1.5 text-xs text-so-text-secondary">
-            <span className="size-2 rounded-full bg-so-available" />
-            Live · synced 4s ago
+            <span className={`size-2 rounded-full ${socketConnected ? 'bg-so-available' : 'bg-so-warning'}`} />
+            {socketConnected ? 'Live' : 'Syncing'}
           </span>
+          {simClock.speed > 1 && (
+            <span className="flex items-center gap-1 rounded-so-sm border border-so-warning/40 bg-so-warning-bg px-2 py-0.5 font-mono text-xs font-semibold text-so-warning tabular-nums">
+              {simClock.timeLabel} · {simClock.speed}x
+            </span>
+          )}
           {/* CHANGED: Wire interactive search input + instant results dropdown */}
           <div className="relative">
             <label className="flex h-8 w-[280px] items-center gap-2 rounded-so-md border border-so-border bg-so-base px-2.5 text-[13px] text-so-text-muted focus-within:border-so-text">

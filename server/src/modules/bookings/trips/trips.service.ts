@@ -5,7 +5,7 @@ import {
   TripErrorCode,
 } from '@e-mobile-hub/shared/domain/error-codes';
 import { AuthUserPayload } from '../../../core/auth/auth.middleware.js';
-import { chargingPolicy } from '../../../core/configs/config.js';
+import { chargingPolicy, config } from '../../../core/configs/config.js';
 import {
   BadRequestError,
   ForbiddenError,
@@ -13,7 +13,10 @@ import {
 } from '../../../core/errors/app.error.js';
 import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import { eventBus } from '../../../core/events/EventBus.js';
+// ADDED: Use shared accelerated systemClock for trip duration & return timestamps
+import { systemClock } from '../../../core/time/system-clock.js';
 import type { VehicleChargingHook } from '../../vehicles/vehicle.service.js';
+import type { Hub } from '../../hubs/hub.model.js';
 import { ITripRepository, TripRecord } from './repository/trips.repo.js';
 import {
   ActiveTripResponseDto,
@@ -49,6 +52,26 @@ function calculateDistanceKm(
   return Math.max(0.1, Math.round(elapsedMinutes * 0.1 * 10) / 10);
 }
 
+/** Khoảng cách (mét) giữa 2 toạ độ trên mặt cầu. */
+function haversineM(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(a));
+}
+
+/** Kết quả kiểm tra vị trí + khóa xe, dùng chung cho return-checks và confirmReturn. */
+interface ReturnEvaluation {
+  returnHub: Hub;
+  isPositionAvailable: boolean;
+  distanceToHubM: number | null;
+  isWithinReturnZone: boolean;
+  isVehicleLocked: boolean;
+}
+
 function toTripSummaryDto(trip: TripRecord): TripSummaryResponseDto {
   const durationMinutes = trip.endTime
     ? Math.max(
@@ -59,7 +82,7 @@ function toTripSummaryDto(trip: TripRecord): TripSummaryResponseDto {
       )
     : Math.max(
         0,
-        Math.floor((Date.now() - new Date(trip.startTime).getTime()) / 60000)
+        Math.floor((systemClock.nowMs() - new Date(trip.startTime).getTime()) / 60000)
       );
 
   const batteryUsed =
@@ -80,7 +103,7 @@ function toTripSummaryDto(trip: TripRecord): TripSummaryResponseDto {
       startTime: new Date(trip.startTime).toISOString(),
       endTime: trip.endTime
         ? new Date(trip.endTime).toISOString()
-        : new Date().toISOString(),
+        : systemClock.now().toISOString(),
     },
     summary: {
       durationMinutes,
@@ -106,15 +129,114 @@ function toTripSummaryDto(trip: TripRecord): TripSummaryResponseDto {
     distanceKm: trip.distanceKm,
     batteryUsed,
     startedAt: new Date(trip.startTime).getTime(),
-    endedAt: trip.endTime ? new Date(trip.endTime).getTime() : Date.now(),
+    endedAt: trip.endTime ? new Date(trip.endTime).getTime() : systemClock.nowMs(),
   };
 }
 
 export class TripsService {
   constructor(
     private readonly repo: ITripRepository,
-    private readonly chargingHook?: Pick<VehicleChargingHook, 'tryAutoChargeHubVehicle'>
+    private readonly chargingHook?: Pick<
+      VehicleChargingHook,
+      'tryAutoChargeHubVehicle' | 'getHubMinimumBatteryPercent' | 'getTripAutoChargingSummary'
+    >,
+    private readonly returnZoneRadiusM: number = config.tracking.returnZoneRadiusM
   ) {}
+
+  /**
+   * Chỉ được trả xe tại hub đích của chuyến. Vị trí lấy từ dòng telemetry mới nhất của chuyến
+   * (không dùng trạng thái in-memory của TrackingService); khóa lấy từ Vehicle.isLocked.
+   */
+  private async evaluateReturn(
+    trip: TripRecord,
+    requestedHubId?: string
+  ): Promise<ReturnEvaluation> {
+    const destinationHubId = trip.endHubId || trip.reservation?.destinationHubId || null;
+    if (!destinationHubId) {
+      throw new BadRequestError(
+        'Trip has no destination hub, so it cannot be returned.',
+        TripErrorCode.RETURN_HUB_NOT_FOUND
+      );
+    }
+
+    const targetHubId = requestedHubId || destinationHubId;
+    const returnHub = await this.repo.findHubById(targetHubId);
+    if (!returnHub) {
+      throw new NotFoundError(
+        `Return Hub '${targetHubId}' not found`,
+        HubErrorCode.HUB_NOT_FOUND
+      );
+    }
+    if (returnHub.id !== destinationHubId) {
+      throw new BadRequestError(
+        `Vehicle can only be returned at the trip's destination hub '${destinationHubId}'.`,
+        TripErrorCode.WRONG_RETURN_HUB,
+        { destinationHubId, requestedHubId: returnHub.id }
+      );
+    }
+
+    const vehicleId = trip.vehicleId ?? trip.reservation?.vehicleId ?? null;
+    const [position, locked] = vehicleId
+      ? await Promise.all([
+          this.repo.findLatestTripPosition(trip.id, vehicleId),
+          this.repo.findVehicleLockState(vehicleId),
+        ])
+      : [null, null];
+
+    const distanceToHubM = position
+      ? Math.round(
+          haversineM(position.latitude, position.longitude, returnHub.latitude, returnHub.longitude) * 10
+        ) / 10
+      : null;
+
+    return {
+      returnHub,
+      isPositionAvailable: position !== null,
+      distanceToHubM,
+      isWithinReturnZone: distanceToHubM !== null && distanceToHubM <= this.returnZoneRadiusM,
+      isVehicleLocked: locked === true,
+    };
+  }
+
+  private computeReturnMetrics(
+    trip: TripRecord,
+    returnHub: { latitude: number; longitude: number },
+    now: Date,
+    explicitEndBatterySoc?: number
+  ) {
+    const elapsedMinutes = Math.max(
+      1,
+      Math.round((now.getTime() - new Date(trip.startTime).getTime()) / 60000)
+    );
+    const distanceKm = calculateDistanceKm(
+      trip.startHub?.latitude,
+      trip.startHub?.longitude,
+      returnHub.latitude,
+      returnHub.longitude,
+      elapsedMinutes
+    );
+
+    const maxRangeKm =
+      trip.vehicle?.vehicleType?.maxRangeKm && trip.vehicle.vehicleType.maxRangeKm > 0
+        ? trip.vehicle.vehicleType.maxRangeKm
+        : 50;
+    const distanceBatteryUsed = Math.round((distanceKm / maxRangeKm) * 100);
+    const timeBatteryUsed = Math.round(elapsedMinutes / 2);
+    const calculatedBatteryUsed = Math.min(
+      trip.startBatterySoc,
+      Math.max(2, distanceBatteryUsed, timeBatteryUsed)
+    );
+    const simulatedSoc =
+      explicitEndBatterySoc !== undefined && Number.isFinite(Number(explicitEndBatterySoc))
+        ? Math.max(4, Math.min(100, Math.round(Number(explicitEndBatterySoc))))
+        : undefined;
+    const endBatterySoc =
+      simulatedSoc !== undefined
+        ? simulatedSoc
+        : Math.max(5, Math.round(trip.startBatterySoc - calculatedBatteryUsed));
+
+    return { elapsedMinutes, distanceKm, endBatterySoc };
+  }
 
   private assertTripOwnership(trip: TripRecord, actor?: AuthUserPayload): void {
     if (actor?.role === Role.STUDENT && trip.userId && trip.userId !== actor.id) {
@@ -135,7 +257,7 @@ export class TripsService {
 
     const elapsedMinutes = Math.max(
       0,
-      Math.floor((Date.now() - new Date(trip.startTime).getTime()) / 60000)
+      Math.floor((systemClock.nowMs() - new Date(trip.startTime).getTime()) / 60000)
     );
     const batteryUsed = Math.round(elapsedMinutes / 2);
     const currentBattery = Math.max(5, Math.round((trip.startBatterySoc ?? 100) - batteryUsed));
@@ -209,7 +331,28 @@ export class TripsService {
       );
     }
     this.assertTripOwnership(trip, actor);
-    return toTripSummaryDto(trip);
+    const summary = toTripSummaryDto(trip);
+    if (
+      trip.status === TripStatus.COMPLETED &&
+      trip.vehicleId &&
+      trip.endHubId &&
+      this.chargingHook?.getTripAutoChargingSummary
+    ) {
+      try {
+        const autoCharging = await this.chargingHook.getTripAutoChargingSummary(
+          trip.vehicleId,
+          trip.endHubId,
+          trip.endBatterySoc ?? 0,
+          trip.endTime ? new Date(trip.endTime) : systemClock.now()
+        );
+        if (autoCharging) {
+          return { ...summary, autoCharging };
+        }
+      } catch {
+        // Non-fatal hydration fallback
+      }
+    }
+    return summary;
   }
 
   async checkReturnConditions(
@@ -233,34 +376,39 @@ export class TripsService {
       );
     }
 
-    const targetHubId =
-      requestedHubId ||
-      trip.endHubId ||
-      trip.reservation?.destinationHubId ||
-      trip.startHubId;
+    const {
+      returnHub,
+      isPositionAvailable,
+      distanceToHubM,
+      isWithinReturnZone,
+      isVehicleLocked,
+    } = await this.evaluateReturn(trip, requestedHubId);
 
-    const returnHub = await this.repo.findHubById(targetHubId);
-    if (!returnHub) {
-      throw new NotFoundError(
-        `Return Hub '${targetHubId}' not found`,
-        HubErrorCode.HUB_NOT_FOUND
-      );
-    }
+    const now = systemClock.now();
+    const { endBatterySoc } = this.computeReturnMetrics(trip, returnHub, now);
+    const minBattery =
+      (await this.chargingHook?.getHubMinimumBatteryPercent?.(returnHub.id, now)) ??
+      chargingPolicy.priorityBattery;
+    const preferCharger = endBatterySoc < minBattery;
 
     const [availableBays, allHubs] = await Promise.all([
-      this.repo.findAvailableReturnSpaces(returnHub.id, trip.vehicle?.vehicleType?.category),
+      this.repo.findAvailableReturnSpaces(returnHub.id, trip.vehicle?.vehicleType?.category, {
+        preferCharger,
+      }),
       this.repo.listActiveHubs(),
     ]);
 
-    const isWithinReturnZone = true;
     const isParkingSpaceAvailable = availableBays.length > 0;
     const assignedParkingSlot = isParkingSpaceAvailable ? availableBays[0]!.slotNumber : null;
     const assignedParkingSpaceId = isParkingSpaceAvailable ? availableBays[0]!.id : null;
-    const isVehicleLocked = true;
+    // Không có vị trí => isWithinReturnZone = false nên không bao giờ sẵn sàng trả xe
     const isReadyToReturn = isWithinReturnZone && isParkingSpaceAvailable && isVehicleLocked;
 
     return {
       isWithinReturnZone,
+      isPositionAvailable,
+      distanceToHubM,
+      returnZoneRadiusM: this.returnZoneRadiusM,
       returnHubId: returnHub.id,
       returnHubName: returnHub.name,
       isParkingSpaceAvailable,
@@ -281,7 +429,7 @@ export class TripsService {
     tripId: string,
     dto: ConfirmReturnRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<TripSummaryResponseDto> {
     const trip = await this.repo.findByIdDetailed(tripId);
     if (!trip) {
@@ -299,44 +447,35 @@ export class TripsService {
       );
     }
 
-    const returnHub = await this.repo.findHubById(dto.returnHubId);
-    if (!returnHub) {
-      throw new NotFoundError(
-        `Return Hub with ID '${dto.returnHubId}' not found`,
-        HubErrorCode.HUB_NOT_FOUND
+    // Chạy lại đúng các kiểm tra của return-checks phía server; không tin kết quả client gửi lên
+    const { returnHub, isPositionAvailable, distanceToHubM, isWithinReturnZone, isVehicleLocked } =
+      await this.evaluateReturn(trip, dto.returnHubId);
+    if (!isWithinReturnZone) {
+      throw new BadRequestError(
+        isPositionAvailable
+          ? `Vehicle is ${distanceToHubM} m from ${returnHub.name}; it must be within ${this.returnZoneRadiusM} m to return.`
+          : 'Vehicle position is unavailable for this trip; it cannot be returned yet.',
+        TripErrorCode.OUTSIDE_RETURN_ZONE,
+        { isPositionAvailable, distanceToHubM, returnZoneRadiusM: this.returnZoneRadiusM }
+      );
+    }
+    if (!isVehicleLocked) {
+      throw new BadRequestError(
+        'Vehicle is not locked. Lock the vehicle before returning it.',
+        TripErrorCode.VEHICLE_NOT_LOCKED
       );
     }
 
-    const elapsedMinutes = Math.max(
-      1,
-      Math.round((now.getTime() - new Date(trip.startTime).getTime()) / 60000)
+    const { distanceKm, endBatterySoc } = this.computeReturnMetrics(
+      trip,
+      returnHub,
+      now,
+      dto.endBatterySoc
     );
-    const distanceKm = calculateDistanceKm(
-      trip.startHub?.latitude,
-      trip.startHub?.longitude,
-      returnHub.latitude,
-      returnHub.longitude,
-      elapsedMinutes
-    );
-
-    const maxRangeKm =
-      trip.vehicle?.vehicleType?.maxRangeKm && trip.vehicle.vehicleType.maxRangeKm > 0
-        ? trip.vehicle.vehicleType.maxRangeKm
-        : 50;
-    const distanceBatteryUsed = Math.round((distanceKm / maxRangeKm) * 100);
-    const timeBatteryUsed = Math.round(elapsedMinutes / 2);
-    const calculatedBatteryUsed = Math.min(
-      trip.startBatterySoc,
-      Math.max(2, distanceBatteryUsed, timeBatteryUsed)
-    );
-    const simulatedSoc =
-      dto.endBatterySoc !== undefined && Number.isFinite(Number(dto.endBatterySoc))
-        ? Math.max(4, Math.min(100, Math.round(Number(dto.endBatterySoc))))
-        : undefined;
-    const endBatterySoc =
-      simulatedSoc !== undefined
-        ? simulatedSoc
-        : Math.max(5, Math.round(trip.startBatterySoc - calculatedBatteryUsed));
+    const minBattery =
+      (await this.chargingHook?.getHubMinimumBatteryPercent?.(returnHub.id, now)) ??
+      chargingPolicy.priorityBattery;
+    const preferCharger = endBatterySoc < minBattery;
 
     const vehicleId = trip.vehicleId ?? trip.reservation?.vehicleId;
     if (!vehicleId) {
@@ -352,6 +491,7 @@ export class TripsService {
       vehicleId,
       returnHubId: returnHub.id,
       preferredSpaceId: dto.parkingSpaceId || dto.parkingSlot,
+      preferCharger,
       endTime: now,
       distanceKm,
       endBatterySoc,

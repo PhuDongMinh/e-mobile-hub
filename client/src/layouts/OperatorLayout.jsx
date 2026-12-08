@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-// ADDED: Show real-time Socket.IO connection state, live notifications, and Logout button in System Operator workspace
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+// ADDED: Show real-time Socket.IO connection state, live notifications, Logout button & Role Guard
 import { useSocketConnected } from '../app/providers/SocketProvider.jsx';
 import { APP_ROUTES } from '../app/routes.js';
 import SoIcon from '../components/operator/SoIcon.jsx';
-import { getSession, logout } from '../services/authService.js';
+import { getSession, HOME_BY_ROLE, logout } from '../services/authService.js';
+import { useSimClock } from '../services/clockService.js';
 import { useNetwork } from '../services/networkService.js';
 import { patch, useSoStore } from '../services/soStore.js';
 
@@ -55,12 +56,14 @@ export default function OperatorLayout() {
   const network = useNetwork();
   const store = useSoStore();
   const [notifOpen, setNotifOpen] = useState(false);
+  const simClock = useSimClock(1000);
   // ADDED: Live top-bar search state & `/` hotkey for System Operator
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const searchRef = useRef(null);
   const title = TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1] ?? 'Operations';
-  const sessionUser = getSession()?.user;
+  const session = getSession();
+  const sessionUser = session?.user;
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -164,6 +167,14 @@ export default function OperatorLayout() {
     navigate('/login', { replace: true });
   };
 
+  // ADDED: Role Guard — redirect unauthenticated or non-SYSTEM_OPERATOR sessions
+  if (!session?.token) {
+    return <Navigate to="/login" replace />;
+  }
+  if (sessionUser?.role && sessionUser.role !== 'SYSTEM_OPERATOR') {
+    return <Navigate to={HOME_BY_ROLE[sessionUser.role] ?? '/login'} replace />;
+  }
+
   return (
     // CHANGED: overflow-hidden prevents outer horizontal scrollbar when children animate or resize
     <div className="flex h-screen overflow-hidden bg-so-base font-body text-so-text">
@@ -240,6 +251,17 @@ export default function OperatorLayout() {
             <span className={`size-2 rounded-full ${socketConnected ? 'bg-so-available' : 'bg-so-warning'}`} />
             {socketConnected ? 'Live' : 'Syncing'}
           </span>
+          {/* Read-only warning while the backend clock is accelerated. Speed is controlled by
+              `npm run clock` (debug script), not from the UI. */}
+          {simClock.speed > 1 && (
+            <span
+              title="Backend simulation clock is accelerated (change with `npm run clock -- 1`)"
+              className="flex h-8 items-center gap-1.5 rounded-so-md border border-so-warning/40 bg-so-warning-bg px-2.5 text-xs font-medium text-so-warning"
+            >
+              <span className="font-mono tabular-nums">{simClock.timeLabel}</span>
+              <span className="rounded bg-white/80 px-1 py-px text-[11px] font-semibold">{simClock.speed}x</span>
+            </span>
+          )}
           {/* CHANGED: Wire interactive search input + instant results dropdown */}
           <div className="relative hidden md:block">
             <label className="flex h-8 w-[200px] items-center gap-2 rounded-so-md border border-so-border bg-so-base px-2.5 text-[13px] text-so-text-muted focus-within:border-so-text xl:w-[280px]">

@@ -96,23 +96,43 @@ export class TrackingService {
 
   /**
    * Xử lý một lô event theo đúng thứ tự; event sai định dạng bị bỏ qua và được đếm vào `rejected`.
-   * Lô event được gửi sang các backend khác (qua Redis) để trạng thái trong RAM giống nhau;
+   * ARRIVED chỉ được công bố sau khi telemetry và trạng thái khóa của cả lô đã lưu xong.
+   * Lô event được gửi sang các backend khác (qua Redis) sau khi đã lưu, để trạng thái trong RAM giống nhau;
    * chỉ backend nhận request mới ghi DB.
    */
   async ingest(events: unknown[]): Promise<IngestResult> {
-    const { rows, rejected } = this.applyEvents(events);
-    if (events.length > rejected) this.publish(events);
+    const { rows, locks, arrivals, rejected } = this.applyEvents(events);
     await this.repo.insertTelemetry(rows);
+    // Khóa/mở khóa áp dụng tuần tự theo đúng thứ tự trong lô
+    for (const lock of locks) await this.repo.setVehicleLock(lock.vehicleId, lock.isLocked);
+    // Chỉ sau khi đã lưu: student agent thấy ARRIVED (ở bất kỳ backend nào) thì vị trí cuối và trạng thái khóa đã có trong DB
+    this.markArrived(arrivals);
+    if (events.length > rejected) this.publish(events);
     return { accepted: events.length - rejected, rejected };
   }
 
   /** Nhận lô event do backend khác đã ingest: chỉ cập nhật trạng thái trong RAM, không ghi DB. */
   applyPeerEvents(events: unknown): void {
-    if (Array.isArray(events)) this.applyEvents(events);
+    if (Array.isArray(events)) this.markArrived(this.applyEvents(events).arrivals);
   }
 
-  private applyEvents(events: unknown[]): { rows: TelemetryRow[]; rejected: number } {
+  private markArrived(arrivals: { tripId: string; at: string }[]): void {
+    for (const { tripId, at } of arrivals) {
+      this.active.delete(tripId);
+      this.arrived.set(tripId, at);
+      if (this.arrived.size > MAX_ARRIVED) this.arrived.delete(this.arrived.keys().next().value!);
+    }
+  }
+
+  private applyEvents(events: unknown[]): {
+    rows: TelemetryRow[];
+    locks: { vehicleId: string; isLocked: boolean }[];
+    arrivals: { tripId: string; at: string }[];
+    rejected: number;
+  } {
     const rows: TelemetryRow[] = [];
+    const locks: { vehicleId: string; isLocked: boolean }[] = [];
+    const arrivals: { tripId: string; at: string }[] = [];
     let rejected = 0;
 
     for (const raw of events) {
@@ -160,16 +180,16 @@ export class TrackingService {
           speedKmh: e.speedKmh,
           currentBatterySoc: e.batterySoc,
         });
+      } else if (e.type === 'vehicle.lock' && typeof e.isLocked === 'boolean') {
+        locks.push({ vehicleId: e.vehicleId, isLocked: e.isLocked });
       } else if (e.type === 'trip.arrived') {
-        this.active.delete(e.tripId);
-        this.arrived.set(e.tripId, at.toISOString());
-        if (this.arrived.size > MAX_ARRIVED) this.arrived.delete(this.arrived.keys().next().value!);
+        arrivals.push({ tripId: e.tripId, at: at.toISOString() });
       } else {
         rejected++;
       }
     }
 
-    return { rows, rejected };
+    return { rows, locks, arrivals, rejected };
   }
 
   list(): TrackedTripDto[] {

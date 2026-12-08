@@ -39,19 +39,20 @@ test('pointAt interpolates along the route', () => {
   assert.deepEqual(pointAt(r, 1e9), B);
 });
 
-test('start publishes trip.started with the path, then a first telemetry at the start hub', async () => {
+test('start publishes trip.started with the path, unlocks the vehicle, then a first telemetry at the start hub', async () => {
   const { simulator, sent } = setup();
   await simulator.start(input);
 
   assert.equal(sent.length, 1);
-  const [started, first] = sent[0]!;
+  const [started, unlock, first] = sent[0]!;
   assert.ok(started?.type === 'trip.started');
   assert.deepEqual(started.path, [[A.lat, A.lng], [B.lat, B.lng]]);
+  assert.deepEqual(unlock, { type: 'vehicle.lock', tripId: 'trip-1', vehicleId: 'vehicle-1', at: started.at, isLocked: false });
   assert.ok(first?.type === 'vehicle.telemetry');
   assert.equal(first.lat, A.lat);
 });
 
-test('tick moves the vehicle, drains battery, then sends trip.arrived', async () => {
+test('tick moves the vehicle, drains battery, then locks the vehicle and sends trip.arrived', async () => {
   const { simulator, sent, setClock } = setup();
   await simulator.start(input);
 
@@ -65,8 +66,11 @@ test('tick moves the vehicle, drains battery, then sends trip.arrived', async ()
   assert.ok(Math.abs(mid.progress - 0.5) < 1e-6);
 
   setClock(120_000);
-  assert.deepEqual(await simulator.tick(), { sent: 2, arrived: ['trip-1'] });
-  assert.deepEqual(sent[2]!.map((e) => e.type), ['vehicle.telemetry', 'trip.arrived']);
+  assert.deepEqual(await simulator.tick(), { sent: 3, arrived: ['trip-1'] });
+  assert.deepEqual(sent[2]!.map((e) => e.type), ['vehicle.telemetry', 'vehicle.lock', 'trip.arrived']);
+  const [last, lock] = sent[2]!;
+  assert.ok(last?.type === 'vehicle.telemetry' && last.lat === B.lat && last.lng === B.lng);
+  assert.ok(lock?.type === 'vehicle.lock' && lock.isLocked === true && lock.vehicleId === 'vehicle-1');
   assert.equal(simulator.list().length, 0);
   assert.deepEqual(await simulator.tick(), { sent: 0, arrived: [] });
 });

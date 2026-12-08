@@ -29,6 +29,12 @@ export interface ActiveTripResponseDto {
 
 export interface ReturnChecksResponseDto {
   isWithinReturnZone: boolean;
+  /** false khi chuyến chưa có dòng telemetry nào (IoT không chạy / hỏng); khi đó không được trả xe. */
+  isPositionAvailable: boolean;
+  /** Khoảng cách (m) từ vị trí telemetry mới nhất tới hub đích; null khi không có vị trí. */
+  distanceToHubM: number | null;
+  /** Bán kính vùng trả xe (m) đang áp dụng. */
+  returnZoneRadiusM: number;
   returnHubId: string;
   returnHubName: string;
   isParkingSpaceAvailable: boolean;

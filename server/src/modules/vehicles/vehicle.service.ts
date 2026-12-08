@@ -11,7 +11,8 @@ import {
   SystemErrorCode,
 } from '@e-mobile-hub/shared/domain/error-codes';
 import { AuthUserPayload } from '../../core/auth/auth.middleware.js';
-import { chargingPolicy } from '../../core/configs/config.js';
+// ADDED: Use shared accelerated systemClock for vehicle hold/pickup business time
+import { systemClock } from '../../core/time/system-clock.js';
 import {
   BadRequestError,
   ConflictError,
@@ -63,6 +64,13 @@ export interface VehicleChargingHook {
     vehicleId: string,
     now?: Date
   ): Promise<{ interrupted: boolean; sessionId?: string }>;
+  getHubMinimumBatteryPercent?(hubId: string, now?: Date): Promise<number>;
+  getTripAutoChargingSummary?(
+    vehicleId: string,
+    hubId: string,
+    endBatterySoc: number,
+    tripEndTime: Date
+  ): Promise<any>;
 }
 
 const VEHICLE_HOLD_MINUTES = 15;
@@ -84,11 +92,16 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
 export function estimateRouteBatteryRequirement(
   pickupHub: Hub | null | undefined,
   destinationHub: Hub | null | undefined,
-  maxRangeKm: number = 50
-): { estimatedDistanceKm: number; requiredBatterySoc: number } {
+  maxRangeKm: number = 50,
+  policyMinBatteryPercent: number = MIN_PICKUP_BATTERY_PCT
+): { estimatedDistanceKm: number; estimatedBatteryUsedPct: number; requiredBatterySoc: number } {
   const safeRangeKm = maxRangeKm > 0 ? maxRangeKm : 50;
+  const effectiveFloorPct = Math.max(
+    MIN_PICKUP_BATTERY_PCT,
+    Math.min(100, Math.round(policyMinBatteryPercent))
+  );
   if (!pickupHub || !destinationHub) {
-    return { estimatedDistanceKm: 1, requiredBatterySoc: MIN_PICKUP_BATTERY_PCT };
+    return { estimatedDistanceKm: 1, estimatedBatteryUsedPct: 2, requiredBatterySoc: effectiveFloorPct };
   }
   const straightKm = haversineKm(
     pickupHub.latitude,
@@ -98,11 +111,12 @@ export function estimateRouteBatteryRequirement(
   );
   const estimatedDistanceKm = Math.max(0.5, Number((straightKm * 1.3).toFixed(2)));
   const tripPct = Math.ceil((estimatedDistanceKm / safeRangeKm) * 100);
+  const estimatedBatteryUsedPct = Math.max(2, tripPct);
   const requiredBatterySoc = Math.max(
-    MIN_PICKUP_BATTERY_PCT,
+    effectiveFloorPct,
     Math.min(95, tripPct + BATTERY_SAFETY_MARGIN_PCT)
   );
-  return { estimatedDistanceKm, requiredBatterySoc };
+  return { estimatedDistanceKm, estimatedBatteryUsedPct, requiredBatterySoc };
 }
 
 function toVehicleDto(v: VehicleRecord): VehicleDto {
@@ -207,7 +221,7 @@ export class VehicleService {
     idOrCode: string,
     destinationHubId?: string
   ): Promise<VehicleDetailDto> {
-    await this.vehicleRepo.expireStaleVehicleHolds(new Date());
+    await this.vehicleRepo.expireStaleVehicleHolds(systemClock.now());
     const vehicle = await this.vehicleRepo.findByIdOrCode(idOrCode);
     if (!vehicle) {
       throw new NotFoundError(
@@ -222,17 +236,19 @@ export class VehicleService {
     if (destinationHubId && vehicle.currentHub) {
       const destHub = await this.vehicleRepo.findHubById(destinationHubId);
       if (destHub) {
-        const { estimatedDistanceKm, requiredBatterySoc } = estimateRouteBatteryRequirement(
-          vehicle.currentHub,
-          destHub,
-          vehicle.vehicleType?.maxRangeKm ?? 50
-        );
+        const { estimatedDistanceKm, estimatedBatteryUsedPct, requiredBatterySoc } =
+          estimateRouteBatteryRequirement(
+            vehicle.currentHub,
+            destHub,
+            vehicle.vehicleType?.maxRangeKm ?? 50
+          );
         tripEstimate = {
           pickupHubId: vehicle.currentHub.id,
           pickupHubName: vehicle.currentHub.name,
           destinationHubId: destHub.id,
           destinationHubName: destHub.name,
           estimatedDistanceKm,
+          estimatedBatteryUsedPct,
           requiredBatterySoc,
           isBatterySufficient: vehicle.currentBatterySoc >= requiredBatterySoc,
         };
@@ -251,7 +267,7 @@ export class VehicleService {
   async relocateVehicles(
     dto: RelocateVehiclesRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<RelocateVehiclesResponseDto> {
     if (!Array.isArray(dto.vehicleIds) || dto.vehicleIds.length === 0) {
       throw new BadRequestError(
@@ -292,7 +308,7 @@ export class VehicleService {
     const results: RelocateVehiclesResponseDto['vehicles'] = [];
     for (const v of relocated) {
       let autoChargeTriggered = false;
-      if (v.currentBatterySoc < chargingPolicy.priorityBattery && this.chargingHook) {
+      if (this.chargingHook) {
         const hookRes = await this.chargingHook.tryAutoChargeHubVehicle(v.id, targetHub.id, now);
         autoChargeTriggered = hookRes.queued;
       }
@@ -323,7 +339,7 @@ export class VehicleService {
   async reserveVehicle(
     dto: CreateVehicleReservationRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<VehicleReservationItemDto> {
     const userId = actor?.id ?? dto.userId;
     if (!userId || !dto.vehicleId || !dto.pickupHubId || !dto.destinationHubId) {
@@ -381,10 +397,15 @@ export class VehicleService {
       );
     }
 
+    const policyMinPct = this.chargingHook?.getHubMinimumBatteryPercent
+      ? await this.chargingHook.getHubMinimumBatteryPercent(pickupHub.id, now)
+      : MIN_PICKUP_BATTERY_PCT;
+
     const { requiredBatterySoc } = estimateRouteBatteryRequirement(
       pickupHub,
       destinationHub,
-      vehicle.vehicleType?.maxRangeKm ?? 50
+      vehicle.vehicleType?.maxRangeKm ?? 50,
+      policyMinPct
     );
     if (vehicle.currentBatterySoc < requiredBatterySoc) {
       throw new BadRequestError(
@@ -420,7 +441,7 @@ export class VehicleService {
       page?: number | undefined;
       limit?: number | undefined;
     } = {},
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<VehicleReservationItemDto[] | PaginatedResultDto<VehicleReservationItemDto>> {
     await this.vehicleRepo.expireStaleVehicleHolds(now);
 
@@ -466,7 +487,7 @@ export class VehicleService {
   async getVehicleReservationDetail(
     reservationId: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<VehicleReservationItemDto> {
     await this.vehicleRepo.expireStaleVehicleHolds(now);
     const reservation = await this.vehicleRepo.findReservationById(reservationId);
@@ -491,7 +512,7 @@ export class VehicleService {
   async cancelVehicleReservation(
     reservationId: string,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<CancelVehicleReservationResponseDto> {
     const reservation = await this.vehicleRepo.findReservationById(reservationId);
     if (!reservation) {
@@ -549,7 +570,7 @@ export class VehicleService {
   async pickupVehicle(
     dto: PickupVehicleRequestDto,
     actor?: AuthUserPayload,
-    now: Date = new Date()
+    now: Date = systemClock.now()
   ): Promise<PickupVehicleResponseDto> {
     const userId = actor?.id ?? dto.userId;
     if (!userId) {
@@ -647,6 +668,15 @@ export class VehicleService {
         ReservationErrorCode.VEHICLE_UNDER_MAINTENANCE
       );
     }
+    if (
+      vehicle.status === VehicleStatus.CHARGING ||
+      vehicle.status === VehicleStatus.UNAVAILABLE
+    ) {
+      throw new ConflictError(
+        `Vehicle ${vehicle.code} is currently ${vehicle.status} for fleet recharging and cannot be picked up.`,
+        ReservationErrorCode.VEHICLE_NOT_AVAILABLE
+      );
+    }
     if (vehicle.status === VehicleStatus.RESERVED && !reservation) {
       throw new ConflictError(
         'Vehicle is reserved by another student',
@@ -676,10 +706,15 @@ export class VehicleService {
       );
     }
 
+    const policyMinPct = this.chargingHook?.getHubMinimumBatteryPercent
+      ? await this.chargingHook.getHubMinimumBatteryPercent(pickupHub.id, now)
+      : MIN_PICKUP_BATTERY_PCT;
+
     const { requiredBatterySoc } = estimateRouteBatteryRequirement(
       reservation && destinationSameAsPickupCheck(pickupHub.id, destHub.id) ? null : pickupHub,
       reservation && destinationSameAsPickupCheck(pickupHub.id, destHub.id) ? null : destHub,
-      vehicle.vehicleType?.maxRangeKm ?? 50
+      vehicle.vehicleType?.maxRangeKm ?? 50,
+      policyMinPct
     );
     if (vehicle.currentBatterySoc < requiredBatterySoc) {
       throw new BadRequestError(
@@ -697,7 +732,7 @@ export class VehicleService {
 
     const expectedStatuses: VehicleStatus[] = reservation
       ? [VehicleStatus.RESERVED, VehicleStatus.AVAILABLE]
-      : [VehicleStatus.AVAILABLE, VehicleStatus.CHARGING, VehicleStatus.UNAVAILABLE];
+      : [VehicleStatus.AVAILABLE];
 
     const refreshedVehicle = await this.vehicleRepo.findByIdOrCode(vehicle.id);
     const { reservation: checkedInRes, trip } = await this.vehicleRepo.pickupVehicleTx({

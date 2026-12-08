@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { HubServiceMode } from '@e-mobile-hub/shared/domain/enum';
+import { SOCKET_EVENTS } from '@e-mobile-hub/shared/events';
 import StudentTopBar from '../../components/student/StudentTopBar.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Icon from '../../components/ui/Icon.jsx';
 import StatusBadge from '../../components/ui/StatusBadge.jsx';
 import Toast from '../../components/ui/Toast.jsx';
+import useSocketRefresh from '../../hooks/useSocketRefresh.js';
 import {
   countLabel,
   fetchHubParkingChargingDetail,
@@ -81,19 +83,32 @@ export default function UI03HubParkingChargingPage() {
   const [data, setData] = useState(null);
   const [status, setStatus] = useState('loading');
 
-  const load = useCallback(async () => {
-    setStatus('loading');
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setStatus('loading');
     try {
       setData(await fetchHubParkingChargingDetail(id, selectedWindow));
       setStatus('ready');
     } catch {
-      setStatus('error');
+      if (!silent) setStatus('error');
     }
   }, [id, selectedWindow]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useSocketRefresh(
+    [
+      SOCKET_EVENTS.PARKING_UPDATED,
+      SOCKET_EVENTS.CHARGING_UPDATED,
+      SOCKET_EVENTS.CHARGING_STATION_STATUS_CHANGED,
+      SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED,
+      SOCKET_EVENTS.HUB_RESOURCES_UPDATED,
+      SOCKET_EVENTS.RESERVATION_CREATED,
+      SOCKET_EVENTS.RESERVATION_CANCELLED,
+    ],
+    () => load({ silent: true })
+  );
 
   const hub = data?.hub;
   const parkingSummary = data?.parkingSummary;

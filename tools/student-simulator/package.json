@@ -13,6 +13,7 @@
     "scale": "k6 run scenarios/mixed.ts -e SIM_PROFILE=ladder -e SIM_CONFIG=../config/scale/users-5.json",
     "ladder": "k6 run scenarios/mixed.ts -e SIM_PROFILE=ladder -e SIM_CONFIG=../config/load-ladder.json",
     "report": "node --import tsx scripts/report.ts",
+    "dashboard": "node scripts/dashboard-proxy.ts",
     "smoke": "k6 run scenarios/smoke.ts",
     "prepare:accounts": "node --import tsx scripts/export-accounts.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tools.json",

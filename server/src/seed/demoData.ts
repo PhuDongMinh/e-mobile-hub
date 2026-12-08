@@ -18,7 +18,7 @@ import { User } from '../modules/users/user.model';
 import { Hub } from '../modules/hubs/hub.model';
 import { Vehicle, VehicleReservation, VehicleType } from '../modules/vehicles/vehicle.model';
 import { ParkingReservation, ParkingSpace } from '../modules/parking/parking.model';
-import { ChargingPoint, ChargingReservation, SmartChargingPolicy } from '../modules/charging/charging.model';
+import { ChargingPoint, ChargingReservation } from '../modules/charging/charging.model';
 import { Incident } from '../modules/incidents/incident.model';
 import { DispatchOrder, DispatchOrderItem } from '../modules/dispatch/dispatch.model';
 import { Trip } from '../modules/bookings/trips/trip.model';
@@ -31,9 +31,9 @@ export const demoUsers: User[] = [
 ];
 
 export const demoHubs: Hub[] = [
-  { id: 'hub-1', name: 'Campus Core Hub', latitude: 10.8805, longitude: 106.8054, address: 'ĐH Bách Khoa Cơ sở Dĩ An, Khu đô thị ĐHQG-HCM', totalParkingCapacity: 24, status: HubStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'hub-2', name: 'Dorm B Hub', latitude: 10.8821, longitude: 106.7826, address: 'KTX Khu B ĐHQG, Mạc Đĩnh Chi, Thủ Đức', totalParkingCapacity: 18, status: HubStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'hub-3', name: 'Metro Station Hub', latitude: 10.8663, longitude: 106.8012, address: 'Ga Metro ĐHQG, Xa lộ Hà Nội, Thủ Đức', totalParkingCapacity: 20, status: HubStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'hub-1', name: 'Campus Core Hub', latitude: 10.8805, longitude: 106.8054, address: 'ĐH Bách Khoa Cơ sở Dĩ An, Khu đô thị ĐHQG-HCM', totalParkingCapacity: 24, maxHubPowerKw: 45, status: HubStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'hub-2', name: 'Dorm B Hub', latitude: 10.8821, longitude: 106.7826, address: 'KTX Khu B ĐHQG, Mạc Đĩnh Chi, Thủ Đức', totalParkingCapacity: 18, maxHubPowerKw: 45, status: HubStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
+  { id: 'hub-3', name: 'Metro Station Hub', latitude: 10.8663, longitude: 106.8012, address: 'Ga Metro ĐHQG, Xa lộ Hà Nội, Thủ Đức', totalParkingCapacity: 20, maxHubPowerKw: 45, status: HubStatus.ACTIVE, createdAt: new Date(), updatedAt: new Date() },
 ];
 
 export const demoVehicleTypes: VehicleType[] = [
@@ -241,11 +241,6 @@ export const demoIncidents: Incident[] = [
   { id: 'incident-1', code: 'INC-001', title: 'Charging station fault', description: 'Fault', hubId: 'hub-2', reporterId: 'user-student-1', targetType: IncidentTargetType.CHARGING_POINT, status: IncidentStatus.REPORTED, severity: IncidentSeverity.MEDIUM, reportedAt: new Date(), createdAt: new Date(), updatedAt: new Date() },
 ];
 
-export const demoChargingPolicies: SmartChargingPolicy[] = [
-  { id: 'POL-001', hubId: null, name: 'Default policy', parameters: { startTime: '00:00', endTime: '23:59', days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], priority: 'fifo', minimumVehicleBatteryPercent: 20, maximumConcurrentSessions: 10 }, isActive: true, createdAt: new Date(), updatedAt: new Date() },
-  { id: 'POL-004', hubId: null, name: 'Evening peak priority', parameters: { startTime: '16:00', endTime: '20:00', days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], priority: 'battery_first', minimumVehicleBatteryPercent: 30, maximumConcurrentSessions: 12 }, isActive: false, createdAt: new Date(), updatedAt: new Date() },
-];
-
 export const mockSeed = {
   users: demoUsers,
   hubs: demoHubs,
@@ -260,7 +255,6 @@ export const mockSeed = {
   dispatchOrders: demoDispatchOrders,
   dispatchOrderItems: demoDispatchOrderItems,
   incidents: demoIncidents,
-  smartChargingPolicies: demoChargingPolicies,
 };
 
 export default mockSeed;

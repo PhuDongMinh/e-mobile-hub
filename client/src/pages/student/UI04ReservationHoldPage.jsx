@@ -13,6 +13,8 @@ import {
   fetchReservationDetail,
   getActiveHold,
 } from '../../services/reservationService.js';
+// ADDED: Use accelerated simulation clock hook so TIME LEFT matches GlobalStatusBar & server clock
+import { useNow } from '../../services/studentStore.js';
 
 function formatClock(ms) {
   const total = Math.max(0, Math.ceil(ms / 1000));
@@ -36,7 +38,8 @@ export default function UI04ReservationHoldPage() {
 
   const [hold, setHold] = useState(() => state?.hold ?? getActiveHold());
   const [loading, setLoading] = useState(() => !(state?.hold ?? getActiveHold()));
-  const [now, setNow] = useState(Date.now);
+  // CHANGED: Use shared accelerated simulation clock instead of local Date.now()
+  const now = useNow(1000);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelFailed, setCancelFailed] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -59,12 +62,6 @@ export default function UI04ReservationHoldPage() {
 
   const remaining = hold ? hold.expiresAt - now : 0;
   const expired = Boolean(hold && remaining <= 0);
-
-  useEffect(() => {
-    if (!hold || expired) return undefined;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [hold, expired]);
 
   if (loading && !hold) {
     return (

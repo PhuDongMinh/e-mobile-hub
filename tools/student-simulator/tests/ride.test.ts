@@ -134,8 +134,12 @@ async function run(mode: string, ride: Record<string, unknown> = {}, category: C
     }
     if (url.pathname.endsWith('/return-checks')) {
       const full = mode === 'full';
-      respond({ returnHubId: 'b', isReadyToReturn: !full, isParkingSpaceAvailable: !full,
-        isWithinReturnZone: true, isVehicleLocked: true, assignedParkingSpaceId: full ? null : 'dest-slot' }); return;
+      const position = mode !== 'no-position';
+      const zone = position && mode !== 'out-of-zone';
+      const locked = mode !== 'unlocked';
+      respond({ returnHubId: 'b', isReadyToReturn: !full && zone && locked, isParkingSpaceAvailable: !full,
+        isWithinReturnZone: zone, isPositionAvailable: position, distanceToHubM: position ? (zone ? 8 : 450) : null,
+        returnZoneRadiusM: 200, isVehicleLocked: locked, assignedParkingSpaceId: full ? null : 'dest-slot' }); return;
     }
     if (/\/trips\/[^/]+$/.test(url.pathname)) { respond(summary()); return; }
     if (url.pathname.endsWith('/parking/slots')) {
@@ -267,6 +271,15 @@ test('ride: full hub keeps trip identified and reports unfinished; never telepor
   assert.match(result.output, /"tripId":"trip-user-sim-student-0001"/);
   assert.equal(result.writes.filter((row) => row.operation === 'return').length, 0);
 });
+for (const mode of ['out-of-zone', 'no-position', 'unlocked']) {
+  test('ride: ' + mode + ' return check blocks the return without a return write', async () => {
+    const result = await run(mode);
+    assert.notEqual(result.code, 0);
+    assert.equal(result.count('rides_unfinished'), 1);
+    assert.match(result.output, /RETURN_CONDITIONS_NOT_MET/);
+    assert.equal(result.writes.filter((row) => row.operation === 'return').length, 0);
+  });
+}
 test('ride: waits for the IoT simulator to report arrival before returning', async () => {
   const result = await run('complete');
   assert.equal(result.code, 0, result.output);

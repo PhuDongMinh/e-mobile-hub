@@ -8,6 +8,9 @@ import Icon from '../../components/ui/Icon.jsx';
 import TextField from '../../components/ui/TextField.jsx';
 import Toast from '../../components/ui/Toast.jsx';
 import { vehicleType } from '../../services/hubService.js';
+// ADDED: Use accelerated simulation clock for pickup trip elapsed timer
+import { simNowMs } from '../../services/clockService.js';
+import { useNow } from '../../services/studentStore.js';
 import {
   fetchActiveHold,
   getActiveHold,
@@ -98,12 +101,9 @@ function ErrorMark() {
 }
 
 function TripStatusBar({ trip }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const startedMs = trip?.startedAtMs ?? Date.now();
+  // CHANGED: Sync trip timer with accelerated simulation clock
+  const now = useNow(1000);
+  const startedMs = trip?.startedAtMs ?? simNowMs();
   const seconds = Math.max(0, Math.floor((now - startedMs) / 1000));
   const clock = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 

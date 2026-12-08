@@ -35,7 +35,7 @@ npm run students:scale -- -e SIM_CONFIG=../config/scale/users-50.json -e SIM_RUN
 npm run students:report -- scale-50-a
 ```
 
-PowerShell đặt biến bằng `$env:K6_WEB_DASHBOARD = 'true'` và `$env:K6_WEB_DASHBOARD_EXPORT = 'output/scale-50-a.html'`; phần lệnh npm giữ nguyên. Dashboard ở `http://localhost:5665`. Report có bảng theo mốc VU, HTTP count/p95/failure rate, cùng kết quả nghiệp vụ. Audit làm tăng số request đồng bộ; giữ cách bật/tắt audit nhất quán khi so sánh.
+PowerShell đặt biến bằng `$env:K6_WEB_DASHBOARD = 'true'` và `$env:K6_WEB_DASHBOARD_EXPORT = 'output/scale-50-a.html'`; phần lệnh npm giữ nguyên. Dashboard ở `http://localhost:5665`; để cuộn đọc số liệu mà trang không bị kéo lên, chạy `npm run students:dashboard` ở terminal khác rồi mở `http://localhost:5666` (xem LOAD_TESTING.md). Report có bảng theo mốc VU, HTTP count/p95/failure rate, cùng kết quả nghiệp vụ. Audit làm tăng số request đồng bộ; giữ cách bật/tắt audit nhất quán khi so sánh.
 
 ## 2. Tăng tải liên tục bằng k6
 

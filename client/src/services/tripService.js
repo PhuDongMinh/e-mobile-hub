@@ -139,6 +139,10 @@ export async function checkReturn(tripId, hubId) {
     hub,
     hubs,
     withinZone: Boolean(d.isWithinReturnZone),
+    // false khi backend chưa nhận được vị trí nào của chuyến (IoT không gửi dữ liệu)
+    positionAvailable: Boolean(d.isPositionAvailable),
+    distanceToHubM: Number.isFinite(d.distanceToHubM) ? d.distanceToHubM : null,
+    zoneRadiusM: Number.isFinite(d.returnZoneRadiusM) ? d.returnZoneRadiusM : null,
     locked: Boolean(d.isVehicleLocked),
     parkingAvailable: Boolean(d.isParkingSpaceAvailable),
     slot: d.assignedParkingSlot ?? null,

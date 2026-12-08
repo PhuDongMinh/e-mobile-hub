@@ -1,4 +1,5 @@
 import {
+  ChargingPointStatus,
   ParkingSpaceStatus,
   ReservationStatus,
   SpaceAllocationType,
@@ -398,7 +399,7 @@ export class VehiclePrismaRepository implements IVehicleRepository {
         );
       }
 
-      // 3. Release previously occupied parking bay (only triggered at physical pickup!)
+      // 3. Release previously occupied parking bay + attached charger (only triggered at physical pickup!)
       if (params.currentParkingSpaceId) {
         await tx.parkingSpace.updateMany({
           where: {
@@ -406,6 +407,19 @@ export class VehiclePrismaRepository implements IVehicleRepository {
             status: { not: ParkingSpaceStatus.MAINTENANCE },
           },
           data: { status: ParkingSpaceStatus.AVAILABLE },
+        });
+        await tx.chargingPoint.updateMany({
+          where: {
+            parkingSpaceId: params.currentParkingSpaceId,
+            status: {
+              in: [
+                ChargingPointStatus.OCCUPIED,
+                ChargingPointStatus.RESERVED,
+                ChargingPointStatus.CHARGING,
+              ],
+            },
+          },
+          data: { status: ChargingPointStatus.AVAILABLE },
         });
       }
 
@@ -488,7 +502,7 @@ export class VehiclePrismaRepository implements IVehicleRepository {
         );
       }
 
-      // Release old parking spaces cleanly
+      // Release old parking spaces & attached chargers cleanly
       const oldSpaceIds = vehicles
         .map((v) => v.currentParkingSpaceId)
         .filter((id): id is string => Boolean(id));
@@ -499,6 +513,19 @@ export class VehiclePrismaRepository implements IVehicleRepository {
             status: { not: ParkingSpaceStatus.MAINTENANCE },
           },
           data: { status: ParkingSpaceStatus.AVAILABLE },
+        });
+        await tx.chargingPoint.updateMany({
+          where: {
+            parkingSpaceId: { in: oldSpaceIds },
+            status: {
+              in: [
+                ChargingPointStatus.OCCUPIED,
+                ChargingPointStatus.RESERVED,
+                ChargingPointStatus.CHARGING,
+              ],
+            },
+          },
+          data: { status: ChargingPointStatus.AVAILABLE },
         });
       }
 

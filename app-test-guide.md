@@ -14,14 +14,29 @@ Tài liệu này mô tả **phạm vi các luồng nghiệp vụ đã kết nố
 
 ### 1.1 Khởi chạy App với dữ liệu chuẩn
 1. Đảm bảo PostgreSQL container đang chạy (`docker compose up -d`), rồi nạp lại dữ liệu chuẩn từ `server/prisma/seed.ts`:
-   ```powershell
+```bash
+   npm exec --workspace=server -- prisma migrate reset --force
    npm run db:seed --workspace=server
-   ```
+```
 2. Chạy song song Client (`http://localhost:5173`) và Server (`http://localhost:4000`):
-   ```powershell
+```bash
    npm run dev
-   ```
-3. Mở trình duyệt truy cập: **`http://localhost:5173/login`** (hoặc tự tạo tài khoản sinh viên mới `@hcmut.edu.vn` tại `/register`).
+```
+3. Chạy clock
+```bash
+# Tăng tốc 6x (thay 6 bằng bất kỳ số >= 1 nào)
+npm run clock -- 6
+
+# (Tùy chọn) Nhảy cóc tiến tới N phút mô phỏng (vd: 15 phút)
+npm run clock -- advance 15
+
+# Xem tốc độ & giờ mô phỏng hiện tại
+npm run clock
+
+# Trả về thời gian thực 1x sau khi demo
+npm run clock:reset
+```
+4. Mở trình duyệt truy cập: **`http://localhost:5173/login`** (hoặc tự tạo tài khoản sinh viên mới `@hcmut.edu.vn` tại `/register`).
 
 ### 1.2 Tài khoản test sẵn có (`server/prisma/seed.ts`)
 
@@ -30,7 +45,8 @@ Tài liệu này mô tả **phạm vi các luồng nghiệp vụ đã kết nố
 | **Student 1** | `student@hcmut.edu.vn` | `StudentPassword123!` | Đang có sẵn **1 chuyến đi `ONGOING`** (`TRIP-998877`, xe `EM-1022`) và các đơn đỗ mẫu `PK-SEED01`, `PK-SEED02`, `PK-SEED03`. Dùng để test nhanh bước Trả xe (**UI-07**) hoặc Check-in / End Parking (**UI-08**). |
 | **Student 2** | `student2@hcmut.edu.vn` | `StudentPassword123!` | **Tài khoản sạch** (chưa có chuyến đi hay hold đang chạy). Khuyên dùng để test **Full Flow Đặt xe & Đặt chỗ từ đầu**. |
 | **Student No-Show** | `noshow@hcmut.edu.vn` | `StudentPassword123!` | Đang bị khóa (`blockedUntil` +7 ngày). Dùng để kiểm tra chặn đặt chỗ khi vi phạm No-Show. |
-| **System Operator** | `sys@demo.com` | `StaffPassword123!` | Truy cập `/system/charging-policy` (**UI-15**) để quản lý Smart Charging Policy và xem hàng đợi **Queue now**. |
+| **System Operator** | `sys@demo.com` | `StaffPassword123!` | Truy cập `/system/charging-policy` (**UI-15**) để quản lý Smart Charging Policy và xem giám sát hàng đợi **Queue now** (không thao tác vật lý `Plug in`, `Stop`, `Clear bay`). |
+| **Hub Operator (`hub-1`)** | `hub@demo.com` | `StaffPassword123!` | Truy cập `/hub/charging` để thực hiện các thao tác vật lý tại bãi (`Plug in`, `Stop`, `Clear bay`) cho hub được giao. |
 
 ### 1.3 Bản đồ tài nguyên chính sau khi Seed
 

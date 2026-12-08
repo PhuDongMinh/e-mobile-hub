@@ -1,6 +1,16 @@
 export const SESSION_STORAGE_KEY = 'emh.session';
 export const SYSTEM_ERROR_EVENT = 'emh:system-error';
 
+// The session lives in sessionStorage so each tab keeps its own signed-in account
+// (e.g. SO in one tab, student in another). localStorage is shared by every tab and
+// made a login in one tab overwrite the others.
+// Drop any session left in localStorage by older builds so it is not mistaken for live state.
+try {
+  localStorage.removeItem(SESSION_STORAGE_KEY);
+} catch {
+  // storage blocked: nothing to clean
+}
+
 export class ApiError extends Error {
   constructor(message, { status, code, details } = {}) {
     super(message);
@@ -13,7 +23,7 @@ export class ApiError extends Error {
 
 export function getStoredToken() {
   try {
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return typeof parsed?.token === 'string' && parsed.token.trim() ? parsed.token.trim() : null;

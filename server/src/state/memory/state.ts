@@ -6,7 +6,6 @@ import {
   ChargingPoint,
   ChargingReservation,
   ChargingSession,
-  SmartChargingPolicy,
 } from '../../modules/charging/charging.model.js';
 import { Trip } from '../../modules/bookings/trips/trip.model.js';
 import { Incident } from '../../modules/incidents/incident.model.js';
@@ -28,7 +27,6 @@ export interface AppState {
   vehicleReservations: VehicleReservation[];
   parkingReservations: ParkingReservation[];
   chargingReservations: ChargingReservation[];
-  smartChargingPolicies: SmartChargingPolicy[];
   trips: Trip[];
   parkingSessions: ParkingSession[];
   chargingSessions: ChargingSession[];
@@ -58,7 +56,6 @@ export const state: AppState = {
   vehicleReservations: [...mockSeed.vehicleReservations],
   parkingReservations: [...(mockSeed.parkingReservations || [])],
   chargingReservations: [...(mockSeed.chargingReservations || [])],
-  smartChargingPolicies: [...mockSeed.smartChargingPolicies],
 
   trips: [...(mockSeed.trips || [])],
   parkingSessions: [],

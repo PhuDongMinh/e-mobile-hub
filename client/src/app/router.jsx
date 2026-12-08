@@ -34,11 +34,14 @@ const UI12HubResourceDetailPage = lazy(() => import('../pages/system-operator/UI
 const UI13VehicleDispatchPage = lazy(() => import('../pages/system-operator/UI13VehicleDispatchPage.jsx'));
 const UI14IncidentManagementPage = lazy(() => import('../pages/system-operator/UI14IncidentManagementPage.jsx'));
 const UI15ChargingPolicyPage = lazy(() => import('../pages/system-operator/UI15ChargingPolicyPage.jsx'));
+const UI16SimulationHomePage = lazy(() => import('../pages/system-operator/UI16SimulationHomePage.jsx'));
+const UI16VehicleDemandSimulationPage = lazy(() => import('../pages/system-operator/UI16VehicleDemandSimulationPage.jsx'));
 const UI16WhatIfSimulationPage = lazy(() => import('../pages/system-operator/UI16WhatIfSimulationPage.jsx'));
 const SO08HubDemandAnalyticsPage = lazy(() => import('../pages/system-operator/SO08HubDemandAnalyticsPage.jsx'));
 const SO07AuditLogPage = lazy(() => import('../pages/system-operator/SO07AuditLogPage.jsx'));
 const UI12HubResourceDetailPageHub = lazy(() => import('../pages/hub-operator/UI12HubResourceDetailPage.jsx'));
 const UI13VehicleDispatchPageHub = lazy(() => import('../pages/hub-operator/UI13VehicleDispatchPage.jsx'));
+const UI15ChargingPolicyPageHub = lazy(() => import('../pages/hub-operator/UI15ChargingPolicyPage.jsx'));
 const UI17AssignedTasksPage = lazy(() => import('../pages/maintenance/UI17AssignedTasksPage.jsx'));
 const UI18TaskDetailPage = lazy(() => import('../pages/maintenance/UI18TaskDetailPage.jsx'));
 
@@ -91,7 +94,9 @@ export default function AppRouter() {
           <Route path="dispatch" element={<UI13VehicleDispatchPage />} />
           <Route path="incidents" element={<UI14IncidentManagementPage />} />
           <Route path="charging-policy" element={<UI15ChargingPolicyPage />} />
-          <Route path="simulation" element={<UI16WhatIfSimulationPage />} />
+          <Route path="simulation" element={<UI16SimulationHomePage />} />
+          <Route path="simulation/parking-charging" element={<UI16WhatIfSimulationPage />} />
+          <Route path="simulation/vehicle-demand" element={<UI16VehicleDemandSimulationPage />} />
           <Route path="demand-analytics" element={<SO08HubDemandAnalyticsPage />} />
         </Route>
 
@@ -99,6 +104,7 @@ export default function AppRouter() {
           <Route index element={<Navigate to="my-hub" replace />} />
           <Route path="my-hub" element={<UI12HubResourceDetailPageHub />} />
           <Route path="dispatch" element={<UI13VehicleDispatchPageHub />} />
+          <Route path="charging" element={<UI15ChargingPolicyPageHub />} />
         </Route>
 
         <Route path="/maintenance" element={<MaintenanceLayout />}>

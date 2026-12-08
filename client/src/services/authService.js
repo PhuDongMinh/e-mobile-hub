@@ -11,7 +11,7 @@ export const HOME_BY_ROLE = {
 };
 
 function persistSession(session) {
-  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(AUTH_SESSION_EVENT, { detail: { session } }));
   }
@@ -59,7 +59,7 @@ export async function requestPasswordReset(email) {
 
 export function getSession() {
   try {
-    return JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY));
+    return JSON.parse(sessionStorage.getItem(SESSION_STORAGE_KEY));
   } catch {
     return null;
   }
@@ -67,7 +67,7 @@ export function getSession() {
 
 export function logout() {
   try {
-    localStorage.removeItem(SESSION_STORAGE_KEY);
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(AUTH_SESSION_EVENT, { detail: { session: null } }));
     }

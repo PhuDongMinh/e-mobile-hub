@@ -17,6 +17,7 @@ import { User } from '../../users/user.model.js';
 import { Vehicle, VehicleType } from '../../vehicles/vehicle.model.js';
 import { DispatchOrder, DispatchOrderItem } from '../dispatch.model.js';
 import { IDispatchRepository } from './dispatch.repo.js';
+import { systemClock } from '../../../core/time/system-clock.js';
 
 function toDispatchOrderModel(row: PrismaDispatchOrder): DispatchOrder {
   return {
@@ -86,7 +87,7 @@ export class DispatchPrismaRepository implements IDispatchRepository {
     dispatchOrderId: string,
     vehicleIds: string[]
   ): Promise<DispatchOrderItem[]> {
-    const now = new Date();
+    const now = systemClock.now();
     const created: DispatchOrderItem[] = [];
     for (const vehicleId of vehicleIds) {
       const row = await prisma.dispatchOrderItem.create({
@@ -113,7 +114,7 @@ export class DispatchPrismaRepository implements IDispatchRepository {
   }
 
   async create(data: Partial<DispatchOrder>): Promise<DispatchOrder> {
-    const now = new Date();
+    const now = systemClock.now();
     const row = await prisma.dispatchOrder.create({
       data: {
         id: data.id || crypto.randomUUID(),
@@ -242,24 +243,60 @@ export class DispatchPrismaRepository implements IDispatchRepository {
     const existing = await prisma.vehicle.findUnique({ where: { id: vehicleId } });
     if (!existing) return null;
 
-    const row = await prisma.vehicle.update({
-      where: { id: vehicleId },
-      data: {
-        ...(data.currentHubId !== undefined
-          ? { currentHubId: data.currentHubId }
-          : {}),
-        ...(data.currentParkingSpaceId !== undefined
-          ? { currentParkingSpaceId: data.currentParkingSpaceId }
-          : {}),
-        ...(data.status !== undefined ? { status: data.status } : {}),
-        ...(data.currentBatterySoc !== undefined
-          ? { currentBatterySoc: data.currentBatterySoc }
-          : {}),
-        ...(data.totalDistanceKm !== undefined
-          ? { totalDistanceKm: data.totalDistanceKm }
-          : {}),
-        updatedAt: new Date(),
-      },
+    const row = await prisma.$transaction(async (tx) => {
+      if (
+        existing.currentParkingSpaceId &&
+        data.currentParkingSpaceId === null
+      ) {
+        await tx.parkingSpace.updateMany({
+          where: {
+            id: existing.currentParkingSpaceId,
+            status: 'OCCUPIED',
+          },
+          data: { status: 'AVAILABLE' },
+        });
+        await tx.chargingPoint.updateMany({
+          where: {
+            parkingSpaceId: existing.currentParkingSpaceId,
+            status: 'OCCUPIED',
+          },
+          data: { status: 'AVAILABLE' },
+        });
+      }
+
+      if (data.currentHubId === null) {
+        await tx.chargingReservation.updateMany({
+          where: {
+            vehicleId,
+            source: 'HUB_VEHICLE',
+            status: 'PENDING',
+          },
+          data: {
+            status: 'CANCELLED',
+            cancelledAt: new Date(),
+          },
+        });
+      }
+
+      return tx.vehicle.update({
+        where: { id: vehicleId },
+        data: {
+          ...(data.currentHubId !== undefined
+            ? { currentHubId: data.currentHubId }
+            : {}),
+          ...(data.currentParkingSpaceId !== undefined
+            ? { currentParkingSpaceId: data.currentParkingSpaceId }
+            : {}),
+          ...(data.status !== undefined ? { status: data.status } : {}),
+          ...(data.currentBatterySoc !== undefined
+            ? { currentBatterySoc: data.currentBatterySoc }
+            : {}),
+          ...(data.totalDistanceKm !== undefined
+            ? { totalDistanceKm: data.totalDistanceKm }
+            : {}),
+          updatedAt: new Date(),
+        },
+      });
     });
     return toVehicleModel(row);
   }

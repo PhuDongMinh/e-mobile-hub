@@ -72,11 +72,14 @@ export const config = {
     leavingSoonThresholdHours: 2,
     simulatedPlugInSeconds: 30,
     simulatedSecondsPerPercent: 6,
+    simulationSpeedMultiplier: Number(process.env.CHARGING_SIM_SPEED_MULTIPLIER || 6),
     sweeperIntervalMs: 60_000,
   },
   tracking: {
     iotSimulatorUrl: (process.env.IOT_SIMULATOR_URL || 'http://localhost:7081').replace(/\/+$/, ''),
     ingestKey: process.env.TELEMETRY_INGEST_KEY || 'dev-ingest-key',
+    /** Bán kính (mét) quanh tọa độ hub đích mà vị trí cuối của chuyến phải nằm trong để được trả xe. */
+    returnZoneRadiusM: Number(process.env.RETURN_ZONE_RADIUS_M) > 0 ? Number(process.env.RETURN_ZONE_RADIUS_M) : 200,
   },
 };
 

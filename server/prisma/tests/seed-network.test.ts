@@ -40,15 +40,24 @@ test('campus inventory has eight usable hubs at the requested scale', () => {
   for (const site of HUB_NETWORK) {
     const hub = HUBS.find((row) => row.id === site.id);
     assert.ok(hub?.totalParkingCapacity !== undefined && hub.totalParkingCapacity >= 500 && hub.totalParkingCapacity <= 600);
+    assert.ok(typeof hub?.maxHubPowerKw === 'number' && hub.maxHubPowerKw >= 30);
     assert.equal(site.fleetSize, 500);
     for (const type of ['type-1', 'type-2', 'type-3'] as const) {
       assert.ok(VEHICLES.some((row) => row.currentHubId === site.id && row.vehicleTypeId === type && row.status === 'AVAILABLE'));
       assert.ok(PARKING_SPACES.some((row) => row.hubId === site.id && row.status === 'AVAILABLE' &&
         row.allowedVehicleType === ({ 'type-1': 'E_BIKE', 'type-2': 'E_MOTORCYCLE', 'type-3': 'E_MOPED' }[type])));
     }
-    assert.ok(CHARGING_POINTS.some((row) => row.hubId === site.id && row.status === 'OPERATIONAL' &&
+    assert.ok(CHARGING_POINTS.some((row) => row.hubId === site.id && row.status === 'AVAILABLE' &&
       PARKING_SPACES.some((bay) => bay.id === row.parkingSpaceId && bay.allocationType !== 'SHARED_ONLY' && bay.status === 'AVAILABLE')));
   }
+  assert.equal(VEHICLES.some((row) => !/^vehicle-H0[1-8]-\d{3}$/.test(row.id ?? '')), false);
+  assert.equal(CHARGING_POINTS.some((row) => !/^charging-H0[1-8]-\d{3}$/.test(row.id ?? '')), false);
+  assert.equal(PARKING_SPACES.some((row) => !/^parking-H0[1-8]-(fleet|private)-\d{3}$/.test(row.id ?? '')), false);
+  const clearBayChargers = CHARGING_POINTS.filter(
+    (cp) => cp.hubId === 'hub-1' && cp.status === 'OCCUPIED' &&
+      PARKING_SPACES.some((bay) => bay.id === cp.parkingSpaceId && bay.status === 'OCCUPIED'),
+  );
+  assert.equal(clearBayChargers.length, 6);
 });
 
 test('retained demo scenarios and maintenance teams reference existing hubs and bays', () => {

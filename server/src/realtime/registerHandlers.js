@@ -15,6 +15,7 @@ const BRIDGED_REALTIME_EVENTS = [
   SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED,
   SOCKET_EVENTS.CHARGING_FLEET_COMPLETED,
   SOCKET_EVENTS.CHARGING_BAY_FAULT_ALERT,
+  SOCKET_EVENTS.CHARGING_POLICY_UPDATED,
   SOCKET_EVENTS.INCIDENT_REPORTED,
   SOCKET_EVENTS.INCIDENT_UPDATED,
   SOCKET_EVENTS.MAINTENANCE_TASK_UPDATED,
@@ -49,6 +50,20 @@ function extractHubIds(envelope) {
   return [...new Set(candidates.map((id) => (id ? String(id).trim() : '')).filter(Boolean))];
 }
 
+const PUBLIC_AVAILABILITY_EVENTS = new Set([
+  SOCKET_EVENTS.VEHICLE_STATUS_CHANGED,
+  SOCKET_EVENTS.HUB_RESOURCES_UPDATED,
+  SOCKET_EVENTS.RESERVATION_CREATED,
+  SOCKET_EVENTS.RESERVATION_CANCELLED,
+  SOCKET_EVENTS.TRIP_STARTED,
+  SOCKET_EVENTS.TRIP_COMPLETED,
+  SOCKET_EVENTS.PARKING_UPDATED,
+  SOCKET_EVENTS.CHARGING_UPDATED,
+  SOCKET_EVENTS.CHARGING_STATION_STATUS_CHANGED,
+  SOCKET_EVENTS.CHARGING_FLEET_QUEUE_UPDATED,
+  SOCKET_EVENTS.CHARGING_POLICY_UPDATED,
+]);
+
 function forwardToRooms(io, canonicalEvent, envelope) {
   const payload = envelope?.payload ?? envelope ?? {};
   const hubIds = extractHubIds(envelope);
@@ -60,6 +75,9 @@ function forwardToRooms(io, canonicalEvent, envelope) {
     target.emit(canonicalEvent, payload);
   } else {
     io.to(roomNames.NETWORK).emit(canonicalEvent, payload);
+  }
+  if (PUBLIC_AVAILABILITY_EVENTS.has(canonicalEvent)) {
+    io.to(roomNames.AVAILABILITY).emit(canonicalEvent, { hubIds });
   }
 }
 
@@ -73,6 +91,10 @@ export function registerRealtimeHandlers(io, eventBus) {
   }
 
   const unsubscribers = [
+    // ADDED: Broadcast system clock speed changes to ALL connected sockets (Student, HO, SO, MT)
+    eventBus.on(SOCKET_EVENTS.CLOCK_UPDATED, (envelope) => {
+      io.emit(SOCKET_EVENTS.CLOCK_UPDATED, envelope?.payload ?? envelope ?? {});
+    }),
     ...BRIDGED_REALTIME_EVENTS.map((eventName) =>
       eventBus.on(eventName, (envelope) => forwardToRooms(io, eventName, envelope))
     ),

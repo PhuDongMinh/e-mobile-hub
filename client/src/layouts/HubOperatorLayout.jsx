@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { APP_ROUTES } from '../app/routes.js';
 import RoleShell from '../components/operator/RoleShell.jsx';
-// ADDED: Prefer signed-in Hub Operator's fullName from session before falling back to hub.operator
-import { getSession } from '../services/authService.js';
+// ADDED: Prefer signed-in Hub Operator's fullName & enforce HUB_OPERATOR role guard
+import { getSession, HOME_BY_ROLE } from '../services/authService.js';
 import { HUB, markAllRead, useHo } from '../services/hoStore.js';
 
 export default function HubOperatorLayout() {
@@ -36,6 +36,14 @@ export default function HubOperatorLayout() {
     [orders, vehicles, hubCode, hubName]
   );
 
+  const session = getSession();
+  if (!session?.token) {
+    return <Navigate to="/login" replace />;
+  }
+  if (session.user?.role && session.user.role !== 'HUB_OPERATOR') {
+    return <Navigate to={HOME_BY_ROLE[session.user.role] ?? '/login'} replace />;
+  }
+
   return (
     <RoleShell
       role="Hub Operator"
@@ -45,6 +53,7 @@ export default function HubOperatorLayout() {
           items: [
             { to: APP_ROUTES.HO_MY_HUB, label: 'My hub', icon: 'layout-dashboard' },
             { to: APP_ROUTES.HO_ORDERS, label: 'Orders', icon: 'arrow-left-right', count: awaiting },
+            { to: APP_ROUTES.HO_CHARGING, label: 'Charging queue', icon: 'plug-zap' },
           ],
         },
       ]}

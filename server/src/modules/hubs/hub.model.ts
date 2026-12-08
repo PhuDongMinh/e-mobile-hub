@@ -7,6 +7,7 @@ export interface Hub {
   longitude: number;
   address?: string | null;
   totalParkingCapacity: number; // default: 0
+  maxHubPowerKw: number; // default: 40.0
   status: HubStatus; // default: 'ACTIVE'
   createdAt: Date;
   updatedAt: Date;

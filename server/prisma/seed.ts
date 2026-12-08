@@ -72,6 +72,88 @@ function requireSeedId(id: string | undefined, entity: string): string {
   return id;
 }
 
+const LEGACY_VEHICLE_IDS = Array.from({ length: 10 }, (_, idx) => `vehicle-${idx + 1}`);
+const LEGACY_CHARGING_IDS = Array.from({ length: 6 }, (_, idx) => `charging-${idx + 1}`);
+const LEGACY_PARKING_IDS = [
+  ...Array.from({ length: 14 }, (_, idx) => `parking-${idx + 1}`),
+  'parking-s1',
+  'parking-s3',
+  ...Array.from({ length: 6 }, (_, idx) => `parking-cp-${idx + 1}`),
+];
+
+async function cleanupLegacyMigratedRows(db: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]): Promise<void> {
+  await db.chargingSession.deleteMany({
+    where: {
+      reservation: {
+        OR: [
+          { vehicleId: { in: LEGACY_VEHICLE_IDS } },
+          { chargingPointId: { in: LEGACY_CHARGING_IDS } },
+        ],
+      },
+    },
+  });
+  await db.chargingReservation.deleteMany({
+    where: {
+      OR: [
+        { vehicleId: { in: LEGACY_VEHICLE_IDS } },
+        { chargingPointId: { in: LEGACY_CHARGING_IDS } },
+      ],
+    },
+  });
+  await db.parkingSession.deleteMany({
+    where: {
+      reservation: { parkingSpaceId: { in: LEGACY_PARKING_IDS } },
+    },
+  });
+  await db.parkingReservation.deleteMany({
+    where: { parkingSpaceId: { in: LEGACY_PARKING_IDS } },
+  });
+  await db.trip.deleteMany({
+    where: {
+      OR: [
+        { vehicleId: { in: LEGACY_VEHICLE_IDS } },
+        { startParkingSpaceId: { in: LEGACY_PARKING_IDS } },
+        { endParkingSpaceId: { in: LEGACY_PARKING_IDS } },
+        { reservation: { vehicleId: { in: LEGACY_VEHICLE_IDS } } },
+      ],
+    },
+  });
+  await db.vehicleTelemetryLog.deleteMany({
+    where: { vehicleId: { in: LEGACY_VEHICLE_IDS } },
+  });
+  await db.vehicleReservation.deleteMany({
+    where: { vehicleId: { in: LEGACY_VEHICLE_IDS } },
+  });
+  await db.dispatchOrderItem.deleteMany({
+    where: { vehicleId: { in: LEGACY_VEHICLE_IDS } },
+  });
+  await db.incident.updateMany({
+    where: {
+      OR: [
+        { vehicleId: { in: LEGACY_VEHICLE_IDS } },
+        { chargingPointId: { in: LEGACY_CHARGING_IDS } },
+        { parkingSpaceId: { in: LEGACY_PARKING_IDS } },
+      ],
+    },
+    data: {
+      vehicleId: null,
+      chargingPointId: null,
+      parkingSpaceId: null,
+    },
+  });
+  await db.vehicle.updateMany({
+    where: { currentParkingSpaceId: { in: LEGACY_PARKING_IDS } },
+    data: { currentParkingSpaceId: null },
+  });
+  await db.chargingPoint.updateMany({
+    where: { parkingSpaceId: { in: LEGACY_PARKING_IDS } },
+    data: { parkingSpaceId: null },
+  });
+  await db.vehicle.deleteMany({ where: { id: { in: LEGACY_VEHICLE_IDS } } });
+  await db.chargingPoint.deleteMany({ where: { id: { in: LEGACY_CHARGING_IDS } } });
+  await db.parkingSpace.deleteMany({ where: { id: { in: LEGACY_PARKING_IDS } } });
+}
+
 async function main() {
   console.log('🚀 Seeding the eight-hub university-village network...');
   validateSeedNetwork({ hubs: HUBS, parkingSpaces: PARKING_SPACES, chargingPoints: CHARGING_POINTS, vehicles: VEHICLES });
@@ -96,6 +178,11 @@ async function main() {
       for (const data of USERS) {
         await db.user.upsert({ where: { id: requireSeedId(data.id, 'User') }, update: data, create: data });
       }
+
+      // Purge stale legacy pre-standardization resource IDs & detach unique bay links safely
+      await cleanupLegacyMigratedRows(db);
+      await db.vehicle.updateMany({ data: { currentParkingSpaceId: null } });
+      await db.chargingPoint.updateMany({ data: { parkingSpaceId: null } });
 
       // Step 4: Parking Spaces
       console.log('📦 4/15 Seeding Parking Spaces...');

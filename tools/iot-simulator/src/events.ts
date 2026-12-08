@@ -36,7 +36,16 @@ export interface TripArrivedEvent {
   at: string;
 }
 
-export type IotEvent = TripStartedEvent | VehicleTelemetryEvent | TripArrivedEvent;
+/** Khóa xe đổi trạng thái: mở khóa khi lấy xe (cùng `trip.started`), khóa lại khi tới nơi (cùng `trip.arrived`). */
+export interface VehicleLockEvent {
+  type: 'vehicle.lock';
+  tripId: string;
+  vehicleId: string;
+  at: string;
+  isLocked: boolean;
+}
+
+export type IotEvent = TripStartedEvent | VehicleTelemetryEvent | VehicleLockEvent | TripArrivedEvent;
 
 /** Gửi một lô event đi; reject khi đích không nhận. */
 export type Publish = (events: IotEvent[]) => Promise<void>;
