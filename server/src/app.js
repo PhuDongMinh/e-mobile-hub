@@ -41,6 +41,7 @@ import trackingRoutes from './modules/tracking/tracking.routes.js';
 import { registerTrackingListener } from './modules/tracking/tracking.listener.js';
 // ADDED: Mount system simulation clock control routes (/api/v1/system/clock)
 import clockRoutes from './modules/system/clock.routes.js';
+import { registerClockSync } from './core/time/clock-sync.js';
 import { errorMiddleware } from './core/errors/error.middleware.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './core/configs/swagger.config.js';
@@ -184,6 +185,8 @@ export function createApp() {
   const cleanupRealtime = registerRealtimeHandlers(io, eventBus);
   httpServer.on('close', cleanupRealtime);
   registerTrackingListener();
+  // Clock mô phỏng chạy trong RAM từng backend: đồng bộ qua Redis để mọi backend cùng tốc độ
+  registerClockSync();
 
   return { app, httpServer, io };
 }
