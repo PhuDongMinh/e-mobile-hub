@@ -39,6 +39,7 @@
     "students:report": "npm run report --workspace @e-mobile-hub/student-simulator --",
     "students:dashboard": "npm run dashboard --workspace @e-mobile-hub/student-simulator --",
     "students:lab": "npm run lab --workspace @e-mobile-hub/student-simulator --",
+    "students:scaling": "npm run scaling --workspace @e-mobile-hub/student-simulator --",
     "students:smoke": "npm run smoke --workspace @e-mobile-hub/student-simulator --",
     "students:prepare": "npm run prepare:accounts --workspace @e-mobile-hub/student-simulator --",
     "typecheck:client": "tsc --noEmit -p client/tsconfig.json",

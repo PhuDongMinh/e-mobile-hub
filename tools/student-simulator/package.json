@@ -18,6 +18,7 @@
     "report": "node --import tsx scripts/report.ts",
     "dashboard": "node scripts/dashboard-proxy.ts",
     "lab": "node scripts/capacity-lab.ts",
+    "scaling": "node scripts/scaling-lab.ts",
     "smoke": "k6 run scenarios/smoke.ts",
     "prepare:accounts": "node --import tsx scripts/export-accounts.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tools.json",

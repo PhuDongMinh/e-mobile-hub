@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiểm định scale dọc</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f6f6f5; --surface: #ffffff; --ink: #191919; --ink-2: #666666; --line: #e7e7e7; --axis: #c2c2c2; --wash: #f0f0ee;
+  --backend: #257de0; --postgres: #f47230; --other: #00b894; --measured: #257de0; --accent: #1b64be; --on-accent: #ffffff;
+  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111111; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --line: #303030; --axis: #474747; --wash: #242424;
+    --backend: #338ced; --postgres: #e76624; --other: #00a888; --measured: #338ced; --accent: #338ced; --on-accent: #111111;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 28px 24px 64px; }
+h1 { font-size: 22px; font-weight: 650; margin: 0; }
+h2 { font-size: 15px; font-weight: 650; margin: 0; }
+p { margin: 0; }
+.muted { color: var(--ink-2); }
+.small { font-size: 13px; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; margin-top: 16px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.spread { justify-content: space-between; }
+nav { display: flex; gap: 4px; margin-top: 18px; border-bottom: 1px solid var(--axis); }
+nav button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; height: 42px; color: var(--ink-2); }
+nav button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); }
+button { font: inherit; font-weight: 550; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); padding: 0 16px; height: 38px; cursor: pointer; white-space: nowrap; }
+button:hover:not(:disabled) { background: var(--wash); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+.bar { height: 8px; border-radius: 4px; background: var(--wash); overflow: hidden; margin-top: 14px; }
+.bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.note { border-left: 3px solid var(--warning); padding-left: 10px; margin-top: 12px; }
+.note.bad { border-color: var(--critical); }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0; }
+.tiles > div { padding: 16px 20px; border-left: 1px solid var(--line); min-width: 0; }
+.tiles > div:first-child { border-left: 0; }
+.tiles b { display: block; font-size: 28px; line-height: 1.25; font-weight: 650; }
+.charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+.charts section { margin-top: 0; min-width: 0; position: relative; }
+.plot { position: relative; margin-top: 10px; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+svg text.strong { fill: var(--ink); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--ink-2); margin-top: 6px; min-height: 20px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.key.line { height: 0; width: 18px; border-radius: 0; border-top: 2px solid; }
+.key.dash { border-top-style: dashed; }
+.key.dot { border-radius: 50%; width: 10px; height: 10px; }
+.tip { position: absolute; top: 0; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 13px; box-shadow: 0 4px 14px rgb(0 0 0 / .14); white-space: nowrap; z-index: 2; }
+.tip div { display: flex; gap: 8px; align-items: center; }
+.tip b { margin-left: auto; padding-left: 14px; font-variant-numeric: tabular-nums; }
+.empty { display: grid; place-items: center; min-height: 190px; text-align: center; color: var(--ink-2); padding: 0 24px; }
+.scroll { overflow-x: auto; margin: 12px -20px -18px; }
+table { border-collapse: collapse; width: 100%; min-width: 820px; }
+th { text-align: right; vertical-align: bottom; font-size: 13px; font-weight: 500; color: var(--ink-2); padding: 8px 12px; border-bottom: 1px solid var(--axis); }
+td { text-align: right; padding: 11px 12px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; padding-left: 20px; }
+th:last-child, td:last-child { padding-right: 20px; }
+tr:last-child td { border-bottom: 0; }
+.status { display: inline-flex; gap: 8px; align-items: center; font-weight: 600; }
+.status i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.status i.bad { border-radius: 2px; transform: rotate(45deg); }
+[hidden] { display: none !important; }
+@media (max-width: 900px) { .charts { grid-template-columns: 1fr; } .tiles { grid-template-columns: 1fr 1fr; } .tiles > div { border-left: 0; } main { padding: 20px 14px 48px; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="row spread"><h1>Kiểm định scale dọc</h1><p class="muted small" id="target"></p></div>
+  <nav role="tablist">
+    <button role="tab" data-tab="vps">1. VPS: đường tăng CPU và RAM</button>
+    <button role="tab" data-tab="local">2. Local: kiểm chứng đường đoán</button>
+  </nav>
+
+  <section>
+    <div class="row spread">
+      <div><h2 id="plan-title"></h2><p class="muted small" id="plan-text"></p></div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="restart" checked> Khởi động lại backend trước khi đo</label>
+        <button class="primary" id="run"></button>
+        <button id="stop" hidden>Dừng</button>
+      </div>
+    </div>
+    <div id="progress" hidden><div class="bar"><i></i></div><p class="small" style="margin-top:8px" id="progress-text"></p></div>
+    <div id="notes"></div>
+  </section>
+
+  <section class="tiles" id="tiles"></section>
+  <div class="charts" id="charts"></div>
+  <section><h2 id="table-title"></h2><p class="muted small" id="table-text"></p><div class="scroll"><table><thead></thead><tbody></tbody></table></div></section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
+const svg = (tag, attributes = {}, text) => {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const number = (value, digits = 0) => value.toLocaleString('vi-VN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const cores = (value) => number(value, 2) + ' nhân';
+const gb = (mb) => number(mb / 1024, 2) + ' GB';
+const signed = (share) => (share > 0 ? '+' : share < 0 ? '−' : '') + number(Math.abs(share) * 100) + '%';
+const clock = (seconds) => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
+const sum = (usage) => usage.backend + usage.postgres + usage.other;
+const color = (name) => 'var(--' + name + ')';
+const groups = [['backend', '3 backend'], ['postgres', 'Postgres'], ['other', 'nginx và Redis']];
+const units = { cpu: { text: ' nhân', axis: 'nhân', scale: 1 }, ram: { text: ' GB', axis: 'GB', scale: 1 / 1024 } };
+
+function ticks(max, count = 4) {
+  const raw = max / count;
+  const unit = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].find((value) => value * unit >= raw) * unit;
+  return Array.from({ length: Math.floor(max / step + 1e-9) + 1 }, (_, index) => index * step);
+}
+const minutes = (seconds) => ticks(seconds / 60, 6).filter((value) => value % 1 === 0).map((value) => [value * 60, number(value)]);
+const W = 560, H = 250, L = 44, R = 14, T = 30, B = 34;
+
+/** Khung chung: trục, lưới, chú giải và tooltip bám theo điểm gần nhất trên trục x. */
+function chart({ title, text, legend, xMax, yMax, xTicks, xText, yText, hover, draw, empty }) {
+  const box = el('section', {}, el('h2', { textContent: title }), el('p', { className: 'muted small', textContent: text }));
+  if (empty) { box.append(el('div', { className: 'empty', textContent: empty })); return box; }
+  const list = el('div', { className: 'legend' }, ...legend.map(([name, shade, shape]) => el('span', {}, keyMark(shade, shape), name)));
+  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': title });
+  const x = (value) => L + value / xMax * (W - L - R);
+  const y = (value) => H - B - value / yMax * (H - T - B);
+  for (const value of ticks(yMax)) {
+    root.append(svg('line', { x1: L, x2: W - R, y1: y(value), y2: y(value), stroke: color(value ? 'line' : 'axis') }));
+    root.append(svg('text', { x: L - 8, y: y(value) + 4, 'text-anchor': 'end' }, number(value, value % 1 ? (value * 10 % 1 ? 2 : 1) : 0)));
+  }
+  for (const [value, label] of xTicks) root.append(svg('text', { x: x(value), y: H - B + 17, 'text-anchor': 'middle' }, label));
+  root.append(svg('text', { x: L - 8, y: T - 14, 'text-anchor': 'end' }, yText), svg('text', { x: W - R, y: H - 1, 'text-anchor': 'end' }, xText));
+  draw(root, x, y);
+  const cross = svg('line', { y1: T, y2: H - B, stroke: color('ink-2'), visibility: 'hidden' });
+  root.append(cross);
+  const tip = el('div', { className: 'tip', hidden: true });
+  const plot = el('div', { className: 'plot' }, root, tip);
+  plot.addEventListener('pointermove', (event) => {
+    const area = root.getBoundingClientRect();
+    const at = ((event.clientX - area.left) / area.width * W - L) / (W - L - R) * xMax;
+    const nearest = hover.reduce((best, row) => Math.abs(row.x - at) < Math.abs(best.x - at) ? row : best);
+    cross.setAttribute('x1', x(nearest.x)); cross.setAttribute('x2', x(nearest.x)); cross.setAttribute('visibility', 'visible');
+    tip.replaceChildren(el('div', { className: 'muted', textContent: nearest.title }), ...nearest.rows.map(([name, value, shade, shape]) =>
+      el('div', {}, shade ? keyMark(shade, shape) : '', name, el('b', { textContent: value }))));
+    tip.hidden = false;
+    const left = x(nearest.x) / W * area.width;
+    tip.style.left = (left > area.width / 2 ? left - tip.offsetWidth - 12 : left + 12) + 'px';
+  });
+  plot.addEventListener('pointerleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
+  box.append(list, plot);
+  return box;
+}
+/** shape: '' là ô vuông cho vùng, 'line', 'line dash' hoặc 'dot'. */
+function keyMark(shade, shape = '') {
+  const key = el('i', { className: 'key ' + shape });
+  if (shape.includes('line')) key.style.borderColor = shade; else key.style.background = shade;
+  return key;
+}
+const path = (points) => points.map(([px, py], index) => (index ? 'L' : 'M') + px.toFixed(1) + ' ' + py.toFixed(1)).join('');
+const line = (points, shade, dashed) => svg('path', { d: path(points), fill: 'none', stroke: shade, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', ...(dashed ? { 'stroke-dasharray': '6 5' } : {}) });
+
+/** Gộp các mẫu 5 giây thành tối đa 180 điểm cho dễ nhìn, đổi RAM sang GB. */
+function thin(samples) {
+  const size = Math.max(1, Math.ceil(samples.length / 180));
+  const out = [];
+  for (let i = 0; i < samples.length; i += size) {
+    const part = samples.slice(i, i + size);
+    const usage = (field) => Object.fromEntries(groups.map(([name]) =>
+      [name, part.reduce((total, row) => total + row[field][name], 0) / part.length * units[field].scale]));
+    const middle = part[Math.floor(part.length / 2)];
+    out.push({ t: middle.t, vus: middle.vus, cpu: usage('cpu'), ram: usage('ram') });
+  }
+  return out;
+}
+const underLoad = (run) => (run?.samples ?? []).filter((row) => row.t >= 0 && row.t <= run.totalSeconds);
+/** Dải mờ và số VU ở phía trên đánh dấu khoảng giữ tải của từng mức. */
+function holdBands(root, x, run) {
+  for (const hold of run.holds) {
+    root.prepend(svg('rect', { x: x(hold.start), y: T, width: x(hold.end) - x(hold.start), height: H - T - B, fill: color('wash') }));
+    root.append(svg('text', { x: (x(hold.start) + x(hold.end)) / 2, y: T - 14, 'text-anchor': 'middle', class: 'strong' }, number(hold.vus) + ' VU'));
+  }
+}
+
+function timeline(run, field, title) {
+  const options = { title, text: 'Vùng xám là lúc giữ tải' };
+  if (!run) return chart({ ...options, empty: 'Bấm "Chạy trên VPS" để đo lần đầu.' });
+  const rows = thin(underLoad(run));
+  if (rows.length < 2) return chart({ ...options, empty: 'Đồ thị hiện ra khi bắt đầu bắn tải.' });
+  const unit = units[field];
+  return chart({ ...options, xMax: run.totalSeconds, yMax: Math.max(0.1, ...rows.map((row) => sum(row[field]))) * 1.12, xTicks: minutes(run.totalSeconds),
+    xText: 'phút', yText: unit.axis, legend: groups.map(([name, label]) => [label, color(name)]),
+    hover: rows.map((row) => ({ x: row.t, title: 'Phút ' + clock(row.t) + ', ' + number(row.vus) + ' VU',
+      rows: [['Tổng', number(sum(row[field]), 2) + unit.text], ...groups.toReversed().map(([name, label]) => [label, number(row[field][name], 2) + unit.text, color(name)])] })),
+    draw(root, x, y) {
+      let base = rows.map(() => 0);
+      for (const [name] of groups) {
+        const top = rows.map((row, index) => base[index] + row[field][name]);
+        const upper = rows.map((row, index) => [x(row.t), y(top[index])]);
+        const lower = rows.map((row, index) => [x(row.t), y(base[index])]).toReversed();
+        root.append(svg('path', { d: path([...upper, ...lower]) + 'Z', fill: color(name), 'fill-opacity': .22 }), line(upper, color(name)));
+        base = top;
+      }
+      holdBands(root, x, run);
+    } });
+}
+
+function byVus(state, field, title) {
+  const top = state.topVus;
+  const options = { title, text: 'Kéo dài quy luật của VPS lên ' + number(top) + ' VU' };
+  const law = state.forecast;
+  if (!law) return chart({ ...options, empty: state.forecastReason });
+  const unit = units[field];
+  const levels = state.forecastLevels;
+  const at = (vus) => (field === 'ram' ? law.ram.a + law.ram.b * vus : law.cpu.a + law.cpu.b * law.rpsPerVu * vus) * unit.scale;
+  const marks = [...new Set([...levels.map((row) => row.vus), ...Array.from({ length: 10 }, (_, index) => Math.round(top * (index + 1) / 10))])];
+  return chart({ ...options, xMax: top, yMax: at(top) * 1.2, xTicks: ticks(top, 5).map((value) => [value, number(value)]), xText: 'VU', yText: unit.axis,
+    legend: [['Đo trên VPS', color('measured'), 'dot'], ['Đường đoán', color('ink-2'), 'line dash']],
+    hover: marks.map((vus) => {
+      const real = levels.find((row) => row.vus === vus);
+      return { x: vus, title: number(vus) + ' VU', rows: [...(real ? [['Đo được', number(real[field] * unit.scale, 2) + unit.text, color('measured'), 'dot']] : []),
+        ['Đoán', number(at(vus), 2) + unit.text, color('ink-2'), 'line dash']] };
+    }),
+    draw(root, x, y) {
+      root.append(line([[x(0), y(Math.max(0, at(0)))], [x(top), y(at(top))]], color('ink-2'), true));
+      for (const row of levels) root.append(svg('circle', { cx: x(row.vus), cy: y(row[field] * unit.scale), r: 5, fill: color('measured'), stroke: color('surface'), 'stroke-width': 2 }));
+      root.append(svg('text', { x: x(top), y: y(at(top)) - 10, 'text-anchor': 'end', class: 'strong' }, number(at(top), 1) + unit.text));
+    } });
+}
+
+function versus(state, field, title, text) {
+  const run = state.local;
+  const rows = thin(underLoad(run));
+  if (rows.length < 2) return chart({ title, text, empty: 'Đồ thị hiện ra khi bài local bắt đầu bắn tải.' });
+  const unit = units[field];
+  const guide = state.guide;
+  const real = rows.map((row) => sum(row[field]));
+  const predicted = guide.length ? rows.map((row) => guide.reduce((best, item) => Math.abs(item.t - row.t) < Math.abs(best.t - row.t) ? item : best)[field] * unit.scale) : [];
+  return chart({ title, text, xMax: run.totalSeconds, yMax: Math.max(0.1, ...real, ...predicted) * 1.12, xTicks: minutes(run.totalSeconds), xText: 'phút', yText: unit.axis,
+    legend: [['Đo được trên local', color('measured'), 'line'], ...(guide.length ? [['Đường đoán từ VPS', color('ink-2'), 'line dash']] : [])],
+    hover: rows.map((row, index) => ({ x: row.t, title: 'Phút ' + clock(row.t) + ', ' + number(row.vus) + ' VU',
+      rows: [['Đo được', number(real[index], 2) + unit.text, color('measured'), 'line'],
+        ...(guide.length ? [['Đoán', number(predicted[index], 2) + unit.text, color('ink-2'), 'line dash']] : [])] })),
+    draw(root, x, y) {
+      if (guide.length) root.append(line(rows.map((row, index) => [x(row.t), y(predicted[index])]), color('ink-2'), true));
+      root.append(line(rows.map((row, index) => [x(row.t), y(real[index])]), color('measured')));
+      holdBands(root, x, run);
+    } });
+}
+
+const tile = (label, value, note) => el('div', {}, el('span', { className: 'muted small', textContent: label }), el('b', { textContent: value }), el('span', { className: 'muted small', textContent: note }));
+function status(ok, text) {
+  const mark = el('i', { className: ok ? '' : 'bad' });
+  mark.style.background = color(ok ? 'good' : 'critical');
+  return el('span', { className: 'status' }, mark, text);
+}
+function table(title, text, head, rows) {
+  $('table-title').textContent = title;
+  $('table-text').textContent = rows.length ? text : 'Chưa có số đo. Bảng được điền khi bài chạy kết thúc.';
+  document.querySelector('thead').replaceChildren(...(rows.length ? [el('tr', {}, ...head.map((name) => el('th', { textContent: name })))] : []));
+  document.querySelector('tbody').replaceChildren(...rows.map((cells) => el('tr', {}, ...cells.map((cell) => el('td', {}, cell)))));
+}
+const p95 = (row) => row.p95Ms === null ? '–' : number(row.p95Ms) + ' ms';
+const errors = (row) => row.errorRate === null ? '–' : number(row.errorRate * 100, 1) + '%';
+
+function renderVps(state) {
+  const run = state.vps;
+  const need = state.forecast?.need;
+  const rows = underLoad(run);
+  const peak = (field, show) => rows.length ? show(Math.max(...rows.map((row) => sum(row[field])))) : '–';
+  $('tiles').replaceChildren(
+    tile('CPU cao nhất đã đo', peak('cpu', cores), run?.host ? 'VPS có ' + run.host.cores + ' nhân' : 'Chưa đo'),
+    tile('RAM cao nhất đã đo', peak('ram', gb), run?.host ? 'VPS có ' + gb(run.host.ramMb) : 'Chưa đo'),
+    tile('CPU cần cho ' + number(state.topVus) + ' VU', need ? number(need.cores) + ' nhân' : '–', need ? 'Đoán dùng ' + cores(need.cpuUsed) + ', chừa 30%' : 'Có sau khi đo xong'),
+    tile('RAM cần cho ' + number(state.topVus) + ' VU', need ? number(need.ramGb) + ' GB' : '–', need ? 'Và ít nhất ' + number(need.backends) + ' backend, đang có 3' : 'Có sau khi đo xong'));
+  $('charts').replaceChildren(timeline(run, 'cpu', 'CPU theo thời gian'), timeline(run, 'ram', 'RAM theo thời gian'),
+    byVus(state, 'cpu', 'CPU khi tăng VU'), byVus(state, 'ram', 'RAM khi tăng VU'));
+  table('Số đo từng mức', 'Trung bình trong lúc giữ tải. Chỉ mức dùng được mới tính vào đường đoán.',
+    ['VU', 'Request/giây', 'CPU', 'RAM', 'p95', 'Lỗi kỹ thuật', 'Dùng để đoán'],
+    (run?.levels ?? []).map((row) => [number(row.vus), number(row.rps, 1), cores(row.cpu), gb(row.ram), p95(row), errors(row),
+      status(row.usable, row.usable ? 'Có' : row.complete ? 'Không, quá tải' : 'Không, chưa chạy đủ')]));
+}
+
+function renderLocal(state) {
+  const top = state.comparisons.at(-1);
+  const need = state.measuredNeeds.at(-1);
+  const at = number(state.topVus) + ' VU';
+  const later = 'Có sau khi chạy xong';
+  $('tiles').replaceChildren(
+    tile('CPU ở ' + at + ' lệch', top ? signed(top.cpu.diff) : '–', top ? 'Đoán ' + cores(top.cpu.predicted) + ', đo ' + cores(top.cpu.measured) : later),
+    tile('RAM ở ' + at + ' lệch', top ? signed(top.ram.diff) : '–', top ? 'Đoán ' + gb(top.ram.predicted) + ', đo ' + gb(top.ram.measured) : later),
+    tile('VPS cần, tính từ số đo', need ? number(need.cores) + ' nhân' : '–', need ? number(need.ramGb) + ' GB RAM, ít nhất ' + number(need.backends) + ' backend' : later),
+    tile('Hệ số quy đổi k', state.calibration ? number(state.calibration.k, 2) : '–', state.calibration ? 'CPU mỗi request: local so với VPS' : 'Tính từ các mức thấp'));
+  $('charts').replaceChildren(
+    versus(state, 'cpu', 'CPU: đoán và đo', 'Lúc đang tăng VU có thêm CPU kiểm tra mật khẩu, nên chỉ so ở vùng xám'),
+    versus(state, 'ram', 'RAM: đoán và đo', 'So ở vùng xám, là lúc giữ tải'));
+  const rows = (state.local?.levels ?? []).map((level) => {
+    const match = state.comparisons.find((row) => row.vus === level.vus);
+    if (!match) return [number(level.vus), 'Quy đổi', number(level.rps, 1), number(level.cpu, 2), '–', '–', number(level.ram / 1024, 2), '–', p95(level),
+      level.usable ? 'Không chấm' : status(false, 'Chưa dùng được')];
+    const pass = match.cpu.pass && match.ram.pass && match.complete;
+    const both = (pair, scale, digits) => number(pair.predicted * scale, digits) + ' / ' + number(pair.measured * scale, digits);
+    return [number(level.vus), 'Đoán / đo', both(match.rps, 1, 0), both(match.cpu, 1, 2), signed(match.cpu.diff), signed(match.cpuAtRealRps.diff),
+      both(match.ram, 1 / 1024, 2), signed(match.ram.diff), p95(level), status(pass, !match.complete ? 'Chưa chạy đủ' : pass ? 'Đạt' : 'Không đạt')];
+  });
+  table('So sánh từng mức', 'Đạt khi CPU và RAM đều lệch không quá ' + number(state.limits.passDiff * 100) + '%. Mức cao không được dùng để tính đường đoán.',
+    ['VU', 'Vai trò', 'Request/giây', 'CPU (nhân)', 'Lệch CPU', 'Lệch CPU theo request thật', 'RAM (GB)', 'Lệch RAM', 'p95', 'Kết luận'], rows);
+}
+
+function notes(state) {
+  const out = [];
+  const add = (text, bad) => out.push(el('p', { className: 'note' + (bad ? ' bad' : ''), textContent: text }));
+  const run = state[tab];
+  if (tab === 'vps' && !state.targets.ssh) add('Chưa có VPS_SSH trong .env.k6 nên không đọc được CPU/RAM của VPS.', true);
+  if (state.errors[tab] && state.current?.machine !== tab) add('Lần chạy mới nhất: ' + state.errors[tab], true);
+  if (tab === 'vps' && state.forecast?.ramFlat) add('RAM của VPS không tăng rõ theo VU trong khoảng đã đo, nên đường đoán RAM là đường ngang.');
+  for (const text of run?.warnings ?? []) add(text);
+  if (tab === 'local' && !state.calibration && !state.current) add(state.calibrationReason);
+  const top = state.comparisons.at(-1);
+  if (tab === 'local' && top?.overloaded) add('Ở ' + number(top.vus) + ' VU bản local đã quá tải (p95 trên 2 giây hoặc lỗi trên 5%). Khi đó CPU không còn tăng theo tải, nên số đo thấp hơn nhu cầu thật.');
+  if (tab === 'local' && top && !top.cpu.pass && top.cpuAtRealRps.pass) add('Quy luật CPU theo request vẫn đúng. Phần lệch là do số request mỗi sinh viên ở mức cao khác lúc ít người, ví dụ khi hết xe hoặc hết chỗ.');
+  $('notes').replaceChildren(...out);
+}
+
+let tab = location.hash === '#local' ? 'local' : 'vps';
+let last = '';
+let clockSpeed = 1;
+async function refresh(force) {
+  const response = await fetch('/api/state').catch(() => null);
+  if (!response?.ok) { $('target').textContent = 'Mất kết nối với trang đo'; last = ''; return; }
+  const state = await response.json(); clockSpeed = state.speed;
+  const key = tab + JSON.stringify(state);
+  if (key === last && !force) return;
+  for (const button of document.querySelectorAll('nav button')) button.setAttribute('aria-selected', button.dataset.tab === tab);
+  $('target').textContent = state.targets[tab] ?? '';
+  const plan = state.plans[tab];
+  $('plan-title').textContent = 'Một bài chạy: ' + plan.levels.map((vus) => number(vus)).join(' → ') + ' VU';
+  $('plan-text').textContent = 'Mỗi mức tăng dần ' + clock(plan.rampSeconds) + ' rồi giữ ' + clock(plan.holdSeconds) + ', tổng khoảng ' + number(Math.ceil(plan.totalSeconds / 60) + 2) + ' phút cả chuẩn bị. Đồng hồ ' + state.speed + 'x' +
+    (tab === 'local' ? '. Các mức đầu để quy đổi tốc độ CPU, mức cuối để kiểm chứng' : '. Tự dừng nếu VPS quá tải');
+  const busy = state.current;
+  $('run').textContent = tab === 'vps' ? 'Chạy trên VPS' : 'Chạy trên máy này';
+  $('run').disabled = Boolean(busy) || (tab === 'vps' && !state.targets.ssh);
+  $('run').hidden = busy?.machine === tab;
+  $('restart').disabled = Boolean(busy);
+  $('stop').hidden = busy?.machine !== tab;
+  $('stop').disabled = busy?.stopped ?? false;
+  $('progress').hidden = !busy;
+  if (busy) {
+    const length = state.plans[busy.machine].totalSeconds;
+    document.querySelector('.bar i').style.width = Math.min(100, (busy.elapsed ?? 0) / length * 100) + '%';
+    $('progress-text').textContent = (busy.machine === 'vps' ? 'VPS: ' : 'Local: ') +
+      (busy.stopped ? 'Đang dừng và ghi kết quả' : busy.elapsed === null ? busy.line : clock(busy.elapsed) + ' / ' + clock(length) + ', ' + busy.line);
+  }
+  notes(state);
+  // Không vẽ lại đồ thị khi người dùng đang xem tooltip.
+  if (!force && document.querySelector('.tip:not([hidden])')) { last = ''; return; }
+  last = key;
+  (tab === 'vps' ? renderVps : renderLocal)(state);
+}
+for (const button of document.querySelectorAll('nav button')) {
+  button.addEventListener('click', () => { tab = button.dataset.tab; history.replaceState(null, '', '#' + tab); refresh(true); });
+}
+async function post(path, body) {
+  const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!response.ok) alert((await response.json()).error);
+  refresh(true);
+}
+$('run').addEventListener('click', () => {
+  const restart = $('restart').checked;
+  if (tab === 'vps' && !confirm('Bài này tạo booking thật trong database của VPS' + (restart ? ' và khởi động lại 3 backend, web VPS gián đoạn vài giây' : '') + (clockSpeed > 1 ? '. Giờ trên web VPS chạy nhanh ' + clockSpeed + ' lần cho tới khi đo xong' : '') + '. Chạy?')) return;
+  post('/api/run', { machine: tab, restart });
+});
+$('stop').addEventListener('click', () => post('/api/stop', {}));
+refresh(true);
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
