@@ -1,0 +1,2 @@
+# Script bash phải giữ LF: máy Windows có autocrlf checkout ra CRLF thì bash trong WSL không chạy được.
+*.sh text eol=lf

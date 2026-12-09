@@ -215,6 +215,7 @@ async function run(fixture: Fixture) {
       ...(fixture.profile === 'ladder' ? {load: {levels: [1], rampDuration: '1s', holdDuration: '7s',
         ...(fixture.slowReads ? {p95Ms: 1, stopOnThreshold: true, abortAfter: '1s'} : {}),
         ...(fixture.capacityConflict ? {maxFailureRate: 0, stopOnThreshold: true, abortAfter: '1s'} : {})}} : {}),
+      ...(fixture.profile === 'breakpoint' ? {load: {levels: [30], rampDuration: '1s', holdDuration: '7s'}} : {}),
       mixed: { startJitterSeconds: 0, thinkSeconds: 0, bookingLeadSeconds: 5, dwellSeconds: 1, noShowPollSeconds: 1,
         ...(fixture.useCategoryWeights ? {vehicleCategoryWeights: fixture.allCategoryWeights
           ? {E_BIKE: 30, E_MOPED: 30, E_MOTORCYCLE: 40}
@@ -365,6 +366,17 @@ test('load: legitimate capacity conflicts are recorded without triggering the te
   assert.match(result.output, /"technicalFailureRate": 0/);
   assert.match(result.output, /"unavailable"/);
   assert.match(result.output, /"lastPassedLevel": 1/);
+});
+
+test('load: breakpoint starts journeys on an arrival schedule and reports the level in journeys per minute', async () => {
+  const result = await run({action: 'parking', variant: 'cancel', profile: 'breakpoint', maxDuration: '8s'});
+  assert.equal(result.exit, 0, result.output);
+  assert.equal(result.loginCount, 1);
+  assert.ok(result.writes.includes('create'), result.output);
+  assert.match(result.output, /"unit": "journeys per minute"/);
+  assert.match(result.output, /"targetJourneysPerMinute": 30/);
+  assert.match(result.output, /"lastPassedLevel": 30/);
+  assert.match(result.output, /"vuPoolExhausted": false/);
 });
 
 test('load: overriding native VU allocation is rejected before login', async () => {

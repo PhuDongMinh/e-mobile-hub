@@ -37,7 +37,7 @@ Mật khẩu trên là của account mô phỏng trong seed phát triển; dùng
 - `students:simulate` chạy một hành trình xe chung cho mỗi VU theo cấu hình giai đoạn 2.
 - `students:mixed` chạy hỗn hợp mượn xe, đỗ và sạc. Mỗi VU giữ phiên đăng nhập riêng và có thể thực hiện nhiều hành trình liên tiếp. Trước mỗi lượt, tool dùng snapshot mới nhất. Nếu còn hold/trip/parking/charging, kết quả là `skipped_busy` kèm ID phiên cần kiểm tra.
 - `students:load` mặc định chạy baseline 5 VU trong 2 phút, liên tục đặt/hủy chỗ đỗ. Chọn profile và mức tải theo [hướng dẫn hiệu năng](LOAD_TESTING.md).
-- `students:scale` chạy hỗn hợp ở một mốc cố định (mặc định 5 user); có sẵn các file cho **5, 10, 20, 50, 200, 500, 700, 1.000, 1.500 và 2.000 user**. `students:ladder` tăng lần lượt qua cả 10 mốc. Xem [quy trình tăng tải và theo dõi RAM/CPU](SCALING.md).
+- `students:scale` chạy hỗn hợp ở một mốc cố định (mặc định 5 user); có sẵn các file cho **5, 10, 20, 50, 200, 500, 700, 1.000, 1.500 và 2.000 user**. `students:ladder` tăng lần lượt qua cả 10 mốc. `students:breakpoint` giữ trần 2.000 account nhưng tăng số hành trình bắt đầu mỗi phút cho tới khi vượt ngưỡng, để tìm điểm quá tải. Xem [quy trình tăng tải và theo dõi RAM/CPU](SCALING.md).
 
 ## Cấu hình
 

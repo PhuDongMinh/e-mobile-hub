@@ -246,7 +246,8 @@ export function buildReport(runId: string, input: AuditInput) {
     Object.entries(record(record(value).thresholds)).filter(([, threshold]) => typeof record(threshold).ok === 'boolean')
       .map(([expression, threshold]) => ({ metric, expression, passed: record(threshold).ok === true })));
   const expectedThresholds = loadProfile ? ['checks', 'students_failed', 'http_req_duration', 'http_req_failed',
-    ...(record(metrics.config).profile === 'ladder' ? ['api_technical_failed', 'students_ready'] : []),
+    ...(record(metrics.config).profile === 'ladder' ? ['api_technical_failed', 'student_failure_rate', 'students_ready'] : []),
+    ...(record(metrics.config).profile === 'breakpoint' ? ['api_technical_failed', 'student_failure_rate', 'dropped_iterations'] : []),
     ...(record(metrics.config).profile === 'arrival' ? ['dropped_iterations'] : [])] :
     ['checks', 'students_ready', 'students_finished', 'students_failed'];
   if (Object.keys(metrics).length && expectedThresholds

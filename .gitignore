@@ -74,3 +74,6 @@ project-command.md
 **/.agents/
 **/.devin/
 # server/.devin/
+
+presentation/
+artifacts/

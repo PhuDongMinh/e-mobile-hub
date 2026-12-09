@@ -4,7 +4,8 @@ export interface Account { id: string; email: string }
 export interface AccountManifest { version: 1; accounts: Account[] }
 
 function account(value: unknown): Account {
-  if (!isRecord(value) || typeof value.id !== 'string' || !/^user-sim-student-\d{4}$/.test(value.id) ||
+  // 0001–9999 use four digits; account 10000 is the first five-digit ID.
+  if (!isRecord(value) || typeof value.id !== 'string' || !/^user-sim-student-\d{4,5}$/.test(value.id) ||
     typeof value.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.email)) {
     throw new Error('Invalid simulation account ID or email.');
   }
@@ -44,5 +45,7 @@ export function selectSeedAccounts(users: unknown): AccountManifest {
     }
     return account(row);
   });
-  return { version: 1, accounts: unique(accounts).sort((a, b) => a.id.localeCompare(b.id)) };
+  // Numeric order, so user-sim-student-10000 comes last instead of between 1000 and 1001; account offsets stay stable.
+  const number = (row: Account) => Number(row.id.slice('user-sim-student-'.length));
+  return { version: 1, accounts: unique(accounts).sort((a, b) => number(a) - number(b)) };
 }
