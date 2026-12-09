@@ -35,6 +35,16 @@ export interface CreatePlainReservationTxParams {
   markSpaceReserved: boolean;
 }
 
+export interface ChangeReservationWindowTxParams {
+  reservationId: string;
+  /** Khoảng phải còn trống; gia hạn chỉ cần xét phần thêm vào. */
+  checkFrom: Date;
+  startTime?: Date | undefined;
+  endTime: Date;
+  timezoneOffset?: string | undefined;
+  conflictMessage: string;
+}
+
 export interface CheckInParkingTxParams {
   reservationId: string;
   parkingSpaceId: string;
@@ -120,6 +130,7 @@ export interface IParkingRepository {
 
   // Atomic transactions & race guards
   createPlainReservationTx(params: CreatePlainReservationTxParams): Promise<ParkingReservation>;
+  changeReservationWindowTx(params: ChangeReservationWindowTxParams): Promise<void>;
   checkInParkingTx(params: CheckInParkingTxParams): Promise<ParkingReservation>;
   cancelOrEndParkingTx(params: CancelOrEndParkingTxParams): Promise<void>;
   sweepExpiredParkingReservationTx(params: SweepExpiredParkingTxParams): Promise<{ swept: boolean }>;
