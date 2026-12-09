@@ -1,7 +1,9 @@
 # Compose cho VPS: chỉ kéo image dựng sẵn từ GHCR, không cần mã nguồn.
 # GitHub Actions copy file này vào /opt/e-mobile-hub trên VPS mỗi lần deploy.
-# Trên VPS cần có cạnh file này: .env (POSTGRES_*, IMAGE_PREFIX, TELEMETRY_INGEST_KEY) và server/.env.server.
+# Trên VPS cần có cạnh file này: .env (POSTGRES_*, IMAGE_PREFIX, TELEMETRY_INGEST_KEY, IOT_SIMULATOR_URL) và server/.env.server.
 # Caddy trên VPS giữ cổng 80/443 và chuyển tiếp vào nginx ở 127.0.0.1:8080.
+# fake-azure và iot-simulator không chạy trên VPS mà chạy ở máy IoT riêng (docker-compose.iot.yaml),
+# backend gọi máy đó qua Tailscale tại IOT_SIMULATOR_URL. Xem docs/deploy-split-iot.md.
 x-backend: &backend
   image: ${IMAGE_PREFIX:?Cần đặt IMAGE_PREFIX trong .env}-server:${IMAGE_TAG:-latest}
   init: true
@@ -14,7 +16,8 @@ x-backend: &backend
     BACKEND_COUNT: '3'
     DATABASE_URL: postgresql://${POSTGRES_USERNAME}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB}?schema=public
     REDIS_URL: redis://redis:6379
-    IOT_SIMULATOR_URL: http://iot-simulator:7081
+    IOT_SIMULATOR_URL: ${IOT_SIMULATOR_URL:?Cần đặt IOT_SIMULATOR_URL trong .env, ví dụ http://100.x.y.z:7081}
+    TELEMETRY_INGEST_KEY: ${TELEMETRY_INGEST_KEY:?Cần đặt TELEMETRY_INGEST_KEY trong .env}
   depends_on:
     migrate:
       condition: service_completed_successfully
@@ -64,38 +67,6 @@ services:
       <<: *backend-env
       WORKER_ID: backend-3
       ENABLE_WORKERS: 'false'
-
-  fake-azure:
-    image: ${IMAGE_PREFIX}-fake-azure:${IMAGE_TAG:-latest}
-    init: true
-    restart: unless-stopped
-    environment:
-      BACKEND_INGEST_URL: http://nginx/api/v1/tracking/ingest
-      TELEMETRY_INGEST_KEY: ${TELEMETRY_INGEST_KEY:?Cần đặt TELEMETRY_INGEST_KEY trong .env}
-    depends_on:
-      - nginx
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7080/health').then(r => process.exit(r.ok ? 0 : 1))"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  iot-simulator:
-    image: ${IMAGE_PREFIX}-iot-simulator:${IMAGE_TAG:-latest}
-    init: true
-    restart: unless-stopped
-    environment:
-      FAKE_AZURE_URL: http://fake-azure:7080
-      SERVER_URL: http://nginx
-      OSRM_URL: ${OSRM_URL:-https://router.project-osrm.org}
-    depends_on:
-      fake-azure:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7081/health').then(r => process.exit(r.ok ? 0 : 1))"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
 
   redis:
     image: redis:8-alpine
