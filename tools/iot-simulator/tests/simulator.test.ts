@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { IotEvent } from '../src/events.ts';
 import { buildRoute, pointAt } from '../src/geo.ts';
 import { parseStartTrip } from '../src/http.ts';
-import { createOsrmClient, OsrmError } from '../src/osrm.client.ts';
+import { cacheRoutes, createOsrmClient, OsrmError } from '../src/osrm.client.ts';
 import { VehicleSimulator } from '../src/simulator.ts';
 
 const A = { lat: 10.7721, lng: 106.6592 };
@@ -134,4 +134,51 @@ test('osrm client surfaces NoRoute as OsrmError', async () => {
   const fetchImpl = (async () =>
     new Response(JSON.stringify({ code: 'NoRoute' }), { status: 400 })) as unknown as typeof fetch;
   await assert.rejects(createOsrmClient({ baseUrl: 'http://osrm', minGapMs: 1, fetchImpl })(A, B), OsrmError);
+});
+
+test('cacheRoutes fetches each direction once, even for simultaneous trips', async () => {
+  let calls = 0;
+  const fetchRoute = cacheRoutes(async () => {
+    calls += 1;
+    return route();
+  });
+
+  const [first, second] = await Promise.all([fetchRoute(A, B), fetchRoute({ ...A }, { ...B })]);
+  assert.equal(first, second);
+  await fetchRoute(A, B);
+  assert.equal(calls, 1);
+
+  await fetchRoute(B, A);
+  assert.equal(calls, 2);
+});
+
+test('cacheRoutes does not remember a failed lookup', async () => {
+  let calls = 0;
+  const fetchRoute = cacheRoutes(async () => {
+    calls += 1;
+    if (calls === 1) throw new OsrmError('down');
+    return route();
+  });
+
+  await assert.rejects(fetchRoute(A, B), OsrmError);
+  assert.equal((await fetchRoute(A, B)).durationS, 100);
+  assert.equal(calls, 2);
+});
+
+test('trips sharing a cached route move independently', async () => {
+  let clock = 0;
+  const simulator = new VehicleSimulator({
+    fetchRoute: cacheRoutes(async () => route()),
+    publish: async () => {},
+    now: () => clock,
+  });
+  await simulator.start(input);
+  clock = 50_000;
+  await simulator.start({ ...input, tripId: 'trip-2', vehicleId: 'vehicle-2' });
+
+  clock = 100_000;
+  assert.deepEqual((await simulator.tick()).arrived, ['trip-1']);
+  assert.deepEqual(simulator.list().map((trip) => trip.tripId), ['trip-2']);
+  clock = 150_000;
+  assert.deepEqual((await simulator.tick()).arrived, ['trip-2']);
 });

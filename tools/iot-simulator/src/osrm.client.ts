@@ -48,3 +48,22 @@ export function createOsrmClient({ baseUrl, minGapMs, fetchImpl = fetch }: OsrmO
     return result;
   };
 }
+
+/**
+ * Nhớ tuyến theo cặp toạ độ (toạ độ hub nên số tuyến ít); đổi vị trí hub thì tự thành tuyến mới.
+ * Lưu cả promise đang chờ để nhiều chuyến cùng tuyến chỉ gọi OSRM một lần; lần gọi lỗi không được nhớ.
+ */
+export function cacheRoutes(fetchRoute: FetchRoute): FetchRoute {
+  const routes = new Map<string, Promise<Route>>();
+
+  return (input, output) => {
+    const key = `${input.lat},${input.lng};${output.lat},${output.lng}`;
+    const cached = routes.get(key);
+    if (cached) return cached;
+
+    const route = fetchRoute(input, output);
+    routes.set(key, route);
+    route.catch(() => routes.delete(key));
+    return route;
+  };
+}
