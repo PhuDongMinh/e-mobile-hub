@@ -42,7 +42,29 @@ Chạy từ thư mục gốc, bước trước đạt mới sang bước sau:
 - `ladder` chạy liên tục các mốc 5 → 2.000 VU, thay cho việc chạy `scale` từng mốc.
 - Trong lúc test, không push vào `dev` (CI sẽ deploy lại) và không khởi động lại máy IoT (mất các chuyến đang chạy).
 
-## 3. Đọc kết quả
+## 3. Tìm mức phù hợp bằng trang đo
+
+Thay cho việc gõ `scale` từng mốc, từ thư mục gốc chạy lệnh sau rồi mở `http://localhost:5700`:
+
+```bash
+npm run students:lab
+```
+
+**Chạy tất cả** đo lần lượt các mức VU trong danh sách và chấm từng mức. Mỗi mức có nút **Chạy lại** và **Xem k6**. Kết quả vẫn còn khi tắt mở lại trang.
+
+| Đánh giá | Điều kiện |
+|---|---|
+| Phù hợp | p95 không quá 1 giây và lỗi không quá 1% |
+| Sát ngưỡng | p95 không quá 2 giây và lỗi không quá 5% |
+| Quá tải | Vượt một trong hai số trên |
+| Bị chặn kết nối | Phần lớn lỗi là không mở được kết nối: do firewall hoặc giới hạn kết nối, không tính là quá tải |
+| Cần xem lại | API đạt nhưng sinh viên hỏng hành trình, ví dụ máy IoT không báo xe tới nơi |
+
+- Sinh viên vào từ từ, mặc định 4 lượt đăng nhập mỗi giây, vì kiểm tra mật khẩu tốn nhiều CPU. Kết quả vì thế nói về lúc **đang sử dụng**, không nói về lúc nhiều người đăng nhập cùng lúc.
+- Mỗi mức dùng nhóm tài khoản kế tiếp để tránh booking dở của mức trước. Ô "Tài khoản trên VPS" phải khớp số tài khoản đã seed.
+- Không chạy `run-vps.sh` ở terminal khác khi trang đang đo.
+
+## 4. Đọc kết quả
 
 Trong lúc chạy, mở dashboard tại `http://localhost:5665`. Nhấn Ctrl+C một lần để dừng sớm mà vẫn có kết quả.
 

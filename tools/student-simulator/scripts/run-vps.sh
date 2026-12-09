@@ -30,7 +30,8 @@ case "$mode" in
   ride) scenario=scenarios/ride.ts config=config/ride.json; students="${arg:-1}" ;;
   normal) profile=normal config=config/load-normal.json ;;
   scale) [ -n "$arg" ] || die "thiếu số VU, ví dụ: scale 50"
-    profile=ladder config="config/scale/users-$arg.json" ;;
+    # capacity-lab.ts tự sinh config và đặt tên lần chạy qua hai biến VPS_SCALE_CONFIG, VPS_RUN_ID.
+    profile=ladder config="${VPS_SCALE_CONFIG:-config/scale/users-$arg.json}" ;;
   ladder) profile=ladder config=config/load-ladder.json ;;
   breakpoint) profile=breakpoint config=config/load-breakpoint.json ;;
   *) sed -n '5,11s/^# \{0,1\}//p' scripts/run-vps.sh; exit 2 ;;
@@ -118,7 +119,7 @@ if [ -z "$profile" ]; then
   exit $?
 fi
 
-run_id="vps-$mode${arg:+-$arg}-$(date +%Y%m%d-%H%M%S)"
+run_id="${VPS_RUN_ID:-vps-$mode${arg:+-$arg}-$(date +%Y%m%d-%H%M%S)}"
 out="output/$run_id"
 mkdir -p output
 export SIM_PROFILE="$profile" SIM_CONFIG="../$config" SIM_RUN_ID="$run_id" SIM_ENVIRONMENT=vps
