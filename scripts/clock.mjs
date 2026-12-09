@@ -6,11 +6,20 @@
 //   npm run clock -- advance 30   jump forward 30 simulated minutes
 //   npm run clock -- reset        back to real time, 1x
 //
-// Env: SERVER_URL (default http://localhost:4000), CLOCK_TOKEN (SYSTEM_OPERATOR JWT);
-// without a token it uses POST /auth/demo-login with role SYSTEM_OPERATOR (dev only).
-const base = (process.env.SERVER_URL || 'http://localhost:4000').replace(/\/+$/, '');
-const api = `${base}/api/v1`;
+// Env: SERVER_URL (default: the first of LOCAL_SERVERS that answers), CLOCK_TOKEN (SYSTEM_OPERATOR JWT);
+// without a token it uses POST /auth/demo-login with role SYSTEM_OPERATOR (off where ALLOW_DEMO_LOGIN=false).
+const LOCAL_SERVERS = ['http://localhost:4000', 'http://localhost']; // npm run dev, then nginx in Docker
 const [cmd, arg] = process.argv.slice(2);
+let api;
+
+async function findServer() {
+  if (process.env.SERVER_URL) return process.env.SERVER_URL.replace(/\/+$/, '');
+  for (const url of LOCAL_SERVERS) {
+    const res = await fetch(`${url}/api/v1/system/clock`, { signal: AbortSignal.timeout(3000) }).catch(() => null);
+    if (res?.ok) return url;
+  }
+  throw new Error(`no server at ${LOCAL_SERVERS.join(' or ')}. Start it, or set SERVER_URL.`);
+}
 
 async function call(path, method = 'GET', body, token) {
   const res = await fetch(`${api}${path}`, {
@@ -34,6 +43,9 @@ function print(state) {
 }
 
 try {
+  const server = await findServer();
+  api = `${server}/api/v1`;
+  console.log(`server ${server}`);
   if (!cmd) {
     print((await call('/system/clock')).data);
   } else if (cmd === 'reset') {

@@ -1,6 +1,17 @@
-import { Router } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import { SystemErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { AuthController } from './auth.controller.js';
 import { verifyToken } from '../../core/auth/auth.middleware.js';
+import { ForbiddenError } from '../../core/errors/app.error.js';
+
+/** Demo login issues a token for any role without a password: public servers set ALLOW_DEMO_LOGIN=false. */
+function requireDemoLoginEnabled(_req: Request, _res: Response, next: NextFunction): void {
+  if (process.env.ALLOW_DEMO_LOGIN === 'false') {
+    next(new ForbiddenError('Demo login is disabled on this server.', SystemErrorCode.FORBIDDEN));
+    return;
+  }
+  next();
+}
 
 export function createAuthRoutes(authController: AuthController): Router {
   const authRoutes = Router();
@@ -214,8 +225,13 @@ authRoutes.post('/login', authController.login);
  *                   success: false
  *                   code: INVALID_DEMO_ROLE
  *                   message: "Invalid demo account role"
+ *       403:
+ *         description: Demo login is disabled on this server (ALLOW_DEMO_LOGIN=false)
+ *         content:
+ *           application/json:
+ *             schema: { $ref: '#/components/schemas/ErrorResponse' }
  */
-authRoutes.post('/demo-login', authController.loginDemoUser);
+authRoutes.post('/demo-login', requireDemoLoginEnabled, authController.loginDemoUser);
 
 /**
  * @openapi

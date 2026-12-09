@@ -18,6 +18,8 @@ x-backend: &backend
     REDIS_URL: redis://redis:6379
     IOT_SIMULATOR_URL: ${IOT_SIMULATOR_URL:?Cần đặt IOT_SIMULATOR_URL trong .env, ví dụ http://100.x.y.z:7081}
     TELEMETRY_INGEST_KEY: ${TELEMETRY_INGEST_KEY:?Cần đặt TELEMETRY_INGEST_KEY trong .env}
+    # /auth/demo-login cấp token mọi vai trò mà không cần mật khẩu, nên phải tắt trên máy công khai.
+    ALLOW_DEMO_LOGIN: 'false'
   depends_on:
     migrate:
       condition: service_completed_successfully
