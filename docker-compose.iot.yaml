@@ -1,0 +1,46 @@
+# Compose cho máy IoT (laptop): giả lập thiết bị trên xe, gửi telemetry lên backend trên VPS.
+# Chạy từ thư mục gốc repo:
+#   docker compose -f docker-compose.iot.yaml --env-file .env.iot up -d --build
+# Backend trên VPS gọi POST /trips vào cổng 7081 qua Tailscale (IOT_SIMULATOR_URL trong .env của VPS).
+# Xem docs/deploy-split-iot.md.
+services:
+  fake-azure:
+    build:
+      context: .
+      dockerfile: tools/iot-simulator/Dockerfile
+      target: fake-azure
+    init: true
+    restart: unless-stopped
+    environment:
+      BACKEND_INGEST_URL: ${BACKEND_INGEST_URL:?Cần đặt BACKEND_INGEST_URL trong .env.iot}
+      TELEMETRY_INGEST_KEY: ${TELEMETRY_INGEST_KEY:?Cần đặt TELEMETRY_INGEST_KEY trong .env.iot, giống giá trị trên VPS}
+    ports:
+      - '127.0.0.1:7080:7080'
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7080/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  iot-simulator:
+    build:
+      context: .
+      dockerfile: tools/iot-simulator/Dockerfile
+      target: iot-simulator
+    init: true
+    restart: unless-stopped
+    environment:
+      FAKE_AZURE_URL: http://fake-azure:7080
+      SERVER_URL: ${SERVER_URL:?Cần đặt SERVER_URL trong .env.iot}
+      OSRM_URL: ${OSRM_URL:-https://router.project-osrm.org}
+    ports:
+      # Mở cho VPS gọi vào; Windows Firewall chỉ cho phép dải Tailscale 100.64.0.0/10.
+      - '7081:7081'
+    depends_on:
+      fake-azure:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7081/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
