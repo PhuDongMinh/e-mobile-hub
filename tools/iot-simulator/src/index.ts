@@ -1,6 +1,6 @@
 import { loadConfig } from './config.ts';
 import { createIotServer } from './http.ts';
-import { createOsrmClient } from './osrm.client.ts';
+import { cacheRoutes, createOsrmClient } from './osrm.client.ts';
 import { createHttpPublisher } from './publisher.ts';
 import { createServerClockSync } from './server-clock.ts';
 import { VehicleSimulator } from './simulator.ts';
@@ -16,7 +16,7 @@ await serverClock.sync(); // if the backend is still booting, the periodic sync 
 serverClock.start();
 
 const simulator = new VehicleSimulator({
-  fetchRoute: createOsrmClient({ baseUrl: config.osrmUrl, minGapMs: config.osrmMinGapMs }),
+  fetchRoute: cacheRoutes(createOsrmClient({ baseUrl: config.osrmUrl, minGapMs: config.osrmMinGapMs })),
   publish: createHttpPublisher({ url: `${config.fakeAzureUrl}/events` }),
   // `now` is already simulated time, so no extra speedFactor is applied.
   now: () => serverClock.clock.nowMs(),
