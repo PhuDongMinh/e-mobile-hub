@@ -4,7 +4,6 @@
 |---|---|---|
 | VPS | Caddy, nginx, 3 backend, Postgres, Redis | `docker-compose.prod.yaml` (CI deploy) |
 | Máy IoT (laptop) | `fake-azure`, `iot-simulator` | `docker-compose.iot.yaml` |
-| Máy test | k6 (`tools/student-simulator`) | xem `tools/student-simulator/SCALING.md` |
 
 Luồng IoT chạy theo hai chiều:
 
@@ -66,9 +65,9 @@ Kết quả phải là `{"ok":true,...}`. Sau đó mới deploy (merge vào `dev
 1. **Trên máy IoT**, xem fake-azure đã chuyển được event chưa:
    - Mở `http://localhost:7080/health`.
    - `forwarded` phải tăng dần khi có xe chạy. `dropped` tăng nghĩa là backend từ chối: thường do sai `TELEMETRY_INGEST_KEY` hoặc sai domain.
-2. **Thử một chuyến đi** bằng `npm run students:smoke`, hoặc lấy xe trên app. Trong log của `iot-simulator` phải có `trip ... picked up`, và xe phải chạy trên bản đồ Network Overview.
+2. **Thử một chuyến đi:** lấy xe trên app. Trong log của `iot-simulator` phải có `trip ... picked up`, và xe phải chạy trên bản đồ Network Overview.
 
-## Lưu ý khi đo tải
+## Lưu ý
 
-- `iot-simulator` gọi OSRM lần lượt từng request, cách nhau ít nhất `OSRM_MIN_GAP_MS` (mặc định 1 giây), và mặc định dùng server OSRM demo công cộng. Với nhiều chuyến đi cùng lúc, OSRM có thể thành nút cổ chai không thuộc hệ thống đang đo.
-- Nếu laptop tắt hoặc mất mạng, mọi chuyến đi bị kẹt: k6 báo `blocked_return` / `ARRIVAL_NOT_REPORTED`.
+- `iot-simulator` gọi OSRM lần lượt từng request, cách nhau ít nhất `OSRM_MIN_GAP_MS` (mặc định 1 giây), và mặc định dùng server OSRM demo công cộng. Với nhiều chuyến đi cùng lúc, chuyến đi có thể bắt đầu chậm hoặc lỗi 502 do OSRM.
+- Nếu laptop tắt hoặc mất mạng, xe không báo tới nơi (`trip.arrived`) và sinh viên không trả xe được.
