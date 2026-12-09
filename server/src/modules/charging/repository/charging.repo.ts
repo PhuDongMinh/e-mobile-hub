@@ -240,6 +240,8 @@ export interface IChargingRepository {
     parkingSpaceId?: string | null | undefined;
     vehicleId: string;
     evictOccupantVehicleId?: string | null | undefined;
+    /** Trụ và chỗ đỗ phải trống từ lúc cắm sạc tới thời điểm này. */
+    windowEnd: Date;
     newChargingSession: ChargingSession;
   }): Promise<ChargingSession>;
   clearChargingBayTx(params: {

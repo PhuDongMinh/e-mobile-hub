@@ -13,6 +13,12 @@ import {
 import prisma from '../../../core/database/prisma.js';
 import { isPrismaRecordNotFound } from '../../../core/database/prisma-errors.js';
 import {
+  assertChargerFree,
+  assertSpaceFree,
+  assertSpaceVacant,
+  lockSlots,
+} from '../../../core/database/slot-guard.js';
+import {
   toHubModel,
   toParkingReservationModel,
   toParkingSessionModel,
@@ -30,6 +36,7 @@ import {
 } from '../parking.model.js';
 import {
   CancelOrEndParkingTxParams,
+  ChangeReservationWindowTxParams,
   CheckInParkingTxParams,
   CreatePlainReservationTxParams,
   IParkingRepository,
@@ -549,24 +556,11 @@ export class ParkingPrismaRepository implements IParkingRepository {
     return prisma.$transaction(async (tx) => {
       const r = params.reservation;
 
-      // Serialize concurrent inserts per hub so overlapping-slot and advance-quota checks cannot phantom-race
-      await tx.$queryRaw`SELECT id FROM "hubs" WHERE id = ${r.hubId} FOR UPDATE`;
-
-      const overlappingSlot = await tx.parkingReservation.findFirst({
-        where: {
-          parkingSpaceId: r.parkingSpaceId,
-          status: { in: ACTIVE_RESERVATION_STATUSES },
-          startTime: { lt: r.endTime },
-          endTime: { gt: r.startTime },
-        },
-        select: { id: true },
-      });
-      if (overlappingSlot) {
-        throw new ConflictError(
-          'Selected parking space was just booked for this time window',
-          ParkingErrorCode.PARKING_SCHEDULE_CONFLICT
-        );
-      }
+      // Serialize plain bookings per hub so the advance-quota check cannot phantom-race.
+      // NO KEY UPDATE, not UPDATE: a charging booking holding the space lock still needs a key-share lock on the hub.
+      await tx.$queryRaw`SELECT id FROM "hubs" WHERE id = ${r.hubId} FOR NO KEY UPDATE`;
+      await lockSlots(tx, { parkingSpaceIds: [r.parkingSpaceId] });
+      await assertSpaceFree(tx, r, 'Selected parking space was just booked for this time window');
 
       const activeQuotaCount = await tx.parkingReservation.count({
         where: buildOverlappingPlainQuotaWhere(r.hubId, r.startTime, r.endTime),
@@ -607,6 +601,44 @@ export class ParkingPrismaRepository implements IParkingRepository {
     });
   }
 
+  async changeReservationWindowTx(params: ChangeReservationWindowTxParams): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      await lockSlots(tx, { parkingReservationId: params.reservationId });
+      const { parkingSpaceId } = await tx.parkingReservation.findUniqueOrThrow({
+        where: { id: params.reservationId },
+        select: { parkingSpaceId: true },
+      });
+      const charger = await tx.chargingPoint.findUnique({
+        where: { parkingSpaceId },
+        select: { id: true },
+      });
+      await lockSlots(tx, { parkingSpaceIds: [parkingSpaceId], chargingPointIds: [charger?.id] });
+
+      const window = { startTime: params.checkFrom, endTime: params.endTime };
+      await assertSpaceFree(
+        tx,
+        { parkingSpaceId, ...window, excludeReservationId: params.reservationId },
+        params.conflictMessage
+      );
+      if (charger) {
+        await assertChargerFree(
+          tx,
+          { chargingPointId: charger.id, ...window, excludeParkingReservationId: params.reservationId },
+          params.conflictMessage
+        );
+      }
+
+      await tx.parkingReservation.update({
+        where: { id: params.reservationId },
+        data: {
+          ...(params.startTime ? { startTime: params.startTime } : {}),
+          endTime: params.endTime,
+          ...(params.timezoneOffset !== undefined ? { timezoneOffset: params.timezoneOffset } : {}),
+        },
+      });
+    });
+  }
+
   async checkInParkingTx(params: CheckInParkingTxParams): Promise<ParkingReservation> {
     return prisma.$transaction(async (tx) => {
       const updatedCount = await tx.parkingReservation.updateMany({
@@ -623,6 +655,9 @@ export class ParkingPrismaRepository implements IParkingRepository {
           ParkingErrorCode.PARKING_CANNOT_CHECKIN
         );
       }
+
+      await lockSlots(tx, { parkingSpaceIds: [params.parkingSpaceId] });
+      await assertSpaceVacant(tx, params.parkingSpaceId, params.reservationId);
 
       await tx.parkingSession.create({
         data: {
@@ -817,6 +852,27 @@ export class ParkingPrismaRepository implements IParkingRepository {
     params: ReallocateFaultedReservationTxParams
   ): Promise<void> {
     await prisma.$transaction(async (tx) => {
+      if (params.newParkingSpaceId) {
+        await lockSlots(tx, {
+          parkingReservationId: params.parkingReservationId,
+          parkingSpaceIds: [params.newParkingSpaceId],
+        });
+        const { startTime, endTime } = await tx.parkingReservation.findUniqueOrThrow({
+          where: { id: params.parkingReservationId },
+          select: { startTime: true, endTime: true },
+        });
+        await assertSpaceFree(
+          tx,
+          {
+            parkingSpaceId: params.newParkingSpaceId,
+            startTime,
+            endTime,
+            excludeReservationId: params.parkingReservationId,
+          },
+          'Alternative parking space was just booked for this time window'
+        );
+      }
+
       if (params.activeChargingId) {
         await tx.chargingReservation.update({
           where: { id: params.activeChargingId },

@@ -13,6 +13,12 @@ import { ChargingErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import prisma from '../../../core/database/prisma.js';
 import { isPrismaRecordNotFound } from '../../../core/database/prisma-errors.js';
 import {
+  assertChargerFree,
+  assertSpaceFree,
+  assertSpaceVacant,
+  lockSlots,
+} from '../../../core/database/slot-guard.js';
+import {
   toChargingPointModel,
   toChargingReservationModel,
   toChargingSessionModel,
@@ -575,38 +581,31 @@ export class ChargingPrismaRepository implements IChargingRepository {
         const pStart = newParkingReservation?.startTime ?? chargingReservation.startTime;
         const pEnd = newParkingReservation?.endTime ?? chargingReservation.endTime;
 
-        const existingParkingConflict = await tx.parkingReservation.findFirst({
-          where: {
+        await lockSlots(tx, {
+          parkingReservationId: attachToExistingParkingReservationId,
+          parkingSpaceIds: [parkingSpaceId],
+          chargingPointIds: [chargingPointId],
+        });
+        await assertSpaceFree(
+          tx,
+          {
             parkingSpaceId,
-            status: { in: ACTIVE_CHARGING_RESERVATION_STATUSES },
-            startTime: { lt: pEnd },
-            endTime: { gt: pStart },
-            ...(attachToExistingParkingReservationId
-              ? { NOT: { id: attachToExistingParkingReservationId } }
-              : {}),
+            startTime: pStart,
+            endTime: pEnd,
+            excludeReservationId: attachToExistingParkingReservationId,
           },
-        });
-        if (existingParkingConflict) {
-          throw new ConflictError(
-            'Selected charging bay already has an overlapping parking reservation in this time window.',
-            ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
-          );
-        }
-
-        const existingChargingConflict = await tx.chargingReservation.findFirst({
-          where: {
+          'Selected charging bay already has an overlapping parking reservation in this time window.',
+          ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
+        );
+        await assertChargerFree(
+          tx,
+          {
             chargingPointId,
-            status: { in: ACTIVE_CHARGING_RESERVATION_STATUSES },
-            startTime: { lt: chargingReservation.endTime },
-            endTime: { gt: chargingReservation.startTime },
+            startTime: chargingReservation.startTime,
+            endTime: chargingReservation.endTime,
           },
-        });
-        if (existingChargingConflict) {
-          throw new ConflictError(
-            'Selected charger is already reserved in this time window.',
-            ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
-          );
-        }
+          'Selected charger is already reserved in this time window.'
+        );
 
         if (newParkingReservation) {
           await tx.parkingReservation.create({
@@ -687,6 +686,15 @@ export class ChargingPrismaRepository implements IChargingRepository {
 
   async plugInCombinedTx(params: PlugInCombinedParams): Promise<ChargingSession> {
     return prisma.$transaction(async (tx) => {
+      await lockSlots(tx, {
+        parkingReservationId: params.autoCheckInParkingReservationId,
+        parkingSpaceIds: [params.parkingSpaceId],
+        chargingPointIds: [params.chargingPointId],
+      });
+      if (params.autoCheckInParkingReservationId && params.parkingSpaceId) {
+        await assertSpaceVacant(tx, params.parkingSpaceId, params.autoCheckInParkingReservationId);
+      }
+
       if (params.autoCheckInParkingReservationId && params.newParkingSession) {
         await tx.parkingReservation.update({
           where: { id: params.autoCheckInParkingReservationId },
@@ -831,6 +839,46 @@ export class ChargingPrismaRepository implements IChargingRepository {
 
   async rescheduleCombinedTx(params: RescheduleCombinedParams): Promise<void> {
     await prisma.$transaction(async (tx) => {
+      const { parkingReservationId, parkingUpdates, chargingUpdates } = params;
+      await lockSlots(tx, { parkingReservationId });
+      const current = await tx.parkingReservation.findUniqueOrThrow({
+        where: { id: parkingReservationId },
+        select: { parkingSpaceId: true },
+      });
+      const parkingSpaceId = parkingUpdates.parkingSpaceId ?? current.parkingSpaceId;
+      const mounted = await tx.chargingPoint.findUnique({
+        where: { parkingSpaceId },
+        select: { id: true },
+      });
+      const chargingPointId = chargingUpdates?.chargingPointId ?? mounted?.id;
+      await lockSlots(tx, {
+        parkingSpaceIds: [parkingSpaceId, params.oldHardwareRelease?.parkingSpaceId],
+        chargingPointIds: [chargingPointId, params.oldHardwareRelease?.chargingPointId],
+      });
+      await assertSpaceFree(
+        tx,
+        {
+          parkingSpaceId,
+          startTime: parkingUpdates.startTime,
+          endTime: parkingUpdates.endTime,
+          excludeReservationId: parkingReservationId,
+        },
+        'Selected charging bay was just booked for the requested schedule.',
+        ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
+      );
+      if (chargingPointId) {
+        await assertChargerFree(
+          tx,
+          {
+            chargingPointId,
+            startTime: chargingUpdates?.startTime ?? parkingUpdates.startTime,
+            endTime: chargingUpdates?.endTime ?? parkingUpdates.endTime,
+            excludeParkingReservationId: parkingReservationId,
+          },
+          'Selected charger was just booked for the requested schedule.'
+        );
+      }
+
       await tx.parkingReservation.update({
         where: { id: params.parkingReservationId },
         data: {
@@ -1125,9 +1173,34 @@ export class ChargingPrismaRepository implements IChargingRepository {
     parkingSpaceId?: string | null | undefined;
     vehicleId: string;
     evictOccupantVehicleId?: string | null | undefined;
+    windowEnd: Date;
     newChargingSession: ChargingSession;
   }): Promise<ChargingSession> {
     return prisma.$transaction(async (tx) => {
+      await lockSlots(tx, {
+        parkingSpaceIds: [params.parkingSpaceId],
+        chargingPointIds: [params.chargingPointId],
+      });
+      const window = { startTime: params.newChargingSession.startedAt, endTime: params.windowEnd };
+      if (params.parkingSpaceId) {
+        await assertSpaceFree(
+          tx,
+          { parkingSpaceId: params.parkingSpaceId, ...window },
+          'Charging bay was just booked by another user.',
+          ChargingErrorCode.CHARGING_SCHEDULE_CONFLICT
+        );
+      }
+      await assertChargerFree(
+        tx,
+        {
+          chargingPointId: params.chargingPointId,
+          ...window,
+          excludeReservationId: params.chargingReservationId,
+          ignoreFleetPending: true,
+        },
+        'Charger was just booked by another user.'
+      );
+
       await tx.chargingReservation.update({
         where: { id: params.chargingReservationId },
         data: {
