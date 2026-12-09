@@ -3311,6 +3311,7 @@ export class ChargingService {
       parkingSpaceId: targetSpace.id,
       vehicleId: reservation.vehicleId,
       evictOccupantVehicleId,
+      windowEnd,
       newChargingSession: newSession,
     });
 

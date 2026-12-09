@@ -7,7 +7,7 @@ import {
 } from '@e-mobile-hub/shared/domain/enum';
 import { ChargingErrorCode, ParkingErrorCode } from '@e-mobile-hub/shared/domain/error-codes';
 import { chargingPolicy } from '../../core/configs/config.js';
-import { NotFoundError } from '../../core/errors/app.error.js';
+import { ConflictError, NotFoundError } from '../../core/errors/app.error.js';
 import { ChargingPoint } from '../charging/charging.model.js';
 import type { IChargingRepository } from '../charging/repository/charging.repo.js';
 import { BayFaultResolutionDto, ReallocatedReservationItemDto } from './parking.dto.js';
@@ -183,7 +183,23 @@ export async function executeBayFaultReallocation(
       s.status !== ParkingSpaceStatus.OCCUPIED
   );
 
-  for (const res of affected) {
+  const pending = [...affected];
+  const attempts = new Map<string, number>();
+  /** Chỗ thay thế có thể vừa bị người khác đặt mất: đưa đặt chỗ này về cuối hàng để chọn chỗ khác. */
+  const moved = async (reservationId: string, move: () => Promise<void>): Promise<boolean> => {
+    try {
+      await move();
+      return true;
+    } catch (error) {
+      const attempt = (attempts.get(reservationId) ?? 0) + 1;
+      if (!(error instanceof ConflictError) || attempt >= 3) throw error;
+      attempts.set(reservationId, attempt);
+      pending.push(affected.find((r) => r.id === reservationId)!);
+      return false;
+    }
+  };
+
+  for (const res of pending) {
     const resStart = new Date(res.startTime);
     const resEnd = new Date(res.endTime);
     const isCurrentWindow = resStart <= now && resEnd > now;
@@ -222,10 +238,11 @@ export async function executeBayFaultReallocation(
       }
 
       if (pairedAlt) {
-        await chargingRepo.rescheduleCombinedTx({
+        const target = pairedAlt;
+        const ok = await moved(res.id, () => chargingRepo.rescheduleCombinedTx({
           parkingReservationId: res.id,
           parkingUpdates: {
-            parkingSpaceId: pairedAlt.space.id,
+            parkingSpaceId: target.space.id,
             startTime: resStart,
             endTime: resEnd,
           },
@@ -233,8 +250,8 @@ export async function executeBayFaultReallocation(
             ? {
                 chargingReservationId: activeCharging.id,
                 chargingUpdates: {
-                  chargingPointId: pairedAlt.charger.id,
-                  allocatedPowerKw: pairedAlt.charger.maxPowerKw,
+                  chargingPointId: target.charger.id,
+                  allocatedPowerKw: target.charger.maxPowerKw,
                   startTime: chStart,
                   endTime: chEnd,
                 },
@@ -243,12 +260,13 @@ export async function executeBayFaultReallocation(
           ...(isCurrentWindow
             ? {
                 newHardwareReserve: {
-                  parkingSpaceId: pairedAlt.space.id,
-                  chargingPointId: pairedAlt.charger.id,
+                  parkingSpaceId: target.space.id,
+                  chargingPointId: target.charger.id,
                 },
               }
             : {}),
-        });
+        }));
+        if (!ok) continue;
 
         resolutions.push({
           bookingCode: resolvedCode,
@@ -282,15 +300,17 @@ export async function executeBayFaultReallocation(
         }
 
         if (plainAlt) {
-          await parkingRepo.reallocateFaultedReservationTx({
+          const target = plainAlt;
+          const ok = await moved(res.id, () => parkingRepo.reallocateFaultedReservationTx({
             parkingReservationId: res.id,
             ...(activeCharging ? { activeChargingId: activeCharging.id } : {}),
-            newParkingSpaceId: plainAlt.id,
+            newParkingSpaceId: target.id,
             cancelReservation: false,
             clearChargingRequested: true,
             now,
             markNewSpaceReserved: isCurrentWindow,
-          });
+          }));
+          if (!ok) continue;
 
           resolutions.push({
             bookingCode: resolvedCode,
@@ -346,14 +366,16 @@ export async function executeBayFaultReallocation(
     }
 
     if (assignedAltSlot) {
-      await parkingRepo.reallocateFaultedReservationTx({
+      const target = assignedAltSlot;
+      const ok = await moved(res.id, () => parkingRepo.reallocateFaultedReservationTx({
         parkingReservationId: res.id,
-        newParkingSpaceId: assignedAltSlot.id,
+        newParkingSpaceId: target.id,
         cancelReservation: false,
         clearChargingRequested: false,
         now,
         markNewSpaceReserved: isCurrentWindow,
-      });
+      }));
+      if (!ok) continue;
       resolutions.push({
         bookingCode: resolvedCode,
         oldSlotId: slot.id,

@@ -1150,8 +1150,13 @@ export class ParkingService {
       }
     }
 
-    await this.parkingRepo.updateReservation(reservation.id, {
+    // Checks above give early, specific errors; the transaction re-checks under lock
+    await this.parkingRepo.changeReservationWindowTx({
+      reservationId: reservation.id,
+      checkFrom: currentEnd,
       endTime: newEnd,
+      conflictMessage:
+        'Cannot extend parking: slot or its charger was just reserved during the extension window',
     });
 
     const offset = reservation.timezoneOffset || '+07:00';
@@ -1430,10 +1435,13 @@ export class ParkingService {
         );
       }
 
-      await this.parkingRepo.updateReservation(reservation.id, {
+      await this.parkingRepo.changeReservationWindowTx({
+        reservationId: reservation.id,
+        checkFrom: newStart,
         startTime: newStart,
         endTime: newEnd,
         timezoneOffset: offset,
+        conflictMessage: 'The slot was just booked for the newly requested time window',
       });
     }
 
